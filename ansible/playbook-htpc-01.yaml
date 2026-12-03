@@ -6,6 +6,19 @@
   vars:
     htpc_data_mount_path: /run/media/system/data
 
+    # The two SATA data disks, mounted from /etc/fstab by "Mount the data disk" and "Mount
+    # sata_2tb" below. By-id names each drive by model and serial, as the Games line already in
+    # this host's fstab does, so a swapped drive needs its new name here before the next run.
+    htpc_data_device: /dev/disk/by-id/ata-Samsung_SSD_860_EVO_mSATA_1TB_S41PNB0M302478W-part1
+    htpc_sata_2tb_mount_path: /run/media/system/sata_2tb
+    htpc_sata_2tb_device: /dev/disk/by-id/ata-INTEL_SSDSC2BB016T4_BTWD5362016W1P6HGN-part1
+
+    # The btrfs options both disks ran with under ublue-os-media-automount, nofail included so a
+    # missing disk cannot stop the boot, with its `users,exec` replaced by `nosuid,nodev`: the same
+    # kernel flags, without letting the desktop user unmount a disk the quadlets bind. Plus subvol=/
+    # for the top level, and the udisks2 ordering explained at the mount tasks.
+    htpc_btrfs_mount_opts: noatime,lazytime,commit=120,discard=async,compress-force=zstd:1,space_cache=v2,subvol=/,nosuid,nodev,nofail,x-gvfs-show,x-systemd.before=udisks2.service
+
     # Custom ffmpeg for the Tdarr node. /opt is a symlink to /var/opt here and is writable;
     # a dedicated directory rather than /usr/local/bin because the whole directory is
     # bind-mounted into the container and must hold nothing else.
@@ -255,10 +268,41 @@
         name: systemd-journald
         state: restarted
 
-    - name: Assert data drive is mounted
-      ansible.builtin.command:
-        cmd: mountpoint -q {{ htpc_data_mount_path }}
-      changed_when: false
+    # The SATA disks are mounted from /etc/fstab, not by Bazzite's two automounters. These tasks
+    # write the lines and mount the disks; at boot systemd's fstab generator turns each line into
+    # a mount unit, as it already does for Games.
+    #
+    # Neither automounter can take the disks first:
+    # - ublue-os-media-automount (/run/media/system/<label>) skips any partition listed in fstab,
+    #   whatever the timing.
+    # - SteamOS's udev automount (/run/media/<user>/<label>, sd* and mmcblk* only) never reads
+    #   fstab, but every step it takes goes through udisks2. x-systemd.before=udisks2.service
+    #   holds udisks2 back until these mounts have finished, and udisks2 then refuses a disk that
+    #   is already mounted. Without that ordering SteamOS can win, and every quadlet below loses
+    #   its bind sources.
+    #
+    # `data` is tagged always: every data-backed role below creates directories under it, and on
+    # an unmounted disk a tagged run would create them on /run's tmpfs instead. sata_2tb is not:
+    # nothing in this play uses it, so it must not gate unrelated tagged runs.
+    - name: Mount the data disk
+      tags: [always, data-mount]
+      ansible.posix.mount:
+        path: "{{ htpc_data_mount_path }}"
+        src: "{{ htpc_data_device }}"
+        fstype: btrfs
+        opts: "{{ htpc_btrfs_mount_opts }}"
+        state: mounted
+      notify: Reload systemd
+
+    - name: Mount sata_2tb
+      tags: data-mount
+      ansible.posix.mount:
+        path: "{{ htpc_sata_2tb_mount_path }}"
+        src: "{{ htpc_sata_2tb_device }}"
+        fstype: btrfs
+        opts: "{{ htpc_btrfs_mount_opts }}"
+        state: mounted
+      notify: Reload systemd
 
     # Every CIFS mount from nas-01 on this host, in one place: the Tdarr node's seven and
     # ComfyUI's output share. They used to be provisioned by two separate implementations —
@@ -333,6 +377,55 @@
           - src: files/htpc-01/comfyui/pre-start.sh
             dest: "{{ htpc_data_mount_path }}/comfyui/user-scripts/pre-start.sh"
             mode: "0755"
+
+    # ComfyUI-Manager (v3, the checkout in custom_nodes) refuses a Comfy Registry version whose
+    # status is Flagged unless every --listen address is loopback or this key is true. Loopback
+    # cannot work here: the image starts `main.py --listen`, and Caddy reaches the container as
+    # comfyui:8188 over caddy.network, from its own network namespace.
+    #
+    # Turned on for rgthree-comfy, whose every release since 2026-08-28 is Flagged. For that pack
+    # the flag does not track the code: the 08-28 release a registry reviewer flagged for code
+    # execution has the same Python as the 08-21 release the Manager still installs, and only the
+    # Flagged releases carry rgthree's later fixes (path validation 10-06, Power Puter's
+    # underscore-attribute block 10-30).
+    #
+    # The key is global: any pack's Flagged version becomes installable by whoever can reach
+    # ComfyUI. Banned versions stay blocked. A per-pack whitelist exists only in Manager v4.
+    #
+    # config.ini is the Manager's file, so this sets one key and never creates it. The image seeds
+    # it on ComfyUI's first start with `cp --update=none` (use_uv, security_level, and the
+    # downgrade_blacklist that keeps the ROCm torch), and a file created here first would pre-empt
+    # that seed. The Manager reads the key only at startup. try-restart leaves a unit gpu-mode
+    # stopped alone; it picks the key up on its next start.
+    - name: Check for ComfyUI-Manager's config.ini
+      tags: comfyui-manager
+      ansible.builtin.stat:
+        path: "{{ htpc_data_mount_path }}/comfyui/user/__manager/config.ini"
+      register: __comfyui_manager_config
+
+    - name: Report ComfyUI-Manager's config.ini not created yet
+      tags: comfyui-manager
+      when: not __comfyui_manager_config.stat.exists
+      ansible.builtin.debug:
+        msg: >-
+          ComfyUI-Manager's config.ini does not exist yet; the image creates it on ComfyUI's first
+          start. allow_flagged_nodepack_install will be set on the next run.
+
+    - name: Allow Flagged registry versions in ComfyUI-Manager
+      tags: comfyui-manager
+      when: __comfyui_manager_config.stat.exists
+      community.general.ini_file:
+        path: "{{ htpc_data_mount_path }}/comfyui/user/__manager/config.ini"
+        section: default
+        option: allow_flagged_nodepack_install
+        value: "true"
+        create: false
+      register: __comfyui_manager_flagged
+
+    - name: Restart ComfyUI for the Manager setting
+      tags: comfyui-manager
+      when: __comfyui_manager_flagged is changed
+      ansible.builtin.command: systemctl try-restart comfyui.service
 
     # Tagging, so tuning iterations do not need a full playbook run:
     #   --tags llama-swap          config + restart only. This is the tuning loop.

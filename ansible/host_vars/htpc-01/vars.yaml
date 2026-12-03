@@ -6,6 +6,11 @@
 # Keeping it for bootstrap on a fresh install.
 ansible_ssh_extra_args: "-o SetEnv=TERM=dumb"
 
+# Bazzite's /usr/bin/python3 is 3.15. ansible-core 2.21 supports managed-node Python 3.9-3.14, and
+# under 3.15 every module fails on import (dataclasses has no _is_type). This is Homebrew's 3.14.
+# Remove it once requirements.txt moves to ansible-core 2.22, which supports 3.15.
+ansible_python_interpreter: /home/linuxbrew/.linuxbrew/bin/python3.14
+
 # The merged /media pool mount. Lives here rather than in the playbook because three callers
 # need it — the Tdarr role, systemd_cifs_mount and systemd_unit_watchdog — and a path
 # duplicated between them would drift.
