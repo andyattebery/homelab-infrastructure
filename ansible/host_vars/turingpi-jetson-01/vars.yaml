@@ -15,3 +15,15 @@ zfs_install_packages:
   - zfs-dkms
   - zfsutils-linux
   - gcc
+
+# zfs_conf: the ARC at 256 MiB, just above ZFS's minimum here (RAM/32, 234 MiB). A live cap at or
+# below that is ignored (zfs_conf/README.md, "Inputs"). The GPU's memory is this same 7.3 GiB of RAM.
+# Uncapped, ZFS 2.2.2 lets the ARC have half: on 2026-11-22 it held 2,872 MiB next to
+# wyoming-faster-whisper's 3.19 GiB, with 405 MB left. At 1 GiB it was the largest user of memory
+# after llama-server. What the pool holds (Docker's layers, the model files, logs) is read when the
+# container starts, so a small ARC costs little.
+zfs_arc_max_gb: 0.25
+# No update-initramfs here: L4T boots NVIDIA's prebuilt /boot/initrd (nvidia-l4t-initrd), and the
+# zfs module loads from the root filesystem through zfs-load-module.service, so modprobe reads the
+# cap from /etc/modprobe.d itself.
+zfs_conf_regenerate_initramfs: false

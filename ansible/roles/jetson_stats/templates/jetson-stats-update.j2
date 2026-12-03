@@ -1,0 +1,12 @@
+#!/bin/sh
+# Managed by Ansible (jetson_stats). Upgrades jetson-stats in its venv, then restarts jtop.service, because the jtop
+# client refuses a service of another version. Runs as root: topgrade runs it through sudo, from
+# ~/.config/topgrade.d/jetson-stats.toml.
+#
+# Wheels only: built from its sdist as root, jetson-stats runs a setup.py hook that replaces jtop.service with
+# upstream's unit. A release without a wheel fails here instead, and the installed version keeps running.
+set -eu
+umask 022
+{{ jetson_stats_venv_path }}/bin/python -m pip install --disable-pip-version-check --upgrade \
+    --only-binary=:all: '{{ jetson_stats_requirement }}'
+systemctl try-restart jtop.service

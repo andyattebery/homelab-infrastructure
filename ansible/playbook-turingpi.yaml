@@ -10,6 +10,10 @@
     # how it gets the module. Tagged so one node can run it alone: --tags zfs -l <host>.
     - role: zfs_install
       tags: [zfs]
+    # The ARC's cap. Each node's host_vars set zfs_arc_max_gb; a node that doesn't keeps ZFS's own
+    # default, and the role does nothing there (it only removes a block it never wrote).
+    - role: zfs_conf
+      tags: [zfs]
     # Tagged so a run can leave it out (--skip-tags data_disk_offload). The role refuses a disk
     # still holding its old ext4 layout; playbook-turingpi-data-disk-zfs-migration.yaml wipes that
     # once, on a node where nothing uses the disk any more.

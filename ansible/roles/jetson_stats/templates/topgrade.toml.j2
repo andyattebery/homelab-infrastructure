@@ -1,0 +1,5 @@
+# Managed by Ansible (jetson_stats). topgrade merges every file in topgrade.d into its config, and [commands] merge
+# by key. This entry upgrades jetson-stats (jtop) and restarts jtop.service. It's one plain command because topgrade
+# runs it through $SHELL.
+[commands]
+"jetson-stats (jtop)" = "sudo /usr/local/bin/jetson-stats-update"

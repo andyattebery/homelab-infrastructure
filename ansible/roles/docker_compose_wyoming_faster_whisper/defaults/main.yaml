@@ -1,9 +1,15 @@
 ---
+# The image, without its tag. The default is the CUDA image this role was written for
+# (faster-whisper-cuda-docker: amd64 for a discrete GPU, arm64 for a Jetson Orin).
+# rhasspy/wyoming-whisper is upstream's own CPU image (README, "On a CPU: the stock image").
+wyoming_faster_whisper_image: ghcr.io/andyattebery/faster-whisper-cuda-docker
+
 wyoming_faster_whisper_image_tag: latest
 
-# --model. Passed straight through to faster-whisper, which downloads it into /data on first
-# start. The image's own HEALTHCHECK has --start-period=10m to cover that download, so the
-# container reads `starting` rather than `unhealthy` while it happens.
+# --model. Passed straight through to the backend, which downloads it into /data on first start:
+# faster-whisper by default, sherpa-onnx with the stock image's --stt-library sherpa. Both images'
+# HEALTHCHECKs have a start period to cover that download (10m CUDA, 5m stock), so the container
+# reads `starting` rather than `unhealthy` while it happens.
 wyoming_faster_whisper_model: turbo
 
 # Extra arguments, appended after --model. A flat string, not a list: Compose interpolates it
@@ -11,14 +17,30 @@ wyoming_faster_whisper_model: turbo
 # it one argument (--initial-prompt "a b c"). There is no shell involved, so no $VAR
 # expansion, no globbing, no &&.
 #
-# The image already supplies --uri, --data-dir, --device and --download-dir. Do not repeat
-# --data-dir: upstream declares it action="append", so a second one is added, not substituted.
+# The image already supplies --uri, --data-dir and --device (and the CUDA image --download-dir
+# too). Do not repeat --data-dir: upstream declares it action="append", so a second one is added,
+# not substituted.
 #
 # No " # " anywhere in this value. It is written to the host's shared .env unquoted, and
 # Docker's env-file parser treats a space-preceded # as an inline comment and drops the rest
 # of the line.
 wyoming_faster_whisper_extra_params: ""
 
-# Host port published to 10300 in the container. The container side is fixed: the image's
-# run.sh hard-codes --uri tcp://0.0.0.0:10300, so it cannot be changed from here.
+# Host port published to 10300 in the container. The container side is fixed: both images'
+# entrypoints hard-code --uri tcp://0.0.0.0:10300, so it cannot be changed from here.
 wyoming_faster_whisper_port: 10300
+
+# Give the container the NVIDIA GPU: runtime: nvidia, plus the device request below when that is
+# also true. false renders neither, for the CPU image, on a host without the NVIDIA toolkit.
+wyoming_faster_whisper_nvidia: true
+
+# Also ask Docker for the GPUs with a device request (deploy.resources.reservations.devices,
+# i.e. --gpus), next to runtime: nvidia. Only read when wyoming_faster_whisper_nvidia is true.
+# false on a Jetson, where runtime: nvidia alone is NVIDIA's documented form. The device request
+# needs dockerd's nvidia device driver, which dockerd registers only at start-up and only if an
+# NVIDIA hook was on PATH then; a Jetson's first run failed on it (README, "On a Jetson Orin").
+wyoming_faster_whisper_gpu_device_request: true
+
+# The CPUs the container may run on, as Compose's cpuset (e.g. "4-7"). Empty: no cpuset, so any
+# CPU. Rendered into the compose file, not the .env.
+wyoming_faster_whisper_cpuset: ""

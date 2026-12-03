@@ -13,8 +13,13 @@
 # /tdarr-node and /open-webui are already left to it.
 - name: Deploy wyoming-faster-whisper with docker_compose
   vars:
-    docker_compose_src_file_path: files/docker-compose-wyoming-faster-whisper.yaml
+    # A Jinja template (the deploy: block is gated), so .j2, with the destination named
+    # explicitly: docker_compose keeps the source basename otherwise, and files/dc only
+    # globs docker-compose*.y*ml.
+    docker_compose_src_file_path: templates/docker-compose-wyoming-faster-whisper.yaml.j2
+    docker_compose_dst_file_name: docker-compose-wyoming-faster-whisper.yaml
     docker_compose_envs:
+      WYOMING_FASTER_WHISPER_IMAGE: "{{ wyoming_faster_whisper_image }}"
       WYOMING_FASTER_WHISPER_IMAGE_TAG: "{{ wyoming_faster_whisper_image_tag }}"
       WYOMING_FASTER_WHISPER_MODEL: "{{ wyoming_faster_whisper_model }}"
       WYOMING_FASTER_WHISPER_EXTRA_PARAMS: "{{ wyoming_faster_whisper_extra_params }}"

@@ -130,6 +130,28 @@
               image={{ _svc.image }} published={{ _svc.ports[0].published }}
               source={{ _svc.volumes[0].source }}
 
+        # The default asks for the GPU twice, by runtime and by device request. This is the
+        # positive control for case D, which turns the device request off.
+        - name: By default, the nvidia runtime and a GPU device request
+          vars:
+            _svc: "{{ (_render_a.stdout | from_json).services['wyoming-faster-whisper'] }}"
+          ansible.builtin.assert:
+            that:
+              - _svc.runtime == 'nvidia'
+              - _svc.deploy.resources.reservations.devices | length == 1
+              - _svc.deploy.resources.reservations.devices[0].driver == 'nvidia'
+              - _svc.deploy.resources.reservations.devices[0].capabilities == ['gpu']
+            success_msg: "{{ _svc.deploy.resources.reservations.devices | to_json }}"
+
+        # The positive control for case E's cpuset: none unless asked for.
+        - name: By default, no cpuset
+          vars:
+            _svc: "{{ (_render_a.stdout | from_json).services['wyoming-faster-whisper'] }}"
+          ansible.builtin.assert:
+            that:
+              - "'cpuset' not in _svc"
+            success_msg: no cpuset
+
         # ---------- 2. the same thing again ----------
         # The "run it twice" rule, and the whole reason this test exists: this second run
         # slurps the .env the first one wrote and re-parses it through jc('env') before
@@ -225,6 +247,79 @@
               - _cmd | length == 4
               - _cmd == ['--model', 'turbo', '--language', 'en']
             success_msg: "{{ _cmd }}"
+
+        # ---------- 5. no device request (a Jetson) ----------
+        # The compose file renders through ansible.builtin.template, so the deploy: block is
+        # Jinja-gated. Turning it off must leave runtime: nvidia, which is what gives a Jetson
+        # its GPU, and no deploy: at all.
+        - name: Deploy case D
+          vars:
+            docker_compose_dst_directory_path: "{{ _tmp.path }}"
+            docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
+            wyoming_faster_whisper_gpu_device_request: false
+          ansible.builtin.import_role:
+            name: docker_compose_wyoming_faster_whisper
+
+        - name: Render case D
+          ansible.builtin.command:
+            cmd: >-
+              docker compose
+              --env-file {{ _tmp.path }}/.env
+              --file {{ _tmp.path }}/docker-compose-wyoming-faster-whisper.yaml
+              config --format json
+          register: _render_d
+          changed_when: false
+
+        - name: Without the device request, the nvidia runtime alone
+          vars:
+            _svc: "{{ (_render_d.stdout | from_json).services['wyoming-faster-whisper'] }}"
+          ansible.builtin.assert:
+            that:
+              - _svc.runtime == 'nvidia'
+              - "'deploy' not in _svc"
+            success_msg: "runtime={{ _svc.runtime }}, no deploy"
+
+        # ---------- 6. the stock CPU image (an RK1) ----------
+        # The RK1 caller's vars: another image, no NVIDIA at all, sherpa's Parakeet named
+        # explicitly, and the process pinned to four cores. gpu_device_request stays at its default
+        # (true), so this also shows nvidia: false wins over it.
+        - name: Deploy case E
+          vars:
+            docker_compose_dst_directory_path: "{{ _tmp.path }}"
+            docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
+            wyoming_faster_whisper_image: rhasspy/wyoming-whisper
+            wyoming_faster_whisper_nvidia: false
+            wyoming_faster_whisper_model: sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+            wyoming_faster_whisper_extra_params: --stt-library sherpa --language en
+            wyoming_faster_whisper_cpuset: "4-7"
+          ansible.builtin.import_role:
+            name: docker_compose_wyoming_faster_whisper
+
+        - name: Render case E
+          ansible.builtin.command:
+            cmd: >-
+              docker compose
+              --env-file {{ _tmp.path }}/.env
+              --file {{ _tmp.path }}/docker-compose-wyoming-faster-whisper.yaml
+              config --format json
+          register: _render_e
+          changed_when: false
+
+        - name: The CPU image, with no runtime, no device request, and a cpuset
+          vars:
+            _svc: "{{ (_render_e.stdout | from_json).services['wyoming-faster-whisper'] }}"
+          ansible.builtin.assert:
+            that:
+              - _svc.image == 'rhasspy/wyoming-whisper:latest'
+              - "'runtime' not in _svc"
+              - "'deploy' not in _svc"
+              - _svc.cpuset == '4-7'
+              - >-
+                _svc.command == ['--model', 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
+                '--stt-library', 'sherpa', '--language', 'en']
+            # .get(): the message renders before the assertion runs, and a missing key would fail
+            # there, ahead of the check it is meant to report on.
+            success_msg: "image={{ _svc.image }} cpuset={{ _svc.get('cpuset') }} command={{ _svc.command | to_json }}"
 
       always:
         - name: Remove the scratch directory

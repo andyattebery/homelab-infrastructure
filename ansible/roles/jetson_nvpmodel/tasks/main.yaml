@@ -1,0 +1,42 @@
+---
+# nvpmodel keeps the mode it last set: it saves it in /var/lib/nvpmodel/status, and nvpmodel.service
+# runs `nvpmodel -f /etc/nvpmodel.conf` at boot. NVIDIA: "The mode persists across power cycles and
+# SC7" (Jetson Linux r39.2). So the role only sets the mode when it differs (README, "Durability").
+- name: Check that a mode is given
+  ansible.builtin.assert:
+    that: jetson_nvpmodel_mode | length > 0
+    fail_msg: "jetson_nvpmodel_mode is required: a POWER_MODEL NAME from /etc/nvpmodel.conf, such as MAXN_SUPER."
+    quiet: true
+
+- name: Read the current power mode
+  ansible.builtin.command: nvpmodel -q
+  register: jetson_nvpmodel_query
+  changed_when: false
+
+# `-n` switches by the POWER_MODEL NAME, so the mode is named the same way on every config (IDs
+# differ between them). A mode whose TPC_PG_MASK differs from the current one applies only after a
+# reboot, and nvpmodel then asks "DO YOU WANT TO REBOOT NOW?". The "no" on stdin keeps the command
+# from waiting on that, and the task fails, so a change that needs a reboot is reported, never passed
+# as done (README, "Modes that need a reboot").
+- name: Set the power mode
+  ansible.builtin.command:
+    argv: [nvpmodel, -n, "{{ jetson_nvpmodel_mode }}"]
+    stdin: "no"
+  register: jetson_nvpmodel_set
+  when: jetson_nvpmodel_query.stdout is not search(_mode_line, multiline=True)
+  changed_when: true
+  failed_when: >-
+    jetson_nvpmodel_set.rc != 0 or
+    (jetson_nvpmodel_set.stdout ~ jetson_nvpmodel_set.stderr) is search('Reboot required')
+  vars:
+    _mode_line: "^NV Power Mode: {{ jetson_nvpmodel_mode | regex_escape }}$"
+
+# Catches what the set can't report itself, such as a name the config doesn't have, if nvpmodel
+# exits 0 for it.
+- name: Check the power mode took
+  ansible.builtin.command: nvpmodel -q
+  register: jetson_nvpmodel_check
+  changed_when: false
+  failed_when: jetson_nvpmodel_check.stdout is not search(_mode_line, multiline=True)
+  vars:
+    _mode_line: "^NV Power Mode: {{ jetson_nvpmodel_mode | regex_escape }}$"

@@ -1,2 +1,4 @@
-zfs_arc_max_bytes: "{{ (zfs_arc_max_gb * 1024 * 1024 * 1024) | int }}"
-# zfs_arc_min_bytes: "{{ (zfs_arc_min_gb * 1024 * 1024 * 1024) | int }}"
+# The cap in bytes. `| float` first, so a fraction of a GiB (0.25) or a string from `-e key=value`
+# converts correctly. The tasks test these bytes, never `zfs_arc_max_gb | int`, which truncates 0.25 to 0
+# and would read as "no cap".
+zfs_arc_max_bytes: "{{ ((zfs_arc_max_gb | float) * 1073741824) | int }}"

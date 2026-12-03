@@ -20,7 +20,7 @@ scrape_configs:
       - pi-meshtastic.{{ domain_name }}:9100
       - pikvm.{{ domain_name }}:9100
       - pikvm-hid.{{ domain_name }}:9100
-      - jetson-01.{{ domain_name }}:9100
+      - turingpi-jetson-01.{{ domain_name }}:9100
 - job_name: gpu-metrics
   scrape_interval: 1s
   metrics_path: /metrics

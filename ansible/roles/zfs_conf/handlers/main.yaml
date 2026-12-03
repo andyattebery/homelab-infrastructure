@@ -1,4 +1,8 @@
+# Skipped where no initramfs is built from this host's /etc (zfs_conf_regenerate_initramfs: false):
+# a Jetson boots NVIDIA's prebuilt initrd and has no update-initramfs at all. README, "The initramfs
+# handler".
 - name: Regenerate initramfs
+  when: zfs_conf_regenerate_initramfs | bool
   ansible.builtin.command: update-initramfs -u -k all
   register: initramfs_result
   changed_when: >

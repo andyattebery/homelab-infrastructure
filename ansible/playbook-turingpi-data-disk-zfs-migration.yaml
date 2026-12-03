@@ -1,0 +1,226 @@
+---
+# One-time, per node. It wipes a Turing Pi data disk that still holds data_disk_offload's old ext4
+# layout: one GPT partition named data_disk_offload_fs_label, formatted ext4. Then it runs
+# data_disk_offload, which lays the disk out as a ZFS pool and a swap partition and moves the
+# directories onto it.
+#
+# Only for a node where nothing uses the disk any more: the RK1s since their 2026-10-26 reflash,
+# and the CM4 and the Jetson once reflashed. The disk's old contents are lost.
+# - It wipes only the old layout, and before that refuses a disk that is mounted, swapped on,
+#   held by another device, or named in fstab.
+# - A blank disk, an empty GPT or data_disk_offload's own layout skips the wipe and the in-use
+#   check, so a rerun goes straight to the role, which refuses anything else.
+#
+# ZFS must be loaded first. On a reflashed node:
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-turingpi.yaml --skip-tags data_disk_offload -l <host>
+# Then, one host per run:
+#   .venv/bin/ansible-playbook playbook-turingpi-data-disk-zfs-migration.yaml -l <host> \
+#     -e data_disk_zfs_migration_wipe=<host>
+- name: Wipe the old ext4 data disk
+  hosts: turingpi
+  become: true
+  tasks:
+    # The host is named twice, in -l and in the variable, so neither a bare run nor a group can
+    # wipe more than one disk.
+    - name: Refuse a run that isn't for exactly this one host
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - data_disk_zfs_migration_wipe | default('') == inventory_hostname
+        fail_msg: >-
+          Run one host at a time, naming it twice: -l <host> -e data_disk_zfs_migration_wipe=<host>.
+          This run targets {{ ansible_play_hosts_all }}.
+        quiet: true
+
+    # public: the role's defaults, data_disk_offload_fs_label among them, are private to an
+    # include_role otherwise, and the tasks below need them.
+    - name: Check data_disk_offload's inputs
+      ansible.builtin.include_role:
+        name: data_disk_offload
+        tasks_from: validate.yaml
+        public: true
+
+    - name: Look at /dev/zfs
+      ansible.builtin.stat:
+        path: /dev/zfs
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: data_disk_zfs_migration_dev_zfs
+
+    # Checked before the wipe, so a node without ZFS keeps its old disk.
+    - name: Check ZFS is loaded
+      ansible.builtin.assert:
+        that: data_disk_zfs_migration_dev_zfs.stat.ischr | default(false)
+        fail_msg: >-
+          ZFS isn't loaded. Run playbook-turingpi.yaml --skip-tags data_disk_offload -l
+          {{ inventory_hostname }} first.
+        quiet: true
+
+    - name: Look at the data disk
+      ansible.builtin.stat:
+        path: "{{ data_disk_offload_device }}"
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: data_disk_zfs_migration_disk
+
+    # The role checks it is a block device; here its kernel name is what the swap check needs.
+    - name: Check the data disk's link
+      ansible.builtin.assert:
+        that:
+          - data_disk_zfs_migration_disk.stat.islnk
+          - data_disk_zfs_migration_disk.stat.lnk_source is match('/dev/[^/]+$')
+        fail_msg: "{{ data_disk_offload_device }} is not a link to a /dev/ device on this host"
+        quiet: true
+
+    - name: Install parted
+      ansible.builtin.package:
+        name: parted
+        state: present
+
+    - name: Read the data disk's partition table
+      community.general.parted:
+        device: "{{ data_disk_offload_device }}"
+        unit: MiB
+        state: info
+      register: data_disk_zfs_migration_table
+
+    - name: Look at partition 1
+      ansible.builtin.stat:
+        path: "{{ data_disk_offload_device }}-part1"
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: data_disk_zfs_migration_part1
+
+    - name: Note partition 1's device
+      ansible.builtin.set_fact:
+        data_disk_zfs_migration_part1_dev: "{{ data_disk_zfs_migration_part1.stat.lnk_source | default('') }}"
+
+    # -p probes the device rather than blkid's cache. rc 2 means it found nothing.
+    - name: Read what partition 1 holds
+      when: data_disk_zfs_migration_part1_dev | length > 0
+      ansible.builtin.command:
+        argv: [blkid, -p, -o, export, "{{ data_disk_zfs_migration_part1_dev }}"]
+      register: data_disk_zfs_migration_probe
+      changed_when: false
+      failed_when: data_disk_zfs_migration_probe.rc not in [0, 2]
+
+    # A node that wasn't reflashed still mounts the old layout and binds from it.
+    - name: Read where partition 1 is mounted
+      when: data_disk_zfs_migration_part1_dev | length > 0
+      ansible.builtin.command:
+        argv: [findmnt, -rn, -o, TARGET, --source, "{{ data_disk_zfs_migration_part1_dev }}"]
+      register: data_disk_zfs_migration_mounts
+      changed_when: false
+      failed_when: false
+
+    - name: Read the active swap areas
+      ansible.builtin.command:
+        argv: [swapon, --show=NAME, --noheadings]
+      register: data_disk_zfs_migration_swaps
+      changed_when: false
+
+    # Another device built on the partition, such as LVM or md, lists itself here.
+    - name: Read what holds partition 1
+      when: data_disk_zfs_migration_part1_dev | length > 0
+      ansible.builtin.find:
+        paths: "/sys/class/block/{{ data_disk_zfs_migration_part1_dev | basename }}/holders"
+        file_type: any
+      register: data_disk_zfs_migration_holders
+
+    - name: Read fstab's entries
+      ansible.builtin.command:
+        argv: [findmnt, --fstab, -rn, -o, "SOURCE,TARGET"]
+      register: data_disk_zfs_migration_fstab
+      changed_when: false
+      failed_when: false
+
+    - name: Decide whether the disk holds the old layout
+      vars:
+        _parts: "{{ data_disk_zfs_migration_table.partitions }}"
+      ansible.builtin.set_fact:
+        data_disk_zfs_migration_old: >-
+          {{ data_disk_zfs_migration_table.disk.table == 'gpt'
+             and _parts | length == 1
+             and _parts[0].num == 1
+             and _parts[0].name == data_disk_offload_fs_label
+             and 'TYPE=ext4' in data_disk_zfs_migration_probe.stdout_lines | default([]) }}
+
+    # Only before a wipe: on data_disk_offload's own layout the disk is in use by design, with
+    # its swap partition on and its binds in fstab, and a rerun goes straight to the role.
+    - name: Check nothing uses the data disk
+      when: data_disk_zfs_migration_old
+      vars:
+        _disk_dev: "{{ data_disk_zfs_migration_disk.stat.lnk_source }}"
+        _fstab: "{{ data_disk_zfs_migration_fstab.stdout_lines | map('split') | list }}"
+      ansible.builtin.assert:
+        that:
+          - data_disk_zfs_migration_mounts.stdout | default('') | length == 0
+          - data_disk_zfs_migration_swaps.stdout_lines | select('match', (_disk_dev | regex_escape) ~ '(p?[0-9]+)?$') | list | length == 0
+          - data_disk_zfs_migration_holders.files | default([]) | length == 0
+          - _fstab | selectattr(1, 'eq', data_disk_offload_mount_path) | list | length == 0
+          - _fstab | map('first') | select('match', (data_disk_offload_mount_path | regex_escape) ~ '/') | list | length == 0
+        fail_msg: >-
+          {{ data_disk_offload_device }} is still in use: mounted at
+          {{ data_disk_zfs_migration_mounts.stdout_lines | default([]) }}, swaps
+          {{ data_disk_zfs_migration_swaps.stdout_lines }}, holders
+          {{ data_disk_zfs_migration_holders.files | default([]) | map(attribute='path') | list }},
+          fstab {{ data_disk_zfs_migration_fstab.stdout_lines | select('search', data_disk_offload_mount_path) | list }}.
+          Reflash the node first, as its README says.
+        quiet: true
+
+    - name: Show what the disk holds
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Wiping' if data_disk_zfs_migration_old else 'Not wiping' }} {{ data_disk_offload_device }}:
+          a {{ data_disk_zfs_migration_table.disk.table }} table with partitions
+          {{ data_disk_zfs_migration_table.partitions | map(attribute='name') | list }}, partition 1
+          {{ data_disk_zfs_migration_probe.stdout_lines | default([]) | select('match', '(TYPE|LABEL)=') | list }}
+
+    - name: Wipe the old layout
+      when: data_disk_zfs_migration_old
+      block:
+        # wipefs --all on the partition, whose ext4 signature would otherwise stay in place for
+        # the next partition at the same start.
+        - name: Wipe partition 1's filesystem
+          community.general.filesystem:
+            dev: "{{ data_disk_zfs_migration_part1_dev }}"
+            state: absent
+
+        - name: Remove partition 1
+          community.general.parted:
+            device: "{{ data_disk_offload_device }}"
+            number: 1
+            state: absent
+
+        - name: Wait for udev to drop the partition
+          ansible.builtin.command: udevadm settle
+          changed_when: false
+
+        - name: Read the data disk's partition table again
+          community.general.parted:
+            device: "{{ data_disk_offload_device }}"
+            unit: MiB
+            state: info
+          register: data_disk_zfs_migration_wiped
+
+        - name: Check the disk is an empty GPT
+          ansible.builtin.assert:
+            that:
+              - data_disk_zfs_migration_wiped.disk.table == 'gpt'
+              - data_disk_zfs_migration_wiped.partitions | length == 0
+            fail_msg: >-
+              {{ data_disk_offload_device }} has a {{ data_disk_zfs_migration_wiped.disk.table }}
+              table with {{ data_disk_zfs_migration_wiped.partitions | length }} partitions after the
+              wipe
+            quiet: true
+
+# A host that failed above isn't in this play.
+- name: Lay the data disk out on ZFS
+  hosts: turingpi
+  become: true
+  roles:
+    - data_disk_offload

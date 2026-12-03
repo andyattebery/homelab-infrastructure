@@ -2,7 +2,11 @@
 
 Adds NVIDIA's `libnvidia-container` apt repository, installs `nvidia-container-toolkit`, and
 registers the `nvidia` runtime with Docker so containers can request GPUs via
-`runtime: nvidia` or `deploy.resources.reservations.devices`.
+`runtime: nvidia` or `deploy.resources.reservations.devices`. On a fresh host the second works
+only after dockerd's next start; see "A device request needs a dockerd start after the first
+install". On a Jetson it skips the
+repository, takes the toolkit from JetPack's own, and GPU requests need `runtime: nvidia` — see
+"On a Jetson".
 
 Does **not** install the NVIDIA driver — see "What this role does not do".
 
@@ -10,8 +14,18 @@ Does **not** install the NVIDIA driver — see "What this role does not do".
 
 ## Inputs
 
-All optional; the defaults are correct for every current caller.
+All optional. The defaults are correct for every caller except a Jetson, which sets
+`nvidia_container_toolkit_add_apt_source: false`.
 
+- `nvidia_container_toolkit_add_apt_source` — default `true`. `false` skips `tasks/apt_repo.yaml`
+  entirely (the legacy-file cleanup, `python3-debian` and the source), so the install task takes
+  the toolkit from whatever source is already configured. Set it `false` on a Jetson, and only
+  there.
+  - Wrongly `false` on a host where no configured source carries the package: the install task
+    fails with `No package matching 'nvidia-container-toolkit'`, or installs whatever older copy
+    another source has.
+  - Wrongly `true` on a Jetson: the nvidia.github.io source is added next to JetPack's. Apt's pin
+    priorities then decide which toolkit installs, not this role.
 - `nvidia_container_toolkit_gpgkey_url` — default
   `https://nvidia.github.io/libnvidia-container/gpgkey`. Passed to
   `deb822_repository` as `signed_by`, which downloads it to
@@ -68,8 +82,73 @@ From `playbook-wsl-01.yaml`:
     name: nvidia_container_toolkit
 ```
 
-Both run it after `geerlingguy.docker`, which is required — the role reloads `docker.service`
+From `playbook-turingpi-jetson.yaml`:
+
+```yaml
+- role: nvidia_container_toolkit
+  vars:
+    nvidia_container_toolkit_add_apt_source: false
+```
+
+All three run it after `geerlingguy.docker`, which is required — the role reloads `docker.service`
 and expects the `docker` group and daemon config to exist.
+
+## On a Jetson (JetPack 7.2+)
+
+**The toolkit comes from JetPack's apt repo,** which the L4T image's `nvidia-l4t-apt-source`
+configures. It carries `nvidia-container-toolkit` 1.19.1 on R39.2. NVIDIA's Jetson docs install
+it from there: "install NVIDIA Container Toolkit (CTK) using the JetPack SDK APT repository"
+(AGX Orin devkit user guide, Docker setup). Hence `nvidia_container_toolkit_add_apt_source: false`.
+
+**Never install the `nvidia-container` metapackage** on a host whose Docker this repo manages, even
+though NVIDIA's Orin Nano guide says `apt install nvidia-container`. Its only content is a helper
+that reinstalls Docker; its dependencies are the four toolkit packages this role installs anyway.
+From the 7.2.1-b49 deb, read 2026-11-20:
+
+- Its postinst runs `systemctl start --no-block nv-install-docker`, which goes on in the
+  background, outside the play.
+- `nv-install-docker.sh` stops Docker and `apt-get remove`s `docker-ce docker-ce-cli
+  containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras`.
+- It then writes its own `/etc/apt/sources.list.d/docker.list`, signed by
+  `/etc/apt/keyrings/docker.gpg`, and reinstalls them.
+- On failure it retries every 30 s (`Restart=on-failure`). After a success it deletes itself.
+- Next to geerlingguy.docker's deb822 source, its `docker.list` is a second definition of the
+  same repository, which is the conflict "What the migration removes" describes below.
+
+**GPU requests: `runtime: nvidia`, and no device request.** On Orin the toolkit runs in CSV mode:
+
+- `--gpus` alone fails there: "invoking the NVIDIA Container Runtime Hook directly (e.g.
+  specifying the docker --gpus flag) is not supported" (toolkit v1.19.1).
+- A Compose `deploy.resources.reservations.devices` request is the same `--gpus` request.
+- With the device request next to `runtime: nvidia`, the first deploy failed outright (2026-11-22,
+  Docker 29.10.0): `could not select device driver "nvidia" with capabilities: [[gpu]]`. See
+  "A device request needs a dockerd start" below.
+- `runtime: nvidia` alone is NVIDIA's documented form, and it needs neither the device driver nor
+  the boot-time CDI spec.
+
+## A device request needs a dockerd start after the first install
+
+`runtime: nvidia` works as soon as the reload below registers the runtime. A device request
+(`--gpus`, Compose `deploy.resources.reservations.devices`) needs more: dockerd's `nvidia` device
+driver.
+
+- dockerd registers that driver once, at start-up, and only if `nvidia-cdi-hook` or
+  `nvidia-container-runtime-hook` is on PATH at that moment. See `RegisterGPUDeviceDrivers`,
+  `daemon/command/daemon.go:293`, and `daemon/devices_nvidia_linux.go:38-79`, both @docker-v29.10.0.
+- On a host where `geerlingguy.docker` and this role run in one play, dockerd started before the
+  hooks existed, and this role only reloads it.
+- So device requests fail with `could not select device driver "nvidia"` until dockerd's next start,
+  whether a restart or a reboot.
+- Hosts that already ran under an earlier version of this role, which always restarted, aren't
+  affected.
+
+**No `default-runtime`.** NVIDIA's guide also sets `"default-runtime": "nvidia"`. This role
+doesn't, so only containers that name the runtime get the GPU.
+
+**The driver is part of L4T.** `roles/nvidia_driver` does not run on a Jetson.
+
+**`ansible/tests/apt-sources/verify-nvidia.yml` doesn't cover the `false` path.** That harness
+runs `apt_repo.yaml` directly, and `false` skips exactly that file.
 
 ## Reload, not restart
 

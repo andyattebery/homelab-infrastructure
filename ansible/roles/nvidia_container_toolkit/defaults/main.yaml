@@ -1,4 +1,10 @@
 ---
+# Add NVIDIA's libnvidia-container apt source (tasks/apt_repo.yaml) before installing the toolkit.
+# false on a Jetson: JetPack's own apt repo, which the L4T image configures, already carries
+# nvidia-container-toolkit, and NVIDIA's Jetson docs install it from there. See the README's
+# "On a Jetson".
+nvidia_container_toolkit_add_apt_source: true
+
 nvidia_container_toolkit_gpgkey_url: "https://nvidia.github.io/libnvidia-container/gpgkey"
 
 # Name of the generated source. deb822_repository derives BOTH filenames from it

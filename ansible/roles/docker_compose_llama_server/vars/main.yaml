@@ -1,0 +1,26 @@
+---
+# Derived from the inputs in defaults/main.yaml. Internal: role vars outrank play vars, so these
+# are not caller overrides.
+
+# Every GGUF to download: the model, and the draft model when there is one.
+llama_server_models: >-
+  {{ [llama_server_model]
+     + ([llama_server_draft_model] if llama_server_draft_model | length > 0 else []) }}
+
+# llama-server's argv after the entrypoint. Everything the caller can vary comes from an input;
+# --host and --port are fixed because the container side of the port mapping and the image's
+# health check (curl localhost:8080/health) both assume 8080. Upstream's built-in default port is
+# 9931, so it is passed explicitly.
+llama_server_command: >-
+  {{ ['--model', '/models/' ~ llama_server_model.file,
+      '--ctx-size', llama_server_context | string,
+      '--n-gpu-layers', 'all',
+      '--flash-attn', 'on',
+      '--parallel', llama_server_parallel | string,
+      '--reasoning', llama_server_reasoning,
+      '--host', '0.0.0.0',
+      '--port', '8080']
+     + (['--spec-type', llama_server_spec_type] if llama_server_spec_type | length > 0 else [])
+     + (['--spec-draft-model', '/models/' ~ llama_server_draft_model.file]
+        if llama_server_draft_model | length > 0 else [])
+     + llama_server_extra_args }}

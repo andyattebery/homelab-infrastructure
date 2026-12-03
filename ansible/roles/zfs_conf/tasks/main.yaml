@@ -1,6 +1,6 @@
 ---
 # The module reads /etc/modprobe.d at load time, so this file only decides what the ARC cap is
-# after the next boot. The runtime write at the bottom is what makes a RAISED cap apply now.
+# after the next boot. The runtime write at the bottom is what makes a changed cap apply now.
 - name: Create modprobe.d directory
   ansible.builtin.file:
     path: /etc/modprobe.d
@@ -16,7 +16,7 @@
 - name: Configure zfs.conf
   ansible.builtin.blockinfile:
     create: true
-    state: "{{ 'absent' if zfs_arc_max_gb | int == 0 else 'present' }}"
+    state: "{{ 'absent' if zfs_arc_max_bytes | int == 0 else 'present' }}"
     block: |
       options zfs zfs_arc_max={{ zfs_arc_max_bytes }}
     path: /etc/modprobe.d/zfs.conf
@@ -25,17 +25,21 @@
     group: root
   notify: Regenerate initramfs
 
-# Only ever RAISES the live value, and only when a cap is set.
+# Writes the live value, raised or lowered, only when a cap is set.
+#
+# A cap at or below the ARC's minimum (RAM/32 by default) is ignored live: the write succeeds and
+# ZFS keeps its old maximum (arc.c:7158-7166 at zfs-2.2.2). At module load the same cap is accepted,
+# and the minimum drops to half the cap (arc.c:7589-7596). arcstats' c_max is the cap in force.
 #
 # Removing the cap cannot be done live. The OpenZFS man page (v2.4, zfs.4) is explicit:
 # zfs_arc_max "cannot be set back to 0 while running". So `zfs_arc_max_gb: 0` takes effect at the
 # next reboot and not before — the task is skipped rather than writing a 0 the kernel rejects,
 # which is what the old `failed_when: false` was quietly papering over.
 #
-# Lowering a cap is also weaker than it looks: "reducing it below the current ARC size will not
-# cause the ARC to shrink without memory pressure to induce shrinking."
+# The man page also says a lower cap won't shrink the ARC without memory pressure. On zfs-2.2.2 it
+# did: the write drops the ARC's target to the cap (arc.c:7163). README, "Raising or lowering".
 - name: Set current ARC max
-  when: zfs_arc_max_gb | int > 0
+  when: zfs_arc_max_bytes | int > 0
   ansible.builtin.shell: |
     echo {{ zfs_arc_max_bytes }} > /sys/module/zfs/parameters/zfs_arc_max
   register: arc_runtime_result

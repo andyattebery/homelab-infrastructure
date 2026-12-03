@@ -170,5 +170,9 @@ after it, as after any bootloader update.
 - **The BMC's UART doesn't show this module's boot.** `tpi uart -n 4 get` returns only a few bytes
   through a complete boot. A node that doesn't come back can only be judged by ssh, ping and
   `tpi power status`.
-- **Cooling and power.** The module needs its heatsink and fan. Whether a slot holds 25 W isn't
-  verified; if the module throttles or browns out, use a lower `nvpmodel` mode.
+- **Cooling and power.** The module needs its heatsink and fan. Turing Pi's
+  [Orin NX guide](https://docs.turingpi.com/docs/orin-nxnano-configuring-installing-jetpack-and-other-machine-learning-software-testing)
+  shows an Orin NX 16 GB running in MAXN, above that module's 25 W mode, so a slot delivers more
+  than 25 W. This module's own draw isn't measured. `ansible/playbook-turingpi-jetson.yaml` sets the
+  power mode (`jetson_nvpmodel_mode`, MAXN_SUPER); if the module throttles or browns out, set a lower
+  one there.

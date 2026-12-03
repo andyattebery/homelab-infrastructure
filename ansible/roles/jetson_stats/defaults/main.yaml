@@ -1,0 +1,12 @@
+---
+# The pip requirement the role installs, and the one jetson-stats-update upgrades within. 7.3.0 carries the fixes
+# for JetPack 7.2 (L4T R39) on the Orin Nano, and 7.2.1 the fix for GPU load stuck at 0 on JetPack 7.x Orin. An
+# exact pin (jetson-stats==X) holds that version.
+jetson_stats_requirement: "jetson-stats>=7.3.0"
+
+# The venv jtop runs from. Root-owned, because jtop.service runs its code as root.
+jetson_stats_venv_path: /opt/jetson-stats
+
+# Users who run jtop and topgrade on the host. Each joins the jtop group, which may talk to jtop.service, and gets
+# ~/.config/topgrade.d/jetson-stats.toml, which updates jetson-stats on each topgrade run.
+jetson_stats_users: []

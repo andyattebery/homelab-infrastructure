@@ -1,0 +1,15 @@
+# Managed by Ansible (jetson_stats). jetson-stats' own services/jtop.service, run from the role's venv.
+[Unit]
+Description=jtop service
+After=systemd-modules-load.service
+
+[Service]
+Environment="JTOP_SERVICE=True"
+ExecStart={{ jetson_stats_venv_path }}/bin/jtop --force
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=multi-user.target

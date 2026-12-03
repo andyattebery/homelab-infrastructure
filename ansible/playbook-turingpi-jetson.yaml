@@ -1,0 +1,91 @@
+# The Jetson's applications (turingpi/nodes.md), on the Orin's GPU, for Home Assistant's Assist:
+# - Wyoming speech-to-text, from faster-whisper-cuda-docker's arm64 image (CUDA 13.2, ctranslate2 compiled for
+#   sm_87). Why and the settings: docker_compose_wyoming_faster_whisper/README.md, "On a Jetson Orin".
+# - llama.cpp's server, the LLM for HA's llama.cpp integration.
+# And the host's power mode, and jtop, the GPU monitor.
+#
+# Run playbook-turingpi.yaml on the node first. Its data_disk_offload binds /var/lib/docker and
+# /var/lib/containerd from the data disk's pool (group_vars/turingpi), and Docker must start there. The
+# pre-task stops a run that comes first.
+- name: Applications on turingpi-jetson-01
+  hosts: turingpi-jetson-01
+  become: true
+  vars:
+    # The data disk's pool; the models land at <pool>/wyoming-faster-whisper and <pool>/llama-server/models.
+    docker_compose_dst_data_directory_path: "{{ data_disk_offload_mount_path }}"
+  pre_tasks:
+    - name: Check that Docker's directories are bound from the data disk
+      ansible.builtin.command:
+        cmd: "findmnt --mountpoint {{ item }}"
+      loop:
+        - /var/lib/docker
+        - /var/lib/containerd
+      changed_when: false
+  roles:
+    - geerlingguy.docker
+    # The toolkit from JetPack's own apt repo, which the L4T image configures, not nvidia.github.io. Never
+    # NVIDIA's nvidia-container metapackage, though their Orin Nano guide installs it: its postinst removes
+    # docker-ce and containerd.io and reinstalls them from its own docker.list (nvidia_container_toolkit/README.md,
+    # "On a Jetson"). No nvidia_driver: the driver is L4T's.
+    - role: nvidia_container_toolkit
+      vars:
+        nvidia_container_toolkit_add_apt_source: false
+    # MAXN_SUPER, the Orin Nano Super's uncapped mode, for llama-server's speed. NVIDIA gives it no power
+    # budget. Turing Pi's Orin NX guide shows an Orin NX 16 GB running in MAXN, above that module's 25W mode
+    # (screenshots in https://docs.turingpi.com/docs/orin-nxnano-configuring-installing-jetpack-and-other-machine-learning-software-testing),
+    # so a slot delivers more than 25 W; this module's draw isn't measured. If it throttles or browns out,
+    # set 25W here. nvpmodel keeps the mode across reboots by itself (jetson_nvpmodel/README.md).
+    - role: jetson_nvpmodel
+      vars:
+        jetson_nvpmodel_mode: MAXN_SUPER
+      tags: nvpmodel
+    # float16 rather than media-01's int8_float16: on the Orin it is the faster of the two, for ~0.7 GiB more
+    # of the shared 8 GB. No GPU device request: runtime: nvidia alone gives the container the GPU here, and the
+    # first run's device request failed with 'could not select device driver "nvidia"'
+    # (docker_compose_wyoming_faster_whisper/README.md, "On a Jetson Orin").
+    - role: docker_compose_wyoming_faster_whisper
+      vars:
+        wyoming_faster_whisper_model: turbo
+        wyoming_faster_whisper_extra_params: >-
+          --compute-type float16 --language en --beam-size 5 --vad-filter
+        wyoming_faster_whisper_gpu_device_request: false
+      tags: whisper
+    # llama.cpp's server for Home Assistant's Assist, through HA's llama.cpp integration, on the
+    # Orin's GPU. The image is llama-cpp-jetson: llama.cpp's own server image rebuilt on CUDA 13.2 for
+    # sm_87 (its README says why). The model is pinned by revision and SHA-256; which one and why:
+    # research/ha-voice-llm/README.md.
+    #
+    # --fit off, --cache-ram 0 and GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 are the published fix for
+    # JetPack 7.2's NvMap crashes and OOM kills under llama.cpp's defaults. The memory limit leaves
+    # the OS ~0.8 GB of the 7.3 GiB visible. No GPU device request, as for whisper above
+    # (docker_compose_llama_server/README.md, "On a Jetson").
+    #
+    # This model and faster-whisper above don't both fit in the shared 8 GB. faster-whisper is stopped
+    # by hand while HA's speech-to-text runs on turingpi-rk1-01, so deploy this one alone:
+    # --tags llama_server. A run without tags starts faster-whisper again.
+    - role: docker_compose_llama_server
+      vars:
+        llama_server_image_tag: server-b12648-cuda13.2
+        # Qwen3.5-4B with its own MTP draft head: the best of the 2026-11-23 bench on this board (59/75
+        # correct, median wait 1.93 s at 25 W; research/ha-voice-llm/bench/results.md).
+        llama_server_model:
+          repo: unsloth/Qwen3.5-4B-MTP-GGUF
+          revision: 86835bf9949e4d14d6860f7910b1340ad4f271a9
+          file: Qwen3.5-4B-Q4_K_M.gguf
+          sha256: 3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630
+        llama_server_spec_type: draft-mtp
+        # HA's real request measured 7,846 tokens (2026-11-23: system prompt with the exposed entities, plus
+        # 26 tools). Plus 3,072 for the tool round trip and the reply, rounded up to the next 1,024.
+        llama_server_context: 11264
+        llama_server_extra_args: ["--fit", "off", "--cache-ram", "0"]
+        llama_server_extra_environment:
+          GGML_CUDA_ENABLE_UNIFIED_MEMORY: "1"
+        llama_server_memory_limit: 6500m
+        llama_server_gpu_device_request: false
+      tags: llama_server
+    # jtop: the one tool that shows per-process GPU memory on this Orin, where NVML reports nothing
+    # (research/turing-pi-cluster/orin-gpu-monitoring.md). topgrade updates it, from the users' topgrade.d entry.
+    - role: jetson_stats
+      vars:
+        jetson_stats_users: ["{{ ansible_user }}"]
+      tags: jtop

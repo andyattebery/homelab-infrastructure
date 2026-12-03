@@ -68,6 +68,16 @@ Since 2026-10-03 the RK1s run Debian 13 on Rockchip's vendor kernel and the Orin
 
 **Update (2026-10-25):** ZFS is prebuilt only in the CM4's kernel. Canonical's 24.04 Jetson image has it, but it is the Thor release and ships no Orin GPU driver. On the Jetson and the RK1, nothing found stops a DKMS build: neither kernel's config blocks out-of-tree modules, and the RK1's two failures on record were version-specific. It is untested on both. See [zfs-on-the-nodes.md](zfs-on-the-nodes.md).
 
+## GPU monitoring on the Orin (2026-11-22)
+
+What shows `turingpi-jetson-01`'s GPU load, GPU memory and per-process GPU use on L4T R39.2. Details: [orin-gpu-monitoring.md](orin-gpu-monitoring.md).
+
+**Bottom line: NVML reports nothing on this Orin, so nvtop and `nvidia-smi` are blank. The data is in nvgpu's sysfs, nvmap and `tegrastats`.**
+- **Per-process GPU memory:** only jtop (jetson-stats 7.3.0) has it. It reads nvmap's debugfs table through a root `jtop.service`. Installed by the `jetson_stats` role, it lists whisper's process on R39.2.
+- **GPU load over time:** the Beszel agent already on the node uses `tegrastats` on a Jetson, and its pattern matches R39.2's output. Whether it runs there is unverified.
+- **Prometheus:** tegra-exporter is the one `tegrastats` exporter written for R39's format. The jtop-based ones were tested on JetPack 6 and older. node_exporter exports no GPU or nvmap figures.
+- **tegratop** reads the same load file as jtop. It has no GPU memory or processes, and it predates JetPack 7.2.
+
 ## Hardware
 
 | Slot | Module | Data disk (from `hardware/ssd-inventory.md`, "Unused / shelved") |
@@ -174,3 +184,4 @@ Kairos is out: it has no RK3588 support and no Orin Nano model.
 | [zfs-on-the-nodes.md](zfs-on-the-nodes.md) | 2026-10-25: ZFS in each node's kernel, checked on the nodes; Canonical's Ubuntu 24.04 Jetson image (ZFS built in, Thor-only, no nvgpu); the ZFS routes for the Jetson and the RK1; what changing the ext4 data disks involves |
 | [rk1-os-releases.md](rk1-os-releases.md) | 2026-10-01 follow-up: current RK1 releases (Turing, Armbian Ubuntu 26.04 / Debian 13 on vendor 6.1.172, kurochan's builds), and Ubuntu 26.04's generic 7.0 kernel on the RK1 with its EFI boot path |
 | [ops-findings.md](ops-findings.md) | The fixed-IP block, NIM behaviour, vaulted values, jetson-01's role, earlier attempts in the repo, local tooling |
+| [orin-gpu-monitoring.md](orin-gpu-monitoring.md) | 2026-11-22: GPU monitoring on the Orin under L4T R39.2. Why NVML tools are blank; what `tegrastats`, jtop, tegratop, Beszel, tegra-exporter, the jtop-based exporters and node_exporter each show; R39's `tegrastats` format |

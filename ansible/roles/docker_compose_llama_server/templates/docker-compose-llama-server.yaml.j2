@@ -1,0 +1,40 @@
+---
+services:
+  llama-server:
+    container_name: llama-server
+    image: ${LLAMA_SERVER_IMAGE}:${LLAMA_SERVER_IMAGE_TAG}
+    restart: unless-stopped
+{% if llama_server_nvidia | bool %}
+    runtime: nvidia
+    # The device request (--gpus) needs dockerd's nvidia device driver. Off on a Jetson, where
+    # runtime: nvidia alone gives the container the GPU (README, "On a Jetson").
+{% if llama_server_gpu_device_request | bool %}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+{% endif %}
+{% endif %}
+{% if llama_server_memory_limit | length > 0 %}
+    mem_limit: "{{ llama_server_memory_limit }}"
+{% endif %}
+{% if llama_server_api_key | length > 0 or llama_server_extra_environment | length > 0 %}
+    environment:
+{% if llama_server_api_key | length > 0 %}
+      # From the host's .env (mode 0600), so the key is never written into this file.
+      LLAMA_API_KEY: ${LLAMA_SERVER_API_KEY}
+{% endif %}
+{% for name, value in llama_server_extra_environment | dictsort %}
+      {{ name }}: {{ value | string | to_json }}
+{% endfor %}
+{% endif %}
+    # llama-server's arguments, from the role's inputs (vars/main.yaml). The image's entrypoint is
+    # llama-server, and its health check probes localhost:8080/health.
+    command: {{ llama_server_command | to_json }}
+    volumes:
+      - ${LLAMA_SERVER_MODELS_DIRECTORY}:/models:ro
+    ports:
+      - "${LLAMA_SERVER_PORT}:8080"

@@ -1,0 +1,123 @@
+---
+# python3-venv builds the venv. python3-packaging is for ansible.builtin.pip itself: it needs packaging (or
+# setuptools) on the target to parse a requirement, and fails without either.
+- name: Install python3-venv and python3-packaging
+  ansible.builtin.apt:
+    name:
+      - python3-venv
+      - python3-packaging
+
+# jtop.service refuses to start without it, and gives the group its socket, /run/jtop.sock (README, "The jtop
+# group").
+- name: Create the jtop group
+  ansible.builtin.group:
+    name: jtop
+    system: true
+
+# Wheels only: built from its sdist as root, jetson-stats runs a setup.py hook that replaces jtop.service with
+# upstream's unit (README, "Never build jetson-stats as root"). umask 0022, because the client runs from the venv as
+# the login user.
+- name: Install jetson-stats into its venv
+  ansible.builtin.pip:
+    name: "{{ jetson_stats_requirement }}"
+    virtualenv: "{{ jetson_stats_venv_path }}"
+    virtualenv_command: /usr/bin/python3 -m venv
+    extra_args: "--only-binary=:all:"
+    umask: "0022"
+  notify: Restart jtop
+
+- name: Put jtop on the PATH
+  ansible.builtin.file:
+    src: "{{ jetson_stats_venv_path }}/bin/jtop"
+    dest: /usr/local/bin/jtop
+    state: link
+
+- name: Write jtop.service
+  ansible.builtin.template:
+    src: jtop.service.j2
+    dest: /etc/systemd/system/jtop.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart jtop
+
+# Registered for each user's home and primary group, which the topgrade tasks below need while running as root.
+- name: Add jetson_stats_users to the jtop group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: [jtop]
+    append: true
+  loop: "{{ jetson_stats_users }}"
+  register: jetson_stats_user_results
+
+- name: Enable and start jtop.service
+  ansible.builtin.systemd_service:
+    name: jtop.service
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Write jetson-stats-update
+  ansible.builtin.template:
+    src: jetson-stats-update.j2
+    dest: /usr/local/bin/jetson-stats-update
+    owner: root
+    group: root
+    mode: "0755"
+
+# A symlinked topgrade.d belongs to something else, such as a dotfiles checkout, and the role would write into it.
+- name: Stat each user's topgrade.d
+  ansible.builtin.stat:
+    path: "{{ item.home }}/.config/topgrade.d"
+  loop: "{{ jetson_stats_user_results.results }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: jetson_stats_topgrade_d
+
+- name: Refuse a symlinked topgrade.d
+  ansible.builtin.assert:
+    that: not (item.stat.islnk | default(false))
+    fail_msg: "{{ item.item.home }}/.config/topgrade.d is a symlink. Add the jetson-stats entry where it points, by hand."
+    quiet: true
+  loop: "{{ jetson_stats_topgrade_d.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Create each user's topgrade.d
+  ansible.builtin.file:
+    path: "{{ item.home }}/.config/topgrade.d"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.group }}"
+    mode: "0755"
+  loop: "{{ jetson_stats_user_results.results }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Write each user's topgrade entry
+  ansible.builtin.template:
+    src: topgrade.toml.j2
+    dest: "{{ item.home }}/.config/topgrade.d/jetson-stats.toml"
+    owner: "{{ item.name }}"
+    group: "{{ item.group }}"
+    mode: "0644"
+  loop: "{{ jetson_stats_user_results.results }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Restart jtop.service if the venv or the unit changed
+  ansible.builtin.meta: flush_handlers
+
+# Catches both refusals: the service's, without the jtop group, and the client's, of a service of another version.
+# Retried because jtop.service takes a few seconds to open its socket.
+- name: Check that the client reaches jtop.service
+  ansible.builtin.command:
+    argv:
+      - "{{ jetson_stats_venv_path }}/bin/python"
+      - -c
+      - "from jtop import jtop\nwith jtop() as j:\n    assert j.ok()"
+  changed_when: false
+  register: jetson_stats_client
+  retries: 6
+  delay: 5
+  until: jetson_stats_client.rc == 0

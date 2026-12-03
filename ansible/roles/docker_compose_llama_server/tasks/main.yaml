@@ -1,0 +1,60 @@
+---
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - llama_server_model is defined
+      - llama_server_model is mapping
+      - (llama_server_models | map(attribute='repo', default='') | select('match', '^[^/\s]+/[^/\s]+$') | list | length) == (llama_server_models | length)
+      - (llama_server_models | map(attribute='revision', default='') | select('match', '^[0-9a-f]{40}$') | list | length) == (llama_server_models | length)
+      - (llama_server_models | map(attribute='file', default='') | select('match', '^[^\s]+\.gguf$') | list | length) == (llama_server_models | length)
+      - (llama_server_models | map(attribute='sha256', default='') | select('match', '^[0-9a-f]{64}$') | list | length) == (llama_server_models | length)
+      - llama_server_draft_model | length == 0 or llama_server_spec_type | length > 0
+      - llama_server_extra_args is sequence and llama_server_extra_args is not string
+      - llama_server_extra_environment is mapping
+      - llama_server_api_key | length == 0 or llama_server_api_key is match('^[A-Za-z0-9]{16,}$')
+      - llama_server_context | int > 0
+    fail_msg: >-
+      docker_compose_llama_server: llama_server_model (and llama_server_draft_model, if set) each need
+      repo (owner/name), revision (a 40-character commit), file (*.gguf) and sha256 (64 hex
+      characters); a draft model needs llama_server_spec_type; llama_server_extra_args is a list;
+      llama_server_api_key, if set, is 16+ letters and digits. See this role's README.
+    quiet: true
+
+- name: Create the models directory
+  ansible.builtin.file:
+    path: "{{ llama_server_models_directory_path }}"
+    state: directory
+    mode: "0755"
+
+# Before docker_compose, which pulls and starts the container in the same include: the model has
+# to be on disk first. A file already present with the right SHA-256 is not downloaded again.
+# tmp_dest keeps the partial download on the models' filesystem, so a multi-GB file never has to fit
+# in the remote user's temporary directory, and the final move is a rename.
+- name: Download the GGUFs
+  ansible.builtin.get_url:
+    url: "https://huggingface.co/{{ item.repo }}/resolve/{{ item.revision }}/{{ item.file }}"
+    dest: "{{ llama_server_models_directory_path }}/{{ item.file }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    tmp_dest: "{{ llama_server_models_directory_path }}"
+    mode: "0644"
+    timeout: 120
+  loop: "{{ llama_server_models }}"
+  loop_control:
+    label: "{{ item.repo }}/{{ item.file }}"
+
+- name: Deploy llama-server with docker_compose
+  vars:
+    # A Jinja template (its blocks are gated), so .j2, with the destination named explicitly:
+    # docker_compose keeps the source basename otherwise, and files/dc only globs
+    # docker-compose*.y*ml.
+    docker_compose_src_file_path: templates/docker-compose-llama-server.yaml.j2
+    docker_compose_dst_file_name: docker-compose-llama-server.yaml
+    docker_compose_envs: >-
+      {{ {'LLAMA_SERVER_IMAGE': llama_server_image,
+          'LLAMA_SERVER_IMAGE_TAG': llama_server_image_tag,
+          'LLAMA_SERVER_PORT': llama_server_port,
+          'LLAMA_SERVER_MODELS_DIRECTORY': llama_server_models_directory_path}
+         | combine({'LLAMA_SERVER_API_KEY': llama_server_api_key}
+                   if llama_server_api_key | length > 0 else {}) }}
+  ansible.builtin.include_role:
+    name: docker_compose

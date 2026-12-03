@@ -1,0 +1,68 @@
+---
+# The image, without its tag. The default is the image this role was written for:
+# llama-cpp-jetson, llama.cpp's own server image rebuilt for a Jetson (README, "The image").
+llama_server_image: ghcr.io/andyattebery/llama-cpp-jetson
+
+# Floating by default; a caller pins it to an exact build, e.g. server-b12648-cuda13.2.
+llama_server_image_tag: server
+
+# The GGUF to serve. Required, no default: a mapping of
+#   repo:     the Hugging Face repo, e.g. unsloth/Qwen3-4B-Instruct-2507-GGUF
+#   revision: a full 40-character commit, never a branch, so the file cannot change under you
+#   file:     the GGUF's path in that repo
+#   sha256:   its SHA-256, from the repo's file listing; the download is checked against it
+# Downloaded once into llama_server_models_directory_path, then mounted read-only at /models.
+# llama_server_model:
+
+# A draft model for speculative decoding, the same mapping as llama_server_model. {} means none.
+# Only the draft-* speculative types that use a separate model need one (draft-dflash, draft-simple);
+# draft-mtp uses the main model's own head and needs no draft file.
+llama_server_draft_model: {}
+
+# --spec-type. "" means no speculative decoding. Required when llama_server_draft_model is set.
+llama_server_spec_type: ""
+
+# -c, in tokens. It must hold the longest prompt plus the reply; a request that does not fit fails
+# with "exceeds the available context size".
+llama_server_context: 8192
+
+# --reasoning: on, off or auto. It sets the chat template's enable_thinking for every request that
+# does not set its own. "off" because Home Assistant's llama.cpp integration has no way to turn
+# thinking off per request, and an assistant that thinks first is slow to answer.
+llama_server_reasoning: "off"
+
+# -np, the number of requests served at once. Each extra slot takes its own KV cache.
+llama_server_parallel: 1
+
+# Extra arguments, appended last. A list, one element per argv entry, rendered straight into the
+# compose file's command: no shell and no .env round trip, so spaces and # need no care.
+llama_server_extra_args: []
+
+# Extra environment for the container, name to value, rendered into the compose file.
+llama_server_extra_environment: {}
+
+# Host port published to 8080 in the container, where the command makes llama-server listen.
+llama_server_port: 8080
+
+# --api-key. "" means none: anyone who can reach the port can use the server. When set, it must be
+# 16 or more letters and digits, because it goes into the host's shared .env unquoted. It reaches
+# llama-server as LLAMA_API_KEY from that .env, which is mode 0600, never through the compose file.
+llama_server_api_key: ""
+
+# Compose's mem_limit, e.g. "6500m". "" means no limit.
+llama_server_memory_limit: ""
+
+# Give the container the NVIDIA GPU: runtime: nvidia, plus the device request below when that is
+# also true. false renders neither.
+llama_server_nvidia: true
+
+# Also ask Docker for the GPUs with a device request (deploy.resources.reservations.devices),
+# next to runtime: nvidia. Only read when llama_server_nvidia is true. false on a Jetson, where
+# runtime: nvidia alone is NVIDIA's documented form, and the device request needs dockerd's nvidia
+# device driver, which a freshly provisioned host does not have until dockerd restarts.
+llama_server_gpu_device_request: true
+
+# Where the GGUFs are kept on the host. Under the docker_compose data directory by default, so the
+# calling play must set docker_compose_dst_data_directory_path (or this) at play level: the
+# docker_compose role's own default is not visible here, before it is included.
+llama_server_models_directory_path: "{{ docker_compose_dst_data_directory_path }}/llama-server/models"

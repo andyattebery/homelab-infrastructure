@@ -1,5 +1,8 @@
 ---
+# Skipped when another configured source already carries the toolkit, as on a Jetson, where it comes from
+# JetPack's own repo (README, "On a Jetson").
 - name: Configure the apt source
+  when: nvidia_container_toolkit_add_apt_source | bool
   ansible.builtin.include_tasks: apt_repo.yaml
 
 - name: Install nvidia-container-toolkit

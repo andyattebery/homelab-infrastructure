@@ -1,0 +1,6 @@
+---
+- name: Restart jtop
+  ansible.builtin.systemd_service:
+    name: jtop.service
+    daemon_reload: true
+    state: restarted

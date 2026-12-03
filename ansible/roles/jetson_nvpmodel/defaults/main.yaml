@@ -1,0 +1,5 @@
+---
+# The power mode to keep the Jetson in, by its POWER_MODEL NAME in /etc/nvpmodel.conf: MAXN_SUPER, 25W
+# or 15W on an Orin Nano 8GB with Super firmware. Required. By name because the IDs differ between
+# configs (1 is 25W with Super firmware and 7W without); `nvpmodel -n` takes the name.
+jetson_nvpmodel_mode: ""

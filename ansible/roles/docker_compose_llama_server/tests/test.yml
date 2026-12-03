@@ -1,0 +1,260 @@
+---
+# Exercises docker_compose_llama_server against a throwaway directory. Runs entirely on localhost,
+# starts no container, and downloads nothing: the "models" are small stand-in files created first,
+# and get_url skips a download when the destination already has the given checksum
+# (`ansible-doc ansible.builtin.get_url`, option `checksum`). Needs only the docker CLI, because
+# `docker compose config` renders and exits.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose_llama_server/tests/inventory \
+#       roles/docker_compose_llama_server/tests/test.yml
+#
+# What it is for: the role renders llama-server's whole argv from its inputs (vars/main.yaml), and a
+# condition that drops or misplaces an argument only shows in the rendered command. The API key must
+# reach the container through the .env and never be written into the compose file. And the input
+# check must stop the two mistakes it exists for.
+- name: Test docker_compose_llama_server
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # group_vars/all is not loaded under `-i <file>`, and these four are what docker_compose
+    # writes into every .env. Literals: no vault, no real domain.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    # Play vars, which outrank role defaults. Each one turns off a docker_compose step that would
+    # otherwise need root, a docker group, or a daemon (the same set as
+    # docker_compose_wyoming_faster_whisper's test).
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_copy_scripts: false
+    docker_compose_should_pull: false
+    docker_compose_should_run_up: false
+
+    _revision: 0123456789abcdef0123456789abcdef01234567
+    _key: abcdefghij0123456789
+    _base_command:
+      - --model
+      - /models/model.gguf
+      - --ctx-size
+      - "8192"
+      - --n-gpu-layers
+      - all
+      - --flash-attn
+      - "on"
+      - --parallel
+      - "1"
+      - --reasoning
+      - "off"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: llama-server-tests
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        # ---------- 0. the docker CLI, and the stand-in models ----------
+        - name: Check the docker CLI is available
+          ansible.builtin.command:
+            cmd: docker compose version
+          register: _docker_version
+          changed_when: false
+
+        - name: Create the stand-in models directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}/llama-server/models"
+            state: directory
+            mode: "0755"
+
+        - name: Create the stand-in models
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/llama-server/models/{{ item }}"
+            content: "stand-in for {{ item }}\n"
+            mode: "0644"
+          loop: [model.gguf, draft.gguf]
+
+        - name: Checksum the stand-in models
+          ansible.builtin.stat:
+            path: "{{ _tmp.path }}/llama-server/models/{{ item }}"
+            get_checksum: true
+            checksum_algorithm: sha256
+          loop: [model.gguf, draft.gguf]
+          register: _stand_in
+
+        - name: Name the model inputs
+          ansible.builtin.set_fact:
+            _model:
+              repo: test/model-GGUF
+              revision: "{{ _revision }}"
+              file: model.gguf
+              sha256: "{{ _stand_in.results[0].stat.checksum }}"
+            _draft:
+              repo: test/draft-GGUF
+              revision: "{{ _revision }}"
+              file: draft.gguf
+              sha256: "{{ _stand_in.results[1].stat.checksum }}"
+
+        # ---------- 1. the defaults ----------
+        - name: Deploy case A
+          vars:
+            docker_compose_dst_directory_path: "{{ _tmp.path }}"
+            docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
+            llama_server_model: "{{ _model }}"
+          ansible.builtin.import_role:
+            name: docker_compose_llama_server
+
+        - name: Render case A
+          ansible.builtin.command:
+            cmd: >-
+              docker compose
+              --env-file {{ _tmp.path }}/.env
+              --file {{ _tmp.path }}/docker-compose-llama-server.yaml
+              config --format json
+          register: _render_a
+          changed_when: false
+
+        - name: Case A renders the default command, image, port, models mount and GPU request
+          vars:
+            _svc: "{{ (_render_a.stdout | from_json).services['llama-server'] }}"
+          ansible.builtin.assert:
+            that:
+              - _svc.command == _base_command
+              - _svc.image == 'ghcr.io/andyattebery/llama-cpp-jetson:server'
+              - _svc.ports | length == 1
+              - _svc.ports[0].published == '8080'
+              - _svc.ports[0].target == 8080
+              - _svc.volumes | length == 1
+              - _svc.volumes[0].source == _tmp.path ~ '/llama-server/models'
+              - _svc.volumes[0].target == '/models'
+              - _svc.volumes[0].read_only
+              - _svc.runtime == 'nvidia'
+              - _svc.deploy.resources.reservations.devices[0].driver == 'nvidia'
+              # The positive controls for case B: none of these unless asked for.
+              - "'environment' not in _svc"
+              - "'mem_limit' not in _svc"
+            success_msg: "{{ _svc.command | to_json }}"
+
+        # ---------- 2. a Jetson, with a draft model and a key ----------
+        - name: Deploy case B
+          vars:
+            docker_compose_dst_directory_path: "{{ _tmp.path }}"
+            docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
+            llama_server_model: "{{ _model }}"
+            llama_server_draft_model: "{{ _draft }}"
+            llama_server_spec_type: draft-dflash
+            llama_server_api_key: "{{ _key }}"
+            llama_server_context: 12288
+            llama_server_port: 18080
+            llama_server_image_tag: server-b12648-cuda13.2
+            # A space and a " # " in one argument: they must arrive as one argv element, untouched,
+            # because the command does not go through the .env.
+            llama_server_extra_args: ["--fit", "off", "--cache-ram", "0", "--alias", "a b # c"]
+            llama_server_extra_environment:
+              GGML_CUDA_ENABLE_UNIFIED_MEMORY: "1"
+            llama_server_memory_limit: 6500m
+            llama_server_gpu_device_request: false
+          ansible.builtin.import_role:
+            name: docker_compose_llama_server
+
+        - name: Render case B
+          ansible.builtin.command:
+            cmd: >-
+              docker compose
+              --env-file {{ _tmp.path }}/.env
+              --file {{ _tmp.path }}/docker-compose-llama-server.yaml
+              config --format json
+          register: _render_b
+          changed_when: false
+
+        - name: Case B adds the draft, the extra arguments, the key, the environment and the limit
+          vars:
+            _svc: "{{ (_render_b.stdout | from_json).services['llama-server'] }}"
+            _want: >-
+              {{ (_base_command | map('replace', '8192', '12288') | list)
+                 + ['--spec-type', 'draft-dflash', '--spec-draft-model', '/models/draft.gguf',
+                    '--fit', 'off', '--cache-ram', '0', '--alias', 'a b # c'] }}
+          ansible.builtin.assert:
+            that:
+              - _svc.command == _want
+              - _svc.image == 'ghcr.io/andyattebery/llama-cpp-jetson:server-b12648-cuda13.2'
+              - _svc.ports[0].published == '18080'
+              - "_svc.environment == {'LLAMA_API_KEY': _key, 'GGML_CUDA_ENABLE_UNIFIED_MEMORY': '1'}"
+              - _svc.mem_limit | int == 6500 * 1024 * 1024
+              - _svc.runtime == 'nvidia'
+              - "'deploy' not in _svc"
+            success_msg: "{{ _svc.command | to_json }} env={{ _svc.environment | to_json }} mem_limit={{ _svc.mem_limit }}"
+
+        - name: Read case B's compose file
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/docker-compose-llama-server.yaml"
+          register: _compose_b
+
+        - name: The key is in the .env reference, never written into the compose file
+          ansible.builtin.assert:
+            that:
+              - _key not in (_compose_b.content | b64decode)
+              - "'${LLAMA_SERVER_API_KEY}' in (_compose_b.content | b64decode)"
+            success_msg: the compose file references ${LLAMA_SERVER_API_KEY} only
+
+        # ---------- 3. the input check ----------
+        - name: Case C, a draft model without a spec type
+          block:
+            - name: Deploy case C
+              vars:
+                docker_compose_dst_directory_path: "{{ _tmp.path }}"
+                docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
+                llama_server_model: "{{ _model }}"
+                llama_server_draft_model: "{{ _draft }}"
+              ansible.builtin.include_role:
+                name: docker_compose_llama_server
+
+            - name: Case C should have failed before here
+              ansible.builtin.fail:
+                msg: the input check let a draft model without a spec type through
+          rescue:
+            - name: Case C failed at the input check
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Check the inputs'
+                success_msg: "failed at: {{ ansible_failed_task.name }}"
+
+        - name: Case D, extra arguments given as a string
+          block:
+            - name: Deploy case D
+              vars:
+                docker_compose_dst_directory_path: "{{ _tmp.path }}"
+                docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
+                llama_server_model: "{{ _model }}"
+                llama_server_extra_args: --fit off
+              ansible.builtin.include_role:
+                name: docker_compose_llama_server
+
+            - name: Case D should have failed before here
+              ansible.builtin.fail:
+                msg: the input check let a string through as llama_server_extra_args
+          rescue:
+            - name: Case D failed at the input check
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name == 'Check the inputs'
+                success_msg: "failed at: {{ ansible_failed_task.name }}"
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

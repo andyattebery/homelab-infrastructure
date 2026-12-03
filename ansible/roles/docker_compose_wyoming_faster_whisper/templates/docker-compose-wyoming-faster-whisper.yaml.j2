@@ -1,0 +1,37 @@
+---
+services:
+  wyoming-faster-whisper:
+    container_name: wyoming-faster-whisper
+    image: ${WYOMING_FASTER_WHISPER_IMAGE}:${WYOMING_FASTER_WHISPER_IMAGE_TAG}
+    restart: unless-stopped
+{% if wyoming_faster_whisper_nvidia | bool %}
+    runtime: nvidia
+    # The device request (--gpus) needs dockerd's nvidia device driver. Off on a Jetson, where
+    # runtime: nvidia alone gives the container the GPU (README, "On a Jetson Orin").
+{% if wyoming_faster_whisper_gpu_device_request | bool %}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+{% endif %}
+{% endif %}
+{% if wyoming_faster_whisper_cpuset | length > 0 %}
+    # The CPUs the container may run on (README, "On a CPU: the stock image").
+    cpuset: "{{ wyoming_faster_whisper_cpuset }}"
+{% endif %}
+    # Appended to the arguments the image already supplies (README, "The image supplies some
+    # arguments"). Compose interpolates first and splits shlex-style after, so a quoted value inside
+    # EXTRA_PARAMS stays a single argument.
+    command: --model ${WYOMING_FASTER_WHISPER_MODEL} ${WYOMING_FASTER_WHISPER_EXTRA_PARAMS}
+    # Model cache and download directory. Docker creates this root-owned, which is correct:
+    # both images run as root and write model downloads here.
+    volumes:
+      - ${DOCKER_DATA_DIRECTORY}/wyoming-faster-whisper:/data
+    # Wyoming is a raw TCP protocol, not HTTP, so Traefik cannot front it and the published
+    # port is the only way in. No healthcheck here: both images ship their own, which speaks
+    # Wyoming rather than probing the port.
+    ports:
+      - "${WYOMING_FASTER_WHISPER_PORT}:10300"
