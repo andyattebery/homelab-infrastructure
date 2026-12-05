@@ -1,0 +1,483 @@
+---
+# Provisions a Surface Duo (1st gen) over adb after a factory reset: Obtainium and the app list it
+# tracks, the debloat, the keyboard, the default browser, and compiling apps. Whatever adb can't
+# do is listed at the end of each run as what is left for a person.
+#
+# Before the first run: finish Android setup without restoring apps, turn on USB debugging, plug
+# the phone into this Mac on the charger (the compile task is slow the first time), and accept the
+# adb key on the phone.
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-surface-duo.yaml --check   # read-only: what a run would do
+#   .venv/bin/ansible-playbook playbook-surface-duo.yaml
+#
+# Every task is idempotent. Re-run after doing what a run lists until it reports nothing left.
+# --check works here; this playbook doesn't use the docker_compose role.
+#
+# Switches, as JSON so booleans arrive as booleans:
+#   -e '{"surface_duo_obtainium_import": true}'  import the app list. Without it, the import runs
+#                                                only when this run installed Obtainium, because
+#                                                each import waits for a confirmation tap on the
+#                                                phone. An import overwrites the apps Obtainium
+#                                                already tracks; it doesn't duplicate them.
+#   -e '{"surface_duo_animations_off": true}'    set the three animation scales to 0.
+#
+# Undo, one item at a time:
+#   adb shell cmd package install-existing <package>
+#   adb shell ime enable <ime id>
+#   adb shell settings put global <scale> 1
+
+- name: Provision the Surface Duo
+  hosts: localhost
+  gather_facts: false
+  vars:
+    surface_duo_obtainium_import: false
+    surface_duo_animations_off: false
+
+    # The Duo 1 reports device:duo in `adb devices -l`, AT&T and unlocked alike; the Duo 2 is duo2.
+    # Kept in vars so Jinja never sees the backslashes as string escapes.
+    surface_duo_adb_device_pattern: '^\S+\s+device\s.*\sdevice:duo(\s|$)'
+    surface_duo_serial_pattern: '^\S+'
+
+    surface_duo_obtainium_flavours:
+      - dev.imranr.obtainium
+      - dev.imranr.obtainium.fdroid
+    surface_duo_obtainium_apk_url: https://github.com/ImranR98/Obtainium/releases/latest/download/app-arm64-v8a-release.apk
+    # The PGP fingerprint in Obtainium's README. The key file is GitHub's copy of the author's key
+    # (https://github.com/ImranR98.gpg); keys.openpgp.org serves it without a user ID, which gpg
+    # refuses to import.
+    surface_duo_obtainium_pgp_fingerprint: 8E27EC48A4FE21C71055E2E3C4EB2B69C138EBEA
+    surface_duo_obtainium_key: "{{ playbook_dir }}/files/surface-duo/obtainium-signing-key.asc"
+    surface_duo_obtainium_export: "{{ playbook_dir }}/files/surface-duo/obtainium-export.json"
+
+    surface_duo_keyboard_ime: org.futo.inputmethod.latin/.LatinIME
+    surface_duo_browser: org.mozilla.fennec_fdroid
+
+    # Uninstalled for user 0 with `pm uninstall -k --user 0`: the data stays, and
+    # `cmd package install-existing` brings an app back.
+    surface_duo_packages:
+      - com.microsoft.windowsintune.companyportal  # Company Portal (Intune)
+      - com.azure.authenticator                    # Microsoft Authenticator
+      - com.microsoft.appmanager                   # Link to Windows
+      - com.microsoft.emmx                         # Edge
+      - com.microsoft.bing                         # Bing
+      - com.microsoft.amp.apps.bingnews            # Microsoft Start
+      - com.microsoft.skydrive                     # OneDrive
+      - com.microsoft.todos                        # To Do
+      - com.microsoft.teams                        # Teams
+      - com.gamepass                               # Xbox Game Pass
+      - com.microsoft.surface.tips                 # Surface Tips
+      - com.google.android.apps.photos             # Google Photos
+      - com.google.android.videos                  # Google TV
+      - com.google.android.apps.tachyon            # Meet
+      - com.google.android.gm                      # Gmail
+      - com.google.android.apps.docs               # Drive
+      - com.att.myWireless                         # myAT&T, installed from Play during setup
+      - com.att.tv                                 # AT&T TV, installed from Play during setup
+      - com.android.chrome                         # Chrome
+      - com.google.android.youtube                 # YouTube
+      - com.google.android.apps.youtube.music      # YouTube Music
+      - com.microsoft.office.outlook               # Outlook
+      - com.microsoft.office.outlook.configurator  # Outlook's partner-setup companion
+      - com.microsoft.office.onenote               # OneNote
+      - com.microsoft.office.officehubrow          # Microsoft 365 (Office)
+      - com.microsoft.office.officelens            # Lens
+      - com.microsoft.surfaceaudio                 # Surface Audio
+      - com.surface.feedbackapp                    # Surface Feedback
+      - com.microsoft.surface.telem                # Surface telemetry
+    # Uninstalled only once surface_duo_keyboard_ime is installed and is the default keyboard, so
+    # the phone is never left without a keyboard to type on.
+    surface_duo_keyboard_packages:
+      - com.touchtype.swiftkey
+      - com.swiftkey.swiftkeyconfigurator
+    surface_duo_disable_imes:
+      - com.google.android.tts/com.google.android.apps.speech.tts.googletts.settings.asr.voiceime.VoiceInputMethodService
+      - com.google.android.googlequicksearchbox/com.google.android.voicesearch.ime.VoiceInputMethodService
+    surface_duo_animation_scales:
+      - window_animation_scale
+      - transition_animation_scale
+      - animator_duration_scale
+    # Counted on the phone, so a few lines come back instead of the whole dexopt dump.
+    surface_duo_dexopt_count_command: >-
+      dumpsys package dexopt | grep -oE '\[status=[a-z-]+\] \[reason=[a-z0-9-]+\]' | sort | uniq -c | sort -rn
+
+  tasks:
+    # ---------- which phone ----------
+    - name: List adb devices
+      ansible.builtin.command: adb devices -l
+      register: surface_duo_adb_devices
+      changed_when: false
+      check_mode: false
+
+    - name: Pick out the authorized Surface Duos
+      ansible.builtin.set_fact:
+        surface_duo_duos: "{{ surface_duo_adb_devices.stdout_lines | select('match', surface_duo_adb_device_pattern) | list }}"
+
+    - name: Exactly one authorized Surface Duo is connected
+      ansible.builtin.assert:
+        that:
+          - surface_duo_duos | length == 1
+        fail_msg: >-
+          Expected one authorized Surface Duo (state "device", device:duo), found
+          {{ surface_duo_duos | length }}. An "unauthorized" line means the adb key has not been
+          accepted on the phone. adb devices -l: {{ surface_duo_adb_devices.stdout_lines }}
+        quiet: true
+
+    - name: Address it by serial from here on
+      ansible.builtin.set_fact:
+        surface_duo_adb:
+          - adb
+          - -s
+          - "{{ surface_duo_duos | first | regex_search(surface_duo_serial_pattern) }}"
+
+    - name: Read whether the phone has been unlocked since boot
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'getprop', 'sys.user.0.ce_available'] }}"
+      register: surface_duo_ce_available
+      changed_when: false
+      check_mode: false
+
+    - name: The phone has been unlocked since boot
+      ansible.builtin.assert:
+        that:
+          - surface_duo_ce_available.stdout | trim == 'true'
+        fail_msg: >-
+          Unlock the phone once, then re-run. Until the first unlock after a boot, apps that aren't
+          direct-boot aware don't resolve (https finds no browser), so this run would misread the
+          phone's state.
+        quiet: true
+
+    # ---------- what is on it now ----------
+    - name: Read the packages, keyboards, browser and WebView
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell'] + item.command }}"
+      loop:
+        - { key: packages, command: [pm, list, packages, --user, "0"] }
+        - { key: default_ime, command: [settings, get, secure, default_input_method] }
+        - { key: enabled_imes, command: [ime, list, -s] }
+        - key: https_handler
+          command: [cmd, package, resolve-activity, --brief, -a, android.intent.action.VIEW,
+                    -c, android.intent.category.BROWSABLE, -d, "https://example.com"]
+        - { key: webview, command: [dumpsys, package, com.google.android.webview] }
+      loop_control:
+        label: "{{ item.key }}"
+      register: surface_duo_reads
+      changed_when: false
+      check_mode: false
+
+    - name: Parse what the phone reported
+      ansible.builtin.set_fact:
+        surface_duo_installed: "{{ surface_duo_read.packages | map('regex_replace', '^package:', '') | map('trim') | list }}"
+        surface_duo_default_ime: "{{ surface_duo_read.default_ime | first | default('') | trim }}"
+        surface_duo_enabled_imes: "{{ surface_duo_read.enabled_imes | map('trim') | list }}"
+        # The last line is the resolved activity; with no default it's Android's chooser.
+        surface_duo_https_handler: "{{ surface_duo_read.https_handler | last | default('') | regex_replace('/.*$', '') }}"
+        # An update installed over the factory build leaves the factory one under this header.
+        surface_duo_webview_updated: "{{ surface_duo_read.webview | select('search', 'Hidden system packages:') | list | length > 0 }}"
+      vars:
+        surface_duo_read: "{{ dict(surface_duo_reads.results | map(attribute='item.key') | zip(surface_duo_reads.results | map(attribute='stdout_lines'))) }}"
+
+    - name: Work out what this run changes
+      ansible.builtin.set_fact:
+        surface_duo_obtainium_present: "{{ surface_duo_obtainium_flavours | select('in', surface_duo_installed) | list }}"
+        surface_duo_remove: "{{ surface_duo_packages | select('in', surface_duo_installed) | list }}"
+        surface_duo_keyboard_present: "{{ (surface_duo_keyboard_ime | regex_replace('/.*$', '')) in surface_duo_installed }}"
+        surface_duo_imes_to_disable: "{{ surface_duo_disable_imes | select('in', surface_duo_enabled_imes) | list }}"
+        surface_duo_browser_present: "{{ surface_duo_browser in surface_duo_installed }}"
+
+    - name: What this run will do
+      ansible.builtin.debug:
+        msg:
+          - "Obtainium: {{ surface_duo_obtainium_present | join(', ') if surface_duo_obtainium_present else 'not installed, so it gets downloaded, verified and installed' }}"
+          - "Import the app list: {{ surface_duo_obtainium_import | bool or not surface_duo_obtainium_present }}"
+          - "Uninstall ({{ surface_duo_remove | length }}): {{ surface_duo_remove | join(', ') if surface_duo_remove else 'nothing' }}"
+          - "Keyboard: {{ ((surface_duo_keyboard_ime ~ ' is already the default' if surface_duo_default_ime == surface_duo_keyboard_ime else 'make ' ~ surface_duo_keyboard_ime ~ ' the default (now ' ~ surface_duo_default_ime ~ ')') ~ '; SwiftKey: ' ~ ((surface_duo_keyboard_packages | select('in', surface_duo_installed) | join(', ')) or 'already uninstalled')) if surface_duo_keyboard_present else 'replacement not installed, so SwiftKey stays' }}"
+          - "Voice keyboards to turn off: {{ surface_duo_imes_to_disable | join(', ') if surface_duo_imes_to_disable else 'none' }}"
+          - "Default browser: {{ 'already ' ~ surface_duo_browser if surface_duo_https_handler == surface_duo_browser else ('set to ' ~ surface_duo_browser if surface_duo_browser_present else surface_duo_browser ~ ' not installed') }}"
+          - "Animations off: {{ surface_duo_animations_off | bool }}"
+          - "WebView updated past its factory build: {{ surface_duo_webview_updated }}"
+
+    # ---------- Obtainium ----------
+    - name: Install Obtainium, verified against its author's PGP key
+      when:
+        - not ansible_check_mode
+        - not surface_duo_obtainium_present
+      block:
+        - name: Make a scratch directory for the download
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: obtainium
+          register: surface_duo_obtainium_tmp
+
+        - name: Download the APK, checked against the release's .sha256
+          ansible.builtin.get_url:
+            url: "{{ surface_duo_obtainium_apk_url }}"
+            dest: "{{ surface_duo_obtainium_tmp.path }}/obtainium.apk"
+            checksum: "sha256:{{ surface_duo_obtainium_apk_url }}.sha256"
+            mode: "0600"
+
+        - name: Download the .sha256 and its signature
+          ansible.builtin.get_url:
+            url: "{{ surface_duo_obtainium_apk_url }}.{{ item }}"
+            dest: "{{ surface_duo_obtainium_tmp.path }}/obtainium.apk.{{ item }}"
+            mode: "0600"
+          loop:
+            - sha256
+            - sha256.sig
+
+        - name: Make a throwaway gpg home, so the user's keyring is never touched
+          ansible.builtin.file:
+            path: "{{ surface_duo_obtainium_tmp.path }}/gnupg"
+            state: directory
+            mode: "0700"
+
+        - name: Import Obtainium's signing key into it
+          ansible.builtin.command:
+            argv: [gpg, --homedir, "{{ surface_duo_obtainium_tmp.path }}/gnupg", --batch, --quiet,
+                   --import, "{{ surface_duo_obtainium_key }}"]
+          changed_when: false
+
+        - name: The .sha256 is signed by Obtainium's author
+          ansible.builtin.command:
+            argv: [gpg, --homedir, "{{ surface_duo_obtainium_tmp.path }}/gnupg", --batch,
+                   --status-fd, "1", --verify,
+                   "{{ surface_duo_obtainium_tmp.path }}/obtainium.apk.sha256.sig",
+                   "{{ surface_duo_obtainium_tmp.path }}/obtainium.apk.sha256"]
+          register: surface_duo_obtainium_gpg
+          changed_when: false
+          failed_when: >-
+            surface_duo_obtainium_gpg.rc != 0 or
+            ('VALIDSIG ' ~ surface_duo_obtainium_pgp_fingerprint) not in surface_duo_obtainium_gpg.stdout
+
+        - name: Install Obtainium
+          ansible.builtin.command:
+            argv: "{{ surface_duo_adb + ['install', surface_duo_obtainium_tmp.path ~ '/obtainium.apk'] }}"
+          register: surface_duo_obtainium_install
+          changed_when: "'Success' in surface_duo_obtainium_install.stdout"
+          failed_when: "'Success' not in surface_duo_obtainium_install.stdout"
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ surface_duo_obtainium_tmp.path }}"
+            state: absent
+          when: surface_duo_obtainium_tmp.path is defined
+
+    - name: Open Obtainium's import of the app list (confirm the dialog on the phone)
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW',
+                 '-d', surface_duo_obtainium_import_link, surface_duo_obtainium_package] }}"
+      vars:
+        # Inline, fully percent-encoded: Obtainium has no intent for importing a file, and its
+        # documented obtainium://apps/ link takes a JSON array of app configs.
+        surface_duo_obtainium_import_link: >-
+          obtainium://apps/{{ (lookup('file', surface_duo_obtainium_export) | from_json).apps
+          | to_json(separators=(',', ':')) | urlencode | replace('/', '%2F') }}
+        surface_duo_obtainium_package: "{{ (surface_duo_obtainium_present + surface_duo_obtainium_flavours) | first }}"
+      register: surface_duo_obtainium_import_run
+      changed_when: true
+      failed_when: >-
+        surface_duo_obtainium_import_run.rc != 0 or
+        'Error' in surface_duo_obtainium_import_run.stdout ~ surface_duo_obtainium_import_run.stderr
+      when:
+        - not ansible_check_mode
+        - surface_duo_obtainium_import | bool or surface_duo_obtainium_install is changed
+
+    # ---------- debloat ----------
+    - name: Uninstall the debloat list for user 0
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'pm', 'uninstall', '-k', '--user', '0', item] }}"
+      loop: "{{ surface_duo_remove }}"
+      register: surface_duo_uninstall
+      changed_when: "'Success' in surface_duo_uninstall.stdout"
+      failed_when: "'Success' not in surface_duo_uninstall.stdout"
+      when: not ansible_check_mode
+
+    # ---------- keyboard ----------
+    - name: Enable the replacement keyboard
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'ime', 'enable', surface_duo_keyboard_ime] }}"
+      register: surface_duo_ime_enable
+      changed_when: "'now enabled' in surface_duo_ime_enable.stdout"
+      when:
+        - not ansible_check_mode
+        - surface_duo_keyboard_present
+        - surface_duo_keyboard_ime not in surface_duo_enabled_imes
+
+    - name: Make the replacement keyboard the default
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'ime', 'set', surface_duo_keyboard_ime] }}"
+      register: surface_duo_ime_set
+      changed_when: true
+      failed_when: "'selected' not in surface_duo_ime_set.stdout"
+      when:
+        - not ansible_check_mode
+        - surface_duo_keyboard_present
+        - surface_duo_default_ime != surface_duo_keyboard_ime
+
+    - name: Read the default keyboard again
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'settings', 'get', 'secure', 'default_input_method'] }}"
+      register: surface_duo_default_ime_now
+      changed_when: false
+      check_mode: false
+
+    - name: Uninstall SwiftKey, only once the replacement keyboard is the default
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'pm', 'uninstall', '-k', '--user', '0', item] }}"
+      loop: "{{ surface_duo_keyboard_packages | select('in', surface_duo_installed) | list }}"
+      register: surface_duo_keyboard_uninstall
+      changed_when: "'Success' in surface_duo_keyboard_uninstall.stdout"
+      failed_when: "'Success' not in surface_duo_keyboard_uninstall.stdout"
+      when:
+        - not ansible_check_mode
+        - surface_duo_default_ime_now.stdout | trim == surface_duo_keyboard_ime
+
+    - name: The default keyboard is not one of the voice keyboards being turned off
+      ansible.builtin.assert:
+        that:
+          - surface_duo_default_ime_now.stdout | trim not in surface_duo_disable_imes
+        fail_msg: "The default keyboard is {{ surface_duo_default_ime_now.stdout | trim }}; set a typing keyboard first."
+        quiet: true
+
+    - name: Turn off the Google voice keyboards
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'ime', 'disable', item] }}"
+      loop: "{{ surface_duo_imes_to_disable }}"
+      register: surface_duo_ime_disable
+      changed_when: "'now disabled' in surface_duo_ime_disable.stdout"
+      failed_when: "'disabled' not in surface_duo_ime_disable.stdout"
+      when: not ansible_check_mode
+
+    # ---------- browser ----------
+    - name: Make Fennec the default browser
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'cmd', 'role', 'add-role-holder', '--user', '0',
+                 'android.app.role.BROWSER', surface_duo_browser] }}"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - surface_duo_browser_present
+        - surface_duo_https_handler != surface_duo_browser
+
+    # ---------- animations ----------
+    - name: Read the animation scales
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'settings', 'get', 'global', item] }}"
+      loop: "{{ surface_duo_animation_scales }}"
+      register: surface_duo_scales
+      changed_when: false
+      check_mode: false
+      when: surface_duo_animations_off | bool
+
+    - name: Turn animations off
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'settings', 'put', 'global', item.item, '0'] }}"
+      loop: "{{ surface_duo_scales.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - surface_duo_animations_off | bool
+        - item.stdout | trim not in ['0', '0.0']
+
+    # ---------- compile ----------
+    - name: Count apps by compile state, before
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', surface_duo_dexopt_count_command] }}"
+      register: surface_duo_dexopt_before
+      changed_when: false
+      check_mode: false
+
+    - name: Compile apps now with the background dexopt job
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'cmd', 'package', 'bg-dexopt-job'] }}"
+      register: surface_duo_dexopt_job
+      changed_when: false
+      failed_when: surface_duo_dexopt_job.rc != 0 or 'Failure' in surface_duo_dexopt_job.stdout
+      when: not ansible_check_mode
+
+    - name: Count apps by compile state, after
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', surface_duo_dexopt_count_command] }}"
+      register: surface_duo_dexopt_after
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Compile state
+      ansible.builtin.debug:
+        msg:
+          before: "{{ surface_duo_dexopt_before.stdout_lines | map('trim') | list }}"
+          after: "{{ surface_duo_dexopt_after.stdout_lines | default([]) | map('trim') | list }}"
+
+    # ---------- check and hand over ----------
+    - name: Read the packages, keyboards and browser again
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell'] + item.command }}"
+      loop:
+        - { key: packages, command: [pm, list, packages, --user, "0"] }
+        - { key: default_ime, command: [settings, get, secure, default_input_method] }
+        - { key: enabled_imes, command: [ime, list, -s] }
+        - key: https_handler
+          command: [cmd, package, resolve-activity, --brief, -a, android.intent.action.VIEW,
+                    -c, android.intent.category.BROWSABLE, -d, "https://example.com"]
+      loop_control:
+        label: "{{ item.key }}"
+      register: surface_duo_rereads
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: The phone is in the intended state
+      ansible.builtin.assert:
+        that:
+          - surface_duo_packages | select('in', surface_duo_installed_after) | list | length == 0
+          - surface_duo_disable_imes | select('in', surface_duo_enabled_imes_after) | list | length == 0
+          - not surface_duo_keyboard_present or surface_duo_default_ime_after == surface_duo_keyboard_ime
+          - not surface_duo_keyboard_present or surface_duo_keyboard_packages | select('in', surface_duo_installed_after) | list | length == 0
+          - not surface_duo_browser_present or surface_duo_https_handler_after == surface_duo_browser
+        fail_msg: >-
+          Still installed: {{ (surface_duo_packages + surface_duo_keyboard_packages) | select('in', surface_duo_installed_after) | list }};
+          voice keyboards enabled: {{ surface_duo_disable_imes | select('in', surface_duo_enabled_imes_after) | list }};
+          default keyboard: {{ surface_duo_default_ime_after }}; https opens in: {{ surface_duo_https_handler_after }}
+        quiet: true
+      vars:
+        surface_duo_reread: "{{ dict(surface_duo_rereads.results | map(attribute='item.key') | zip(surface_duo_rereads.results | map(attribute='stdout_lines'))) }}"
+        surface_duo_installed_after: "{{ surface_duo_reread.packages | map('regex_replace', '^package:', '') | map('trim') | list }}"
+        surface_duo_enabled_imes_after: "{{ surface_duo_reread.enabled_imes | map('trim') | list }}"
+        surface_duo_default_ime_after: "{{ surface_duo_reread.default_ime | first | default('') | trim }}"
+        surface_duo_https_handler_after: "{{ surface_duo_reread.https_handler | last | default('') | regex_replace('/.*$', '') }}"
+      when: not ansible_check_mode
+
+    - name: Read the animation scales again
+      ansible.builtin.command:
+        argv: "{{ surface_duo_adb + ['shell', 'settings', 'get', 'global', item] }}"
+      loop: "{{ surface_duo_animation_scales }}"
+      register: surface_duo_scales_after
+      changed_when: false
+      when:
+        - not ansible_check_mode
+        - surface_duo_animations_off | bool
+
+    - name: The animation scales are 0
+      ansible.builtin.assert:
+        that:
+          - surface_duo_scales_after.results | map(attribute='stdout') | map('trim') | reject('in', ['0', '0.0']) | list | length == 0
+        quiet: true
+      when:
+        - not ansible_check_mode
+        - surface_duo_animations_off | bool
+
+    - name: Left for a person
+      ansible.builtin.debug:
+        msg: "{{ surface_duo_todo if surface_duo_todo else ['Nothing left to do.'] }}"
+      vars:
+        surface_duo_todo: >-
+          {{ (['Confirm the import dialog in Obtainium, then install its apps from Obtainium.']
+              if surface_duo_obtainium_import_run is changed else [])
+           + ([] if surface_duo_keyboard_present else
+              ['Install FUTO Keyboard from Obtainium, then re-run: SwiftKey stays until FUTO is the default keyboard.'])
+           + ([] if surface_duo_browser_present else
+              ['Install Fennec from Obtainium, then re-run to make it the default browser.'])
+           + ([] if surface_duo_webview_updated else
+              ['Update Android System WebView from the Play Store updates page. Play will not open app pages without a login.']) }}
