@@ -81,7 +81,10 @@ adapter, and it shares header *n*'s PWM.
 
 ### Header to fan mapping
 
-Rewired 2026-10-23. RPMs read the same day with every header in manual at 100% duty. "—" is
+Rewired 2026-10-23. On 2026-12-07 the PCIe fan was replaced and moved from FAN5 to FAN4, to make
+room for the GPU swap. The old one, a reverse-blade Arctic P12 Pro, caught its blades on the PCIe
+cards, which is why FAN5 read no tach. The new one is a regular P12 Pro, mounted with its frame
+bracing toward the cards. RPMs read 2026-12-07 with every header in manual at 100% duty. "—" is
 the BMC's `No Reading`.
 
 | header | `FANn` RPM | `FANn_2` RPM | fan |
@@ -89,24 +92,16 @@ the BMC's `No Reading`.
 | FAN1 | 3700 | — | CPU fan |
 | FAN2 | 2400 | 2300 | 2x rear 80mm, Noctua NF-A8 PWM, on a dual fan adapter |
 | FAN3 | 4900 | — | HBA fan, Noctua NF-A4x20 |
-| FAN4 | — | — | *empty* |
-| FAN5 | **—** | — | 120mm PCIe fan, Arctic P12 Pro, aimed at the NIC and the HBA |
+| FAN4 | 3000 | — | 120mm PCIe fan, Arctic P12 Pro, blowing on the PCIe cards |
+| FAN5 | — | — | *empty* |
 | FAN6 | 1800 | — | front 120mm fan 3, EK-Vardar F4-120ER |
-| FAN7 | 1700 | **—** | front 120mm fans 1 and 2, EK-Vardar F4-120ER, on a dual fan adapter |
+| FAN7 | 1700 | 1800 | front 120mm fans 1 and 2, EK-Vardar F4-120ER, on a dual fan adapter |
 
 Eight fans on six headers. The labels in the fan-control script's `LABEL` column come from
 `ansible/host_vars/nas-host-01/vars.yaml`.
 
 ### Known issues
 
-- **FAN5 reports no tach.** The 120mm PCIe fan's header reads `ns` / `No Reading` at 100%
-  duty, the same as empty FAN4, so the BMC gets no tach signal from that fan and cannot see it
-  fail. Whether the fan spins was not checked.
-- **FAN7's second tach reads nothing.** FAN7 carries two front fans on a dual fan adapter, but
-  only `FAN7` reports; `FAN7_2` is `No Reading`. FAN2's adapter reports both fans, so the
-  board's second tach input works. Either FAN7's adapter does not carry the second fan's tach
-  to pin 5, which a generic splitter does not, or that fan's tach is not connected. One front
-  fan is unmonitored.
 - **FAN3 did not respond to PWM on 2026-09-04:** 4900 RPM at both 35% and 100% duty. That
   usually means a 3-pin fan on a PWM header, seeing a constant 12 V. Not re-tested since the
   rewiring.
@@ -294,7 +289,7 @@ Connected to the case backplane that all of the hard drives are connected to.
 
 - **CPU**: AMD EPYC 7282 — 16 cores / 32 threads
 - **RAM**: 192 GB DDR4-3200 as 4× 32 GB + 4× 16 GB, all running at 3200 MT/s
-- **BIOS**: P3.90
+- **BIOS**: 4.30 (2026-12-06). **BMC**: 03.08.00 (2026-12-05)
 - **Hypervisor**: PVE 9.2.18, running kernel 7.0.14-15-pve, Ceph 20.2.4 tentacle (2026-09-10)
     - **7.0.14-16-pve is installed and on both ESPs**, so the next boot changes the kernel as
       well as applying the `memmap=` reservations below. Two variables, one reboot.
@@ -322,12 +317,12 @@ media-01 holds one snapshot, `pre-26-04`, from before the Ubuntu 26.04 upgrade (
 
 ## BIOS settings
 
-BIOS P3.90. These are the settings that differ from the BIOS's own defaults: after a BIOS update
-that resets to defaults, set them again.
-- **Source:** the BMC's Redfish service, `Systems/Self/Bios` against the BIOS's attribute
-  registry, which carries the defaults. Of 732 comparable settings, 24 differ.
-- **The BMC web UI has a BIOS settings page.** DRAM scrub time was set there, and a change made
-  there waits for the next boot.
+BIOS 4.30. These are the settings that differ from the BIOS's own defaults: after a BIOS update
+that resets to defaults, set them again in setup.
+- **Source:** the BIOS's own upload to the BMC (Redfish `Systems/Self/Bios`, 2026-12-07) against
+  4.30's attribute registry, which carries the defaults. Of 732 comparable settings, 29 differ:
+  the 24 in the two tables (the Slot OpROM row is two) and the 5 under "Not settings".
+- **Set them in setup, not on the BMC's BIOS page:** see "The BMC's copy of the BIOS".
 
 ### Settings the host depends on
 
@@ -342,37 +337,44 @@ that resets to defaults, set them again.
 | Re-Size BAR Support | PCI settings | Enabled | Disabled | inferred: the Arc B580 |
 | Primary Graphic Adapter | Chipset | Onboard | PCI Express | console on the BMC's VGA, not on a passthrough GPU |
 | SR-IOV Support | Chipset Configuration | Enabled | Disabled | not recorded; nothing in this repo uses SR-IOV |
-| DRAM scrub time | AMD CBS → DF Common Options → Scrubber | 24 hours | Auto | staged through the BMC by 2026-11-29, so it applies from the first boot after that. Auto runs a 4 h 35 min pass on this board: see "Keeping the SEL usable" |
+| DRAM scrub time | AMD CBS → DF Common Options → Scrubber | 24 hours | Auto | Auto runs a 4 h 35 min pass on this board: see "Keeping the SEL usable". Set in setup on 2026-12-07; staged through the BMC on 3.90, it never applied |
 | Enable AER Cap | AMD CBS → NBIO Common Options | Enabled | Auto | ACS needs it: ACS Enable's help reads "AER must be enabled for ACS enable to work" |
 | ACS Enable | AMD CBS → NBIO Common Options | Enabled | Auto | one IOMMU group per root port, so a passthrough start takes only its own devices: see "Resource mappings" |
 | PCIe ARI Support | AMD CBS → NBIO Common Options | Enabled | Disabled | set together with ACS on 2026-12-07; whether ACS needs it is untested |
-| Boot option priorities | Boot | the two rpool Optane EFI entries, then the EFI menu; every later option Disabled | — | with the other NVMe drives' options enabled, 4.30 put them first and found no boot device |
+| Boot option priorities | Boot | Linux Boot Manager on each rpool ESP, then the two ESPs' fallback `UEFI OS` entries, then the EFI shell; every later option Disabled | — | with the other NVMe drives' options enabled, 4.30 put them first and found no boot device |
 
-**The last four rows come from BIOS 4.30, 2026-12-07.**
+**The NBIO rows.**
 - On 3.90 the three NBIO settings sat at their defaults, and the IOMMU groups were split anyway.
 - On 4.30, Auto left the root ports without AER, and the groups merged.
 - A ROMED8-2T Proxmox passthrough guide sets PCIe ARI Support to Disabled. Here passthrough works with it Enabled,
   so it is the first thing to try if a passed-through device misbehaves.
+
+**The boot entries.** The 2026-12 flashes and CMOS clear wiped the Linux Boot Manager entries. The
+`UEFI OS` ones came back by themselves, and the host booted from them. `proxmox-boot-tool reinit`
+recreates the Linux Boot Manager entries: it runs `bootctl install` on each ESP, which puts its
+entry at the top of the boot order.
 
 ### Preferences
 
 | setting | where | set to | default | note |
 | --- | --- | --- | --- | --- |
 | Global C-state Control | AMD CBS → CPU Common Options | Enabled | Auto | power saving |
+| DF Cstates | AMD CBS → NBIO Common Options → SMU Common Options | Enabled | Auto | power saving; set 2026-12-07 |
 | OC Mode | AMD CBS → CPU Common Options | Customized | Normal Operation | every option under it is at its default |
-| Slot OpROM: PCIE2/M2_1, PCIE5, PCIE6, PCIE7 | CSM / slot OpROM | Disabled | Auto | |
+| Slot OpROM: PCIE1, PCIE5 | CSM / slot OpROM | Disabled | Auto | the HBA and the splitter (ConnectX-4, P1600Xs). The other slots stay at Auto; on 3.90, PCIE2/M2_1, PCIE6 and PCIE7 were Disabled too |
+| Boot option filter | CSM | UEFI only | UEFI and Legacy | the host boots UEFI (systemd-boot); set 2026-12-07 |
 | Full Screen Logo | Boot | Disabled | Enabled | POST messages shown |
 | Super IO serial port | Super IO Configuration | 2F8h/IRQ3 | 3F8h/IRQ4 | serial console; see below |
 | Terminal Type | Serial Port Console Redirection | VT100 or VT100+ | VT-UTF8 | serial console; see below |
 | Sata1 SGPIO | AMD CBS → FCH | Auto | Disabled | the drives are on the HBA, not onboard SATA |
 
 **The two serial rows.** Nothing in this repo sets up a serial console.
-- P3.90's registry lists only 3F8h/IRQ4 and 3E8h/IRQ4 for the serial port. 2F8h/IRQ3 is not
-  among them, so whether setup offers it after a reset is unknown.
+- Neither P3.90's nor 4.30's registry lists 2F8h/IRQ3 for the serial port, only 3F8h/IRQ4 and
+  3E8h/IRQ4. 4.30's setup offers it anyway: it was set there on 2026-12-07, after a CMOS clear.
 - Terminal Type is VT100 or VT100+. The registry gives both options the value name `TER001VT100`,
   so Redfish cannot tell which is set; setup shows it.
 
-**Not settings.** Three more rows also differ, and the BIOS and BMC fill them in themselves:
+**Not settings.** Five more also differ, and the BIOS and BMC fill them in themselves:
 - the Redfish host interface's IP, mask and port (169.254.0.17/16, 443);
 - "Combo CBS";
 - "Manual setting IPMI LAN", which reads "No change", not one of its options (No, Yes). A reset
@@ -393,6 +395,45 @@ so a BIOS update does not reset it.
 Console (§3.3.7), Server Mgmt (§3.4) and Boot (§3.6). The AMD CBS paths, IOMMU, Re-Size BAR and
 Primary Graphic Adapter are not in it; their places come from the setting names. Slot OpROM's
 comes from the registry, which lists the slot OpROMs right after CSM.
+
+### BIOS updates
+
+**Plan a CMOS clear with every BIOS flash.** Earlier BIOS updates on this board needed one, and in
+December every flash left POST hung until one was done:
+- On 2026-12-06 five flashes all hung at POST: 4.30 from the BMC web UI with "Preserve BIOS
+  configuration" on, then off twice; 3.90 with it off; and 4.30 over Redfish with `"Config": 4`
+  ("Overwrite BIOS settings"). A BMC cold reset and an AC cycle changed nothing.
+- The physical CMOS clear on 12-07 fixed it. The pad is CLRMOS1, with the CMOS battery out
+  (manual p.40). Reaching it means pulling the server and most of the PCIe cards.
+- After it, setup is at defaults: the console is on a PCIe GPU (Primary Graphic Adapter = PCI
+  Express), and the boot tries legacy and PXE first. Enter setup with a physical keyboard,
+  pressing Del early, and set the tables above.
+- Boot the first time with start-at-boot off for 200 and 201: see "Resource mappings".
+
+`scripts/asrock-bmc-bios-flash.sh` flashes over Redfish with ASRock's documented request, which
+avoids the web UI's short session timeout.
+
+### The BMC's copy of the BIOS
+
+At every POST the BIOS syncs with the BMC over the Redfish host interface, the BMC's virtual USB
+NIC (169.254.0.17). It applies settings staged on the BMC, uploads its own settings, its setup
+pages and the hardware inventory, and marks the sync complete. The BMC web UI's BIOS settings page
+and Redfish `Systems/Self/Bios` show what the last completed sync uploaded.
+- **From the BMC 3.08 upgrade (2026-12-05) to 2026-12-07, no sync completed.** The BIOS re-posted
+  the whole inventory at every POST, one request every ~5 s, which made POST about 13 minutes. The
+  BMC went on showing 3.90's settings, and its BIOS page showed memory channel G disabled, from
+  before the 2026-05-11 fix. The DRAM scrub time staged there never applied. The likely cause: the
+  upgrade kept 2.02's Redfish data.
+- **The fix:** Maintenance → Restore Factory Defaults with every item ticked except Redfish ("The
+  following checked configurations will be preserved through the restore operation"). The next
+  boot uploaded everything once and reached the boot loader in under 2 minutes.
+- Those ticks come from the Preserve Configuration page, which BMC firmware flashes also use.
+  Redfish is unticked there since.
+- The BMC's event log no longer records the syncs. Its audit log (`Managers/Self/LogServices/AuditLog`)
+  does, as `in-band-user` from 169.254.0.18.
+- The BMC's BIOS page stages a change for the next POST (not tried since the fix). Before rebooting
+  after any change there, compare `Bios/SD` with `Bios`: Auto in one of the NBIO rows above merges
+  the IOMMU groups.
 
 ## Use
 
@@ -547,8 +588,10 @@ The mechanism, consistent across every boot on record:
 > (the Optanes `46/47` → `48/49`, the BMC's VGA lands on `46:00.0`) and every IOMMU group after
 > it shifts by three (`nvidia_rtx_a4000` 97 → 100).
 
-The POST-time marker is the BIOS's own SEL entry `System Firmwares | Unrecoverable video
-controller failure`: the VGA is inside the same AST2500 as the BMC. The kernel-side marker is
+On BMC firmware 2.02 the POST-time marker was the BIOS's own SEL entry `System Firmwares |
+Unrecoverable video controller failure`: the VGA is inside the same AST2500 as the BMC. It no
+longer marks that boot. Since the 3.08 upgrade (2026-12-05) the BIOS logs a pair of them on nearly
+every POST, with the BMC ready, and the host boots normally. The kernel-side marker still holds:
 `ipmi_si … BMC returned incorrect response` instead of `Found new BMC` at boot; the collector
 exports it as `pve_pci_mapping_bmc_kcs_ok`.
 
@@ -560,9 +603,9 @@ restarts — six self-restarts in the twelve days to 09-09 and one hour-long han
 its host interface does. The 2026-08-28 event had the same shape (host off 16:19, BMC reboot
 16:26, power-on at BMC boot 16:28, kernel's first IPMI exchange failed).
 
-Open follow-ups, none of them Ansible: update the BMC (2.08 public, 3.04 via ASRock support);
-reseat/inspect the CPU for the THERMTRIP. Onboard LAN1/LAN2 are Enabled, the hardware default, so a
-BIOS that skips the setting lands on the same enumeration as one that applies it.
+Open follow-up, not Ansible: reseat/inspect the CPU for the THERMTRIP. The BMC is on 03.08.00
+since 2026-12-05. Onboard LAN1/LAN2 are Enabled, the hardware default, so a BIOS that skips the
+setting lands on the same enumeration as one that applies it.
 
 A reboot here stalls every Ceph-backed guest unless the cluster has three monitors in quorum, so
 check `ceph -s` before taking the host down.
@@ -578,11 +621,12 @@ Two settings that must be left as they are:
   BMC restarts itself every couple of days, so enabling it would trade a rare enumeration flip
   that one playbook run fixes for a regular hard-down.
 
-**Keeping the SEL usable.** The event log holds 3,639 entries (65,502 bytes). Once it is full,
-BMC firmware 2.02 drops every new event.
+**Keeping the SEL usable.** The event log holds 3,639 entries (65,502 bytes). Once it was full,
+BMC firmware 2.02 dropped every new event. Firmware 3.08 (since 2026-12-05) has not had a full log
+yet.
 - It filled on 2026-11-07 and recorded nothing for 20 days, including the 2026-11-26 power-off.
-- The web UI's Circular Storage Policy does not change that: once set on the full log, no record
-  was added or overwritten.
+- On 2.02 the web UI's Circular Storage Policy did not change that: once set on the full log, no
+  record was added or overwritten.
 - So the log is cleared by hand: BMC web UI → Logs & Reports → IPMI Event Log → Clear Event Logs.
 - `ipmi-sel-nearly-full` warns at 20 % free. It is in `rules-ipmi.yaml`, fed by the exporter's
   `sel` collector.
@@ -641,8 +685,8 @@ Declared in `ansible/host_vars/nas-host-01/vars.yaml`, written to `/etc/kernel/c
 **Do not replace this with rasdaemon's soft-offline.** The kernel refuses it on this host —
 `thp split failed` for pages inside a transparent huge page, `unhandlable page` for others.
 
-Check it with `grep -c memmap /proc/cmdline` = 5 and the ranges absent from `/proc/iomem` as
-`System RAM`. Neither `ras-mc-ctl --summary` nor `HardwareCorrupted` reports anything here:
+Check it with `grep -o 'memmap=' /proc/cmdline | wc -l` = 5 and the ranges absent from
+`/proc/iomem` as `System RAM`. Neither `ras-mc-ctl --summary` nor `HardwareCorrupted` reports anything here:
 rasdaemon cannot subscribe to `ras:memory_failure_event` on this kernel, and a `memmap=`
 reservation is never handed to the allocator so nothing is poisoned.
 
@@ -675,8 +719,11 @@ errors: see "Corrected memory errors".
 
 What has stayed constant since before May:
 - the PSU, a Seasonic PRIME TX-850 from March 2020;
-- the board: the VRM, the power-fault latch and BMC firmware 2.02;
+- the board: the VRM and the power-fault latch;
 - the CPU.
+
+BMC firmware 2.02 was constant through all five; it is 03.08.00 since 2026-12-05, so a power-off
+from now on rules out firmware 2.02 as the cause.
 
 A PSU protection latch-off and a board power-fault latch look the same in every durable log. What
 separates them is `chassis status` (Main Power Fault, Power Overload, Last Power Event):

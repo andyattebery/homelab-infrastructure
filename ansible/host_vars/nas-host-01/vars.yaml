@@ -152,7 +152,7 @@ textfile_collector_pcie_aer_masked_ports: "{{ pcie_aer_cor_mask_ports }}"
 journald_config_settings:
   SyncIntervalSec: "30s"
 
-# ROMED8-2T fan headers, wired as of 2026-10-23 (hardware/nas-host-01.md, "Header to fan
+# ROMED8-2T fan headers, wired as of 2026-12-07 (hardware/nas-host-01.md, "Header to fan
 # mapping"). The labels are display-only, a LABEL column in the script's tables; the role sets
 # no fan mode or duty.
 install_ipmitool_asrock_fan_control: true
@@ -160,7 +160,7 @@ ipmitool_asrock_fan_control_labels:
   1: CPU fan
   2: Rear 80mm fans (dual fan adapter)
   3: HBA 40mm fan
-  # 4 is empty
-  5: PCIe 120mm fan
+  4: PCIe 120mm fan
+  # 5 is empty
   6: Front 120mm fan 3
   7: Front 120mm fans 1 and 2 (dual fan adapter)
