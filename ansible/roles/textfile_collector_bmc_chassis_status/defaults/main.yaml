@@ -1,0 +1,15 @@
+---
+# BMCs to poll: a list of {host, username, password}. Write host exactly as the
+# prometheus-community/ipmi_exporter target names the same BMC, so alerts can join the two.
+textfile_collector_bmc_chassis_status_bmcs: []
+textfile_collector_bmc_chassis_status_interval_seconds: 30
+# IPMI 2.0 cipher suite. 3 is FreeIPMI's default, and so what ipmi_exporter already uses against
+# the same BMCs. ipmitool 1.8.19's own default is 17.
+textfile_collector_bmc_chassis_status_cipher_suite: 3
+# Session privilege. ipmi_exporter's chassis collector reads the same command at USER.
+textfile_collector_bmc_chassis_status_privilege: USER
+textfile_collector_bmc_chassis_status_script_path: /usr/local/sbin/bmc-chassis-status
+# One <host>.user and one <host>.pass per BMC, root-only.
+textfile_collector_bmc_chassis_status_config_dir: /etc/bmc-chassis-status
+# One <host>.json per BMC: the last raw bytes and whether the last poll succeeded.
+textfile_collector_bmc_chassis_status_state_dir: /var/lib/bmc-chassis-status

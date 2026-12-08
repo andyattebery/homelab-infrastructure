@@ -1,0 +1,43 @@
+---
+- name: Validate pcie_aer_cor_mask inputs
+  ansible.builtin.assert:
+    that:
+      - pcie_aer_cor_mask_state in ['masked', 'unmasked']
+      - pcie_aer_cor_mask_bits is match('^0x[0-9a-fA-F]{1,8}$')
+      - pcie_aer_cor_mask_ports | length > 0
+      - >-
+        pcie_aer_cor_mask_ports
+        | select('match', '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}[.][0-7]$')
+        | list | length == pcie_aer_cor_mask_ports | length
+    fail_msg: >-
+      pcie_aer_cor_mask needs a state of masked or unmasked, hex bits (0x00000001), and at least
+      one root port as a lowercase PCI address (0000:c0:03.4). Got state={{ pcie_aer_cor_mask_state }}
+      bits={{ pcie_aer_cor_mask_bits }} ports={{ pcie_aer_cor_mask_ports }}
+    quiet: true
+
+- name: Deploy the mask script
+  ansible.builtin.copy:
+    src: pcie_aer_cor_mask.py
+    dest: "{{ pcie_aer_cor_mask_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart pcie-aer-cor-mask
+
+- name: Render pcie-aer-cor-mask.service
+  ansible.builtin.template:
+    src: pcie-aer-cor-mask.service.j2
+    dest: /etc/systemd/system/pcie-aer-cor-mask.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart pcie-aer-cor-mask
+
+# Runs the oneshot now, on the first deploy, as well as enabling it for every boot. A unit that is
+# already active (exited) is left alone; changes reach it through the handler.
+- name: Enable and start pcie-aer-cor-mask.service
+  ansible.builtin.systemd_service:
+    name: pcie-aer-cor-mask.service
+    daemon_reload: true
+    enabled: true
+    state: started

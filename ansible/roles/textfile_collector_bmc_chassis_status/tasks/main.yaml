@@ -1,0 +1,88 @@
+---
+# Checked on derived lists rather than in a loop. A failed assert in a loop prints each item's full
+# dict, password included, whatever its loop_control label says.
+- name: Validate textfile_collector_bmc_chassis_status_bmcs
+  ansible.builtin.assert:
+    that:
+      - _bmcs | length > 0
+      - >-
+        _bmcs | map(attribute='host', default='')
+        | select('match', '^[A-Za-z0-9][A-Za-z0-9.-]*$') | list | length == _bmcs | length
+      - _bmcs | map(attribute='username', default='') | select | list | length == _bmcs | length
+      - _bmcs | map(attribute='password', default='') | select | list | length == _bmcs | length
+    fail_msg: >-
+      Each textfile_collector_bmc_chassis_status_bmcs entry needs host (a DNS name or address),
+      username and password. Hosts given: {{ _bmcs | map(attribute='host', default='(missing)') | list }}
+    quiet: true
+  vars:
+    _bmcs: "{{ textfile_collector_bmc_chassis_status_bmcs }}"
+
+- name: Install ipmitool
+  ansible.builtin.apt:
+    name: ipmitool
+    state: present
+
+- name: Create the BMC credentials directory
+  ansible.builtin.file:
+    path: "{{ textfile_collector_bmc_chassis_status_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write each BMC's username
+  ansible.builtin.copy:
+    dest: "{{ textfile_collector_bmc_chassis_status_config_dir }}/{{ item.host }}.user"
+    content: "{{ item.username }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ textfile_collector_bmc_chassis_status_bmcs }}"
+  loop_control:
+    label: "{{ item.host }}"
+  no_log: true
+
+# ipmitool -f reads at most 20 bytes and stops at the first newline, so the trailing one is
+# harmless (lib/ipmi_main.c, ipmi_password_file_read, 1.8.19).
+- name: Write each BMC's password
+  ansible.builtin.copy:
+    dest: "{{ textfile_collector_bmc_chassis_status_config_dir }}/{{ item.host }}.pass"
+    content: "{{ item.password }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ textfile_collector_bmc_chassis_status_bmcs }}"
+  loop_control:
+    label: "{{ item.host }}"
+  no_log: true
+
+- name: Create the state directory
+  ansible.builtin.file:
+    path: "{{ textfile_collector_bmc_chassis_status_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the chassis status script
+  ansible.builtin.copy:
+    src: bmc_chassis_status.py
+    dest: "{{ textfile_collector_bmc_chassis_status_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+# A static import, so a playbook's tags reach the wrapper, service and timer. A dynamic
+# include_role would stop them (stable-2.21 playbooks_tags).
+- name: Configure bmc-chassis-status textfile collector
+  ansible.builtin.import_role:
+    name: textfile_collector
+  vars:
+    textfile_collector_name: bmc-chassis-status
+    textfile_collector_interval_seconds: "{{ textfile_collector_bmc_chassis_status_interval_seconds }}"
+    textfile_collector_source_cmd: >-
+      {{ textfile_collector_bmc_chassis_status_script_path }}
+      --config-dir {{ textfile_collector_bmc_chassis_status_config_dir }}
+      --state-dir {{ textfile_collector_bmc_chassis_status_state_dir }}
+      --cipher-suite {{ textfile_collector_bmc_chassis_status_cipher_suite }}
+      --privilege {{ textfile_collector_bmc_chassis_status_privilege }}{% for bmc in textfile_collector_bmc_chassis_status_bmcs %} --host {{ bmc.host }}{% endfor %}

@@ -312,13 +312,10 @@
         docker_compose_gpu_encoder_sweep_node_hub_url: "https://ges-hub.{{ domain_name }}"
         docker_compose_gpu_encoder_sweep_node_work_root: "{{ media_sweep_work_root }}"
         docker_compose_gpu_encoder_sweep_node_nvidia_gpu: true
-        # The Arc is NOT wired, and that is not an oversight: the B580 is declared
-        # `state: absent` for this VM because the card is faulty — hardware/nas-host-01.md:349.
-        # Measured 2026-09-15: lspci shows only the bochs VGA and the A4000, neither xe nor i915 is
-        # loaded, and /dev/dri/by-path holds one render node (the A4000's). So there is no
-        # pci-0000:02:00.0-render to name, the catalogue carries no Intel encoder_unit, and setting
-        # _intel_gpu: true here would advertise a lane that cannot be measured. Flip it back to true
-        # when a working card is passed through again.
+        # The Arc is NOT wired, and that is not an oversight. The card itself works in this VM
+        # (hardware/nas-host-01.md, PCIE3), but the hub's catalogue had no Intel encoder_unit when
+        # this was last checked (2026-09-15), so _intel_gpu: true would advertise a lane the hub
+        # cannot plan runs for. Set it to true together with that catalogue entry.
         docker_compose_gpu_encoder_sweep_node_intel_gpu: false
         docker_compose_gpu_encoder_sweep_node_image_tag: sha-9e238d5
       tags: gpu_encoder_sweep

@@ -1,0 +1,6 @@
+---
+- name: Restart pcie-aer-cor-mask
+  ansible.builtin.systemd_service:
+    name: pcie-aer-cor-mask.service
+    daemon_reload: true
+    state: restarted

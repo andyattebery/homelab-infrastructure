@@ -24,7 +24,7 @@ serial, never the node name.
 | nvme4n1 | `PHM2911300BM960CGN` | [Intel Optane 905P](https://www.intel.com/content/www/us/en/products/sku/147529/intel-optane-ssd-905p-series-960gb-2-5in-pcie-x4-3d-xpoint/specifications.html) (`SSDPE21D960GA`) | 960 GB | Optane | Ceph OSD for `pve_pool` (single OSD on this node) |
 | nvme5n1 | `PHKE336300RL1P5CGN` | [Intel Optane 905P](https://www.intel.com/content/www/us/en/products/sku/147526/intel-optane-ssd-905p-series-1-5tb-2-5in-pcie-x4-3d-xpoint/specifications.html) (`SSDPE21D015TA`) | 1.5 TB | Optane | `pve-optane-01` single-vdev ZFS — VM root disks for nas-01 and media-01 (network-03 is on Ceph) |
 
-The two `rpool` P1600X are in the onboard M.2 slots. The other two are on the PCIE4
+The two `rpool` P1600X are in the onboard M.2 slots. The other two are on the PCIE5
 splitter and belong to nas-01 — same model, same IDs, so only the serial
 distinguishes them.
 

@@ -52,6 +52,9 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_vm_hostpci/tests/inventory \
   roles/pve_vm_hostpci/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/vfio_pci_early_bind/tests/inventory \
+  roles/vfio_pci_early_bind/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/debian_add_network_interface/tests/inventory \
   roles/debian_add_network_interface/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \

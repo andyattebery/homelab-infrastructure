@@ -42,6 +42,17 @@
         certbot_asrock_ipmi_cert_updater_username: "{{ nas_host_01_ipmi_username }}"
         certbot_asrock_ipmi_cert_updater_password: "{{ nas_host_01_ipmi_password }}"
       tags: certbot-asrock-ipmi
+    # nas-host-01 cuts its own power, and its BMC latches why (Main Power Fault, Power Overload,
+    # Last Power Event) only until AC is removed. Its web UI cannot show those fields. This reads
+    # them from here every 30 s while the BMC stays up, and rules-bmc-chassis.yaml pages on a set
+    # fault bit. host must match the ipmi job's target in prometheus.yml.
+    - role: textfile_collector_bmc_chassis_status
+      vars:
+        textfile_collector_bmc_chassis_status_bmcs:
+          - host: "ipmi.nas-host-01.{{ domain_name }}"
+            username: "{{ nas_host_01_ipmi_username }}"
+            password: "{{ nas_host_01_ipmi_password }}"
+      tags: bmc_chassis_status
     # textfile_collector_asrock_ipmi_cert was retired on 2026-11-15. The bmc-cert job in
     # prometheus.yml probes both BMCs' certificates with blackbox-exporter, and rules-ipmi.yaml's
     # bmc-cert-expiring alerts on both the same way. Its timer, unit files, script and .prom were

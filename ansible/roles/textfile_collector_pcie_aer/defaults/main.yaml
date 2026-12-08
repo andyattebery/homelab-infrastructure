@@ -1,0 +1,6 @@
+---
+# Root ports, as PCI addresses, whose devices have AER correctable errors masked. For these the
+# collector also reports the mask and the masked errors. Empty: kernel counters only.
+textfile_collector_pcie_aer_masked_ports: []
+textfile_collector_pcie_aer_interval_seconds: 60
+textfile_collector_pcie_aer_script_path: /usr/local/sbin/pcie-aer-metrics

@@ -80,12 +80,12 @@ From the calling host's `host_vars`:
 install_ipmitool_asrock_fan_control: true
 ipmitool_asrock_fan_control_labels:
   1: CPU fan
-  2: rear 80mm fans (dual fan adapter)
-  3: HBA fan
+  2: Rear 80mm fans (dual fan adapter)
+  3: HBA 40mm fan
   # 4 is empty
-  5: 120mm PCIe fan
-  6: front 120mm fan 3
-  7: front 120mm fans 1 and 2 (dual fan adapter)
+  5: PCIe 120mm fan
+  6: Front 120mm fan 3
+  7: Front 120mm fans 1 and 2 (dual fan adapter)
 ```
 
 `--tags fan_control` reaches the tasks `github_release_install` adds, nested `include_tasks`

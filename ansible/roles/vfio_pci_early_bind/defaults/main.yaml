@@ -1,0 +1,17 @@
+---
+# vendor:device IDs vfio-pci claims when it loads, in lowercase hex as `lspci -nn` prints them in
+# brackets (8086:e20b). Empty means the role owns nothing on this host and removes its file.
+vfio_pci_early_bind_ids: []
+
+# Modules that must load after vfio-pci, so vfio-pci binds the IDs above before they can. One
+# `softdep <driver> pre: vfio-pci` line each. modprobe treats `-` and `_` in a name the same.
+vfio_pci_early_bind_softdep_drivers: []
+
+# true adds `disable_idle_d3=1`: vfio-pci leaves idle, unused devices in D0 instead of letting
+# them runtime-suspend. Module-global — it applies to every device vfio-pci binds on the host.
+vfio_pci_early_bind_disable_idle_d3: false
+
+# Overridable so the role can be exercised outside a Proxmox host (tests/test.yml).
+vfio_pci_early_bind_conf_path: /etc/modprobe.d/vfio-pci-early-bind.conf
+vfio_pci_early_bind_lsinitramfs: lsinitramfs
+vfio_pci_early_bind_initramfs_path: "/boot/initrd.img-{{ ansible_facts['kernel'] }}"

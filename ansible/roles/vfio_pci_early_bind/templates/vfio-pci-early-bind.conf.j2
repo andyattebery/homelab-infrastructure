@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+options vfio-pci ids={{ vfio_pci_early_bind_ids | join(',') }}{{ ' disable_idle_d3=1' if vfio_pci_early_bind_disable_idle_d3 | bool else '' }}
+{% for driver in vfio_pci_early_bind_softdep_drivers %}
+softdep {{ driver }} pre: vfio-pci
+{% endfor %}

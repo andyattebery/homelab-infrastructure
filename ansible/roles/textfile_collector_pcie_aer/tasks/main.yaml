@@ -1,0 +1,31 @@
+---
+- name: Validate textfile_collector_pcie_aer_masked_ports
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item is match('^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}[.][0-7]$')
+    fail_msg: >-
+      Each textfile_collector_pcie_aer_masked_ports entry is a root port's lowercase PCI address
+      (0000:c0:03.4). Got: {{ item }}
+    quiet: true
+  loop: "{{ textfile_collector_pcie_aer_masked_ports }}"
+
+- name: Deploy the PCIe AER metrics script
+  ansible.builtin.copy:
+    src: pcie_aer_metrics.py
+    dest: "{{ textfile_collector_pcie_aer_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+# A static import, not include_role: a playbook's tags reach an imported role's tasks, and stop at
+# a dynamic include (stable-2.21 playbooks_tags: "tag inheritance does *not* apply to dynamic reuse
+# with include_role"). So `--tags` on the calling task also deploys the wrapper, service and timer.
+- name: Configure pcie-aer textfile collector
+  ansible.builtin.import_role:
+    name: textfile_collector
+  vars:
+    textfile_collector_name: pcie-aer
+    textfile_collector_interval_seconds: "{{ textfile_collector_pcie_aer_interval_seconds }}"
+    textfile_collector_source_cmd: >-
+      {{ textfile_collector_pcie_aer_script_path }}{% for port in textfile_collector_pcie_aer_masked_ports %} --port {{ port }}{% endfor %}

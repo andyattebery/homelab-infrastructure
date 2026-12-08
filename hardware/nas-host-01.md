@@ -90,7 +90,7 @@ the BMC's `No Reading`.
 | FAN2 | 2400 | 2300 | 2x rear 80mm, Noctua NF-A8 PWM, on a dual fan adapter |
 | FAN3 | 4900 | — | HBA fan, Noctua NF-A4x20 |
 | FAN4 | — | — | *empty* |
-| FAN5 | **—** | — | 120mm PCIe fan, Arctic P12 Pro |
+| FAN5 | **—** | — | 120mm PCIe fan, Arctic P12 Pro, aimed at the NIC and the HBA |
 | FAN6 | 1800 | — | front 120mm fan 3, EK-Vardar F4-120ER |
 | FAN7 | 1700 | **—** | front 120mm fans 1 and 2, EK-Vardar F4-120ER, on a dual fan adapter |
 
@@ -209,6 +209,10 @@ The end of this had to be trimmed ~0.5 cm to make it fit. I _think_ no traces we
 - 2x Solidigm P44 Pro - 2 TB
 - 2x Samsung 980 Pro - 2 TB
 
+Position 4, root port `0000:c0:03.4`, logs corrected PCIe Receiver Errors whatever is fitted. The
+drive and the card were both swapped on 2026-09-10, and the errors stayed with the position.
+`pcie_aer_cor_mask` masks them at the device: see "Keeping the SEL usable".
+
 #### PCIE5
 
 Bifurcated x8+x4+x4. Uses PCIe X16 To X8+X4+X4 Splitter Card Adaptor with X8 PCIe slot and
@@ -225,6 +229,17 @@ card move slots without renaming the interfaces.
 
 #### PCIE4
 
+##### Nvidia RTX A4000
+
+Passed to media-01 — see [media-01 VM Passthrough](#media-01-vm-passthrough). The link trains at
+x16 (max 16.0 GT/s x16). At idle the NVIDIA driver drops it to 2.5 GT/s, and the width stays x16.
+
+It moved here from PCIE2 on 2026-12-07 for the bandwidth: Strata on media-01 streams MoE experts
+to it over this link (`research/strata-host/README.md`). In PCIE2 the selection jumpers held it at
+x8.
+
+#### PCIE3
+
 ##### Intel Arc B580
 
 Passed to media-01 — see [media-01 VM Passthrough](#media-01-vm-passthrough). The slot link
@@ -237,27 +252,37 @@ whose maximum is also 2.5 GT/s x1. The slot link is on the switch's upstream por
 the bridge directly under the root port. Equalization only runs at 8 GT/s and above, so it never
 completes on a 2.5 GT/s link.
 
-**A bad 8-pin feed looks like a dead card.** With the 8-pin unplugged the card does not
-enumerate at all. With a bad connection it enumerates. Then, within seconds of the host's `xe`
-initialising it, `xe` logs `PL2 disabled for channel 0, val 0x00000000`,
-`energy read from pmt failed, ret -19`, `Runtime PM usage count underflow!` and
-`power interval read fail`. Once a VM takes the card, it reads `0xffffffff` (off the bus). It
-fails on some boots and not others, in any slot fed by the same cable. A healthy initialisation
-logs `PL2 is supported on channel 0` and nothing after it. Try another cable on another PSU
-socket before suspecting the card or the slot.
+**The host must not runtime-suspend the card.** When the host's `xe` and `snd_hda_intel` own it,
+they runtime-suspend it within seconds of boot. Its own PCIe switch and its root port (`c0:01.1`)
+suspend with it. On some boots the card does not come back:
+- `xe` logs `Unable to change power state from D3hot to D0, device inaccessible`, then
+  `PL2 disabled for channel 0`, `energy read from pmt failed, ret -19`,
+  `Runtime PM usage count underflow!` and `power interval read fail`.
+- The whole card, switch included, is off the bus: config reads return `0xffffffff` and the root
+  port shows `DLActive-`.
+- VM 201's start then hangs in `xe`'s unbind, and so does a host reboot.
 
-#### PCIE3
+It happens across kernels and slots, and with the replacement 8-pin cable.
 
-Empty. The B580 in PCIE4 is dual-slot and occupies this bracket.
+So both functions are bound to `vfio-pci` at boot with `disable_idle_d3`, by
+`vfio_pci_early_bind` (`host_vars/nas-host-01/vars.yaml`). The host's `xe` never loads for the
+card, and nothing on the host suspends it. Inside media-01 the guest's `xe` still
+runtime-suspends the GPU, and the card survives that: while vfio holds it, the host keeps the
+switch and the root port up.
+
+**ATS is off on this host (`pci=noats`).** Bound at boot, the card does not answer the IOMMU's ATS
+invalidations when VM 201 starts (`AMD-Vi: Event logged [IOTLB_INV_TIMEOUT device=…]` and
+`Completion-Wait loop timed out`, for as long as the guest takes to boot), and the guest's `xe` then
+fails to probe: `GT1: Force wake domain 0: wake. MMIO unreliable (forcewake register returns
+0xFFFFFFFF)!`, error -110. With ATS off the IOMMU sends the card no invalidations. The card is the
+only device here with the capability, so nothing else changes.
+
+With the 8-pin unplugged the card does not enumerate at all.
 
 #### PCIE2
 
-Configured to be x8 by the selection jumpers above.
-
-##### Nvidia RTX A4000
-
-Runs at Gen4 x8 here rather than x16 — about 15.75 GB/s, which neither transcoding nor
-inference comes close to using.
+Configured to be x8 by the selection jumpers above. Empty: the B580 in PCIE3 is dual-slot and
+occupies this bracket.
 
 #### PCIE1
 
@@ -294,6 +319,80 @@ reached 46 GB on 2026-09-09 and the OOM killer took both guests. Watch monitor m
 the cluster is degraded, and do not raise guest memory further.
 
 media-01 holds one snapshot, `pre-26-04`, from before the Ubuntu 26.04 upgrade (2026-08-29).
+
+## BIOS settings
+
+BIOS P3.90. These are the settings that differ from the BIOS's own defaults: after a BIOS update
+that resets to defaults, set them again.
+- **Source:** the BMC's Redfish service, `Systems/Self/Bios` against the BIOS's attribute
+  registry, which carries the defaults. Of 732 comparable settings, 24 differ.
+- **The BMC web UI has a BIOS settings page.** DRAM scrub time was set there, and a change made
+  there waits for the next boot.
+
+### Settings the host depends on
+
+| setting | where | set to | default | why |
+| --- | --- | --- | --- | --- |
+| IOMMU | AMD CBS → NBIO Common Options | Enabled | Disabled | PCI passthrough to nas-01 and media-01 |
+| PCIE5 Link Width | Chipset Configuration | x8x4x4 | x16 | the splitter card |
+| PCIE6 Link Width | Chipset Configuration | x4x4x4x4 | x16 | the Hyper M.2 card |
+| PCIE7 Link Width | Chipset Configuration | x4x4x4x4 | x16 | the U.2 adapter |
+| Ac Loss Control | AMD CBS → FCH Common Options | Always On | Always Off | see AC loss, below |
+| Wait For BMC | Server Mgmt | Disabled | Enabled | never enable on this BMC: see "Two settings that must be left as they are" |
+| Re-Size BAR Support | PCI settings | Enabled | Disabled | inferred: the Arc B580 |
+| Primary Graphic Adapter | Chipset | Onboard | PCI Express | console on the BMC's VGA, not on a passthrough GPU |
+| SR-IOV Support | Chipset Configuration | Enabled | Disabled | not recorded; nothing in this repo uses SR-IOV |
+| DRAM scrub time | AMD CBS → DF Common Options → Scrubber | 24 hours | Auto | staged through the BMC by 2026-11-29, so it applies from the first boot after that. Auto runs a 4 h 35 min pass on this board: see "Keeping the SEL usable" |
+| Enable AER Cap | AMD CBS → NBIO Common Options | Enabled | Auto | ACS needs it: ACS Enable's help reads "AER must be enabled for ACS enable to work" |
+| ACS Enable | AMD CBS → NBIO Common Options | Enabled | Auto | one IOMMU group per root port, so a passthrough start takes only its own devices: see "Resource mappings" |
+| PCIe ARI Support | AMD CBS → NBIO Common Options | Enabled | Disabled | set together with ACS on 2026-12-07; whether ACS needs it is untested |
+| Boot option priorities | Boot | the two rpool Optane EFI entries, then the EFI menu; every later option Disabled | — | with the other NVMe drives' options enabled, 4.30 put them first and found no boot device |
+
+**The last four rows come from BIOS 4.30, 2026-12-07.**
+- On 3.90 the three NBIO settings sat at their defaults, and the IOMMU groups were split anyway.
+- On 4.30, Auto left the root ports without AER, and the groups merged.
+- A ROMED8-2T Proxmox passthrough guide sets PCIe ARI Support to Disabled. Here passthrough works with it Enabled,
+  so it is the first thing to try if a passed-through device misbehaves.
+
+### Preferences
+
+| setting | where | set to | default | note |
+| --- | --- | --- | --- | --- |
+| Global C-state Control | AMD CBS → CPU Common Options | Enabled | Auto | power saving |
+| OC Mode | AMD CBS → CPU Common Options | Customized | Normal Operation | every option under it is at its default |
+| Slot OpROM: PCIE2/M2_1, PCIE5, PCIE6, PCIE7 | CSM / slot OpROM | Disabled | Auto | |
+| Full Screen Logo | Boot | Disabled | Enabled | POST messages shown |
+| Super IO serial port | Super IO Configuration | 2F8h/IRQ3 | 3F8h/IRQ4 | serial console; see below |
+| Terminal Type | Serial Port Console Redirection | VT100 or VT100+ | VT-UTF8 | serial console; see below |
+| Sata1 SGPIO | AMD CBS → FCH | Auto | Disabled | the drives are on the HBA, not onboard SATA |
+
+**The two serial rows.** Nothing in this repo sets up a serial console.
+- P3.90's registry lists only 3F8h/IRQ4 and 3E8h/IRQ4 for the serial port. 2F8h/IRQ3 is not
+  among them, so whether setup offers it after a reset is unknown.
+- Terminal Type is VT100 or VT100+. The registry gives both options the value name `TER001VT100`,
+  so Redfish cannot tell which is set; setup shows it.
+
+**Not settings.** Three more rows also differ, and the BIOS and BMC fill them in themselves:
+- the Redfish host interface's IP, mask and port (169.254.0.17/16, 443);
+- "Combo CBS";
+- "Manual setting IPMI LAN", which reads "No change", not one of its options (No, Yes). A reset
+  makes it No, which its help text says means the BMC's address follows DHCP. The BMC keeps its
+  address either way: the network inventory (`network-inventory/`) gives it a DHCP reservation.
+
+**AC loss.** Three settings touch it:
+- **AMD CBS "Ac Loss Control" = Always On** is the one in the table. A reset to defaults turns it
+  to Always Off.
+- **ASRock's "Restore AC Power Loss"** stays at its default, "No change". By its name, that
+  leaves the BMC's own policy as it is.
+- **"Restore On AC Power Loss"** stays at its default, Last State.
+
+The BMC's own power restore policy is always-on (`ipmitool chassis status`). It lives in the BMC,
+so a BIOS update does not reset it.
+
+**Where.** The 2020 manual documents Chipset Configuration (§3.3.2), Super IO (§3.3.6), Serial
+Console (§3.3.7), Server Mgmt (§3.4) and Boot (§3.6). The AMD CBS paths, IOMMU, Re-Size BAR and
+Primary Graphic Adapter are not in it; their places come from the setting names. Slot OpROM's
+comes from the registry, which lists the slot OpROMs right after CSM.
 
 ## Use
 
@@ -362,6 +461,9 @@ The B580's GPU and HDA sit on different buses with different device IDs and cann
 mapping, which is why there are two. Inside media-01 the Arc is `02:00.0`, the address
 `playbook-media-01.yaml` names it by (`/dev/dri/by-path/pci-0000:02:00.0-render`).
 
+Both B580 functions are already on `vfio-pci` when VM 201 starts: `vfio_pci_early_bind` binds
+them at boot (see [PCIE3](#pcie3)). The A4000 is not in that list.
+
 ### Resource mappings
 
 Every passed-through device on this node goes through a named PCI resource mapping
@@ -375,9 +477,9 @@ only if the address is empty, and otherwise passes whatever now sits there.
 
 | Mapping | Topology | ID | Subsystem-ID | Consumer |
 | --- | --- | --- | --- | --- |
-| `nvidia_rtx_a4000` | `0000:00/03.1/00.0` | `10de:24b0` | `1028:14ad` | media-01 |
-| `intel_arc_b580` | `0000:40/03.1/00.0/01.0/00.0` | `8086:e20b` | `1849:6021` | media-01 |
-| `intel_arc_b580_audio` | `0000:40/03.1/00.0/02.0/00.0` | `8086:e2f7` | `1849:6021` | media-01 |
+| `nvidia_rtx_a4000` | `0000:40/03.1/00.0` | `10de:24b0` | `1028:14ad` | media-01 |
+| `intel_arc_b580` | `0000:c0/01.1/00.0/01.0/00.0` | `8086:e20b` | `1849:6021` | media-01 |
+| `intel_arc_b580_audio` | `0000:c0/01.1/00.0/02.0/00.0` | `8086:e2f7` | `1849:6021` | media-01 |
 | `broadcom_9305_24i` | `0000:80/03.1/00.0` | `1000:00c4` | `1000:31a0` | nas-01 |
 | `skhynix_pe6011` | `0000:80/01.4/00.0` | `1c5c:2429` | `1590:02d0` | nas-01 |
 | `solidigm_p44_pro_1` | `0000:c0/03.1/00.0` | `025e:f1ac` | `025e:f1ac` | nas-01 |
@@ -392,6 +494,17 @@ The PCI address and IOMMU group are deliberately not tabulated: they are what ch
 `pvesh get /cluster/mapping/pci --output-format json`. "Topology" is the position in the PCIe
 tree with bus numbers dropped — `readlink -f /sys/bus/pci/devices/<addr>`, keep the
 `device.function` of each hop. Root-port numbers are fixed by the silicon; bus numbers are not.
+
+**Every IOMMU group that holds a passed-through device must hold nothing the host uses.**
+- At VM start PVE binds the whole group of each `hostpciN` device to `vfio-pci`, not just the device (qemu-server
+  `PCI.pm` → `PVE::SysFSTools::pci_dev_group_bind_to_vfio`). The mapping check doesn't catch a shared group: it only
+  compares the group number.
+- The groups split per root port only with ACS on (see "BIOS settings").
+- On 2026-12-07, BIOS 4.30 at its defaults merged them, and nas-01's start took the host's own devices:
+  - both 905Ps went with the PE6011. pve-optane-01 suspended, and osd.2 lost its disk;
+  - the ConnectX-4 went with the P1600X, and vmbr0 and the Ceph link went down.
+- After any BIOS change, boot with start-at-boot off for 200 and 201. `scripts/pve-offline-node-onboot.sh` sets that
+  while the node is down. Then read `/sys/kernel/iommu_groups/*/devices` before starting them.
 
 **A mapping does not establish instance identity for the Optanes.** All four P1600X
 report the same `id` and `subsystem-id`; only `iommugroup` differs, and group numbers
@@ -442,38 +555,64 @@ exports it as `pve_pci_mapping_bmc_kcs_ok`.
 What makes that boot happen, in order: a spurious `CPU_THERMTRIP` (asserted 2026-09-09 18:17 with
 the CPU at 34 °C by both the BMC and k10temp — a hardware fault on the THERMTRIP path, socket
 first suspect given the May-11 contamination) powers the host off; the BMC (fw 2.02) hangs or
-restarts — six self-restarts in the twelve days to 09-09 and one hour-long hang; and
-`Restore AC Power Loss = always-on` powers the host back on the instant the BMC comes up, before
+restarts — six self-restarts in the twelve days to 09-09 and one hour-long hang; and the BMC's
+`always-on` power restore policy powers the host back on the instant the BMC comes up, before
 its host interface does. The 2026-08-28 event had the same shape (host off 16:19, BMC reboot
 16:26, power-on at BMC boot 16:28, kernel's first IPMI exchange failed).
 
-Open follow-ups, none of them Ansible: re-enable Onboard LAN1/LAN2 at the next setup visit
-(Enabled is the hardware default, so a BIOS that skips the setting lands on the same enumeration
-as one that applies it, and the flip stops mattering); update the BMC (2.08 public, 3.04 via
-ASRock support); reseat/inspect the CPU for the THERMTRIP.
+Open follow-ups, none of them Ansible: update the BMC (2.08 public, 3.04 via ASRock support);
+reseat/inspect the CPU for the THERMTRIP. Onboard LAN1/LAN2 are Enabled, the hardware default, so a
+BIOS that skips the setting lands on the same enumeration as one that applies it.
 
 A reboot here stalls every Ceph-backed guest unless the cluster has three monitors in quorum, so
 check `ceph -s` before taking the host down.
 
 Two settings that must be left as they are:
 
-- **Restore AC Power Loss stays `always-on`.** Last State would stop the BMC's own restart from
-  powering the host on, but this host is a NUT client of the rack UPS, so a sustained outage ends
-  in a clean shutdown — and Last State would then leave it powered off when mains returned,
-  needing a walk to the rack.
+- **The BMC's power restore policy stays `always-on`.** Last State would stop the BMC's own
+  restart from powering the host on, but this host is a NUT client of the rack UPS, so a sustained
+  outage ends in a clean shutdown — and Last State would then leave it powered off when mains
+  returned, needing a walk to the rack.
 - **Do not enable `Server Mgmt → Wait For BMC`.** See the warning under [Motherboard](#motherboard):
   this board's predecessor would not boot at all once its BMC died with that setting on. This
   BMC restarts itself every couple of days, so enabling it would trade a rare enumeration flip
   that one playbook run fixes for a regular hard-down.
 
-**Keeping the SEL usable.** The BIOS writes a `PCI PERR` entry and rasdaemon writes an OEM record
-for **the same** corrected PCIe event — roughly 190 each per day from `c8:00.0` and the A4000's
-root port, which together with correctable ECC filled the ~3,600-entry log in a week.
+**Keeping the SEL usable.** The event log holds 3,639 entries (65,502 bytes). Once it is full,
+BMC firmware 2.02 drops every new event.
+- It filled on 2026-11-07 and recorded nothing for 20 days, including the 2026-11-26 power-off.
+- The web UI's Circular Storage Policy does not change that: once set on the full log, no record
+  was added or overwritten.
+- So the log is cleared by hand: BMC web UI → Logs & Reports → IPMI Event Log → Clear Event Logs.
+- `ipmi-sel-nearly-full` warns at 20 % free. It is in `rules-ipmi.yaml`, fed by the exporter's
+  `sel` collector.
 
-rasdaemon's half is blocked by `rasdaemon_block_ipmitool_sel`, which sandboxes `ipmitool` away
-from that one service — **not** by a `PATH` override, which would break the uncorrectable-error
-trigger script that inherits only `PATH`. The log now fills at about 100 entries a day and lasts
-roughly five weeks, of which ~90% is correctable ECC.
+What writes it: the BIOS's SMI handler, one entry for every corrected error it handles. It is
+firmware-first: `PCI PERR` for PCIe, `Correctable ECC` for memory. POST adds boot markers. Measured
+over 2026-09-09 to 11-07, all 3,639 entries:
+- 68 % `PCI PERR` from one link, root port `c0:03.4` (see PCIE6);
+- 30 % correctable ECC. The patrol scrubber keeps finding the reserved bad blocks (MCA status
+  `Scrub`), which `memmap=` cannot stop;
+- 49 boot markers;
+- nothing else.
+
+`pcie_aer_cor_mask` masks that link's corrected Receiver Errors at the device, from boot, before
+the guests start. The firmware no longer sees them.
+- BadTLP, BadDLLP, replay and uncorrectable errors on it stay reported.
+- Each boot still adds a burst from it, logged during link training before the mask is set.
+- `textfile_collector_pcie_aer` exports every device's AER counters and the masked errors, and
+  `rules-pcie-aer.yaml` alerts on them.
+- What still fills the log is mostly correctable ECC: about 11 a day from the 2026-10-08 boot to
+  11-07, and 5–7 a day in November.
+- **That ECC is one error per patrol-scrub pass.** With DRAM scrub time on Auto, the pass was
+  4 h 35 min 15 s, and each pass logged one corrected error from the reserved DDR4_A1 block at
+  page `0x17fcb0`. At 24 hours (see "BIOS settings") that should fall to about one a day. A boot
+  also adds 40–200 entries from the masked link's training, which the mask cannot stop, since it
+  is set only once the OS is up.
+
+rasdaemon's duplicate OEM record for each AER event is blocked by `rasdaemon_block_ipmitool_sel`,
+which sandboxes `ipmitool` away from that one service. A `PATH` override would not do it: it would
+break the uncorrectable-error trigger script, which inherits only `PATH`.
 
 Lowering PCIe link speed to stop the errors is available for the A4000's slot, which holds nothing
 else, but **not** for the Hyper M.2 slot: all four drives there are sink-pool mirror legs, so
@@ -509,13 +648,51 @@ reservation is never handed to the allocator so nothing is poisoned.
 
 ### Shutdowns
 
-The host has powered itself off three times — 2026-06-29, 2026-08-28, 2026-09-09. Each time the
-journal stops mid-stream with no shutdown, the host stays off, the front-panel power button does
-nothing, and only an AC cycle recovers it.
+The host cuts its own main power without warning. Recorded: 2026-06-29 23:15, 08-28 16:19,
+09-09 18:17, 10-08 15:09 and 11-26 19:52. It also happened before 2026-05-11, which is where the
+retained journals and rasdaemon's records begin.
 
-That is `THERMTRIP` cutting the rails, which is what the BMC logged on 09-09 — with the CPU at
-34 °C and every voltage rail flat, so a spurious trip rather than heat. Suspects in order: CPU
-socket contact (channel G was dead until the 2026-05-11 reseat), BMC firmware 2.02, then the VRM.
+All five: the journal stops mid-stream with no shutdown, and the platform stays latched off until
+an AC cycle.
+
+Where it was measured, the same picture each time:
+- **10-08 and 11-26:** the host idle, the UPS on line, no other machine affected, the standby
+  rails up;
+- **09-09, 10-08 and 11-26:** every BMC voltage rail flat to the last sample, and temperatures
+  normal.
+
+The BMC itself stayed up and reachable on 10-08 and 11-26. On 08-28 it rebooted, and on 09-09 it
+hung for an hour.
+
+On that evidence it is not heat, load, mains or memory. Memory has only ever logged corrected
+errors: see "Corrected memory errors".
+
+`THERMTRIP` is not the common cause:
+- the BMC logged a `CPU_THERMTRIP` only on 09-09;
+- on 10-08 it logged nothing, with the event log at 62 %;
+- on 11-26 it could not log, because the log was full;
+- the 2026-05-11 CPU reseat did not stop the power-offs.
+
+What has stayed constant since before May:
+- the PSU, a Seasonic PRIME TX-850 from March 2020;
+- the board: the VRM, the power-fault latch and BMC firmware 2.02;
+- the CPU.
+
+A PSU protection latch-off and a board power-fault latch look the same in every durable log. What
+separates them is `chassis status` (Main Power Fault, Power Overload, Last Power Event):
+- it has to be read out-of-band before AC is removed, because removing AC resets it;
+- the BMC user guide's Power Control page lists power actions only, so the web UI probably can't
+  show it;
+- Prometheus's IPMI exporter keeps only power, drive and cooling state.
+
+So docker-01 reads `chassis status` out-of-band every 30 s (`textfile_collector_bmc_chassis_status`).
+- It keeps the result as `bmc_chassis_status*` metrics and as a journal line on every change.
+- `bmc-chassis-fault-latched` pages, naming the bit, when a fault bit is set.
+- It records only while the BMC itself answers. The BMC did on 10-08 and 11-26, but not on 09-09.
+- Whether this BMC sets the fault bits at a power-off at all is unknown until the next one.
+
+A PSU swap is the next test. If the power-offs continue on a different PSU, the PSU itself is
+cleared.
 
 ## PVE storages
 

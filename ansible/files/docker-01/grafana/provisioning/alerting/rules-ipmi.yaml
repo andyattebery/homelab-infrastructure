@@ -174,6 +174,55 @@ groups:
             survives a power cut, and it holds about 3,600 entries. Save it before anything else
             if it is near full.
 
+      # Added 2026-11-27. nas-host-01's BMC (firmware 2.02) stops logging when its event log is
+      # full. Its Circular policy, once set, did not make the full log accept new records. From
+      # 2026-11-07 the log recorded nothing, including the 2026-11-26 power-off.
+      # So the log needs a clear before it fills, and this is the warning. The clear is a click in
+      # the BMC web UI.
+      #
+      # ipmi_sel_free_space_bytes comes from the exporter's `sel` collector (ipmi-exporter.yml).
+      # This BMC's log is 3,639 units of 18 bytes (65,502): `ipmitool sel info`, "# of Alloc
+      # Units" x "Alloc Unit Size". 13,100 is 20 % free, about 728 entries.
+      # - At the rate measured from the 2026-10-08 boot to 11-07 (~46 a day), that warns about 16 days
+      #   ahead.
+      # - With pcie_aer_cor_mask silencing the link that wrote 74 % of the entries, it warns weeks
+      #   ahead.
+      #
+      # Unlike the rules above, execErrState is KeepLast, so a Prometheus outage does not page.
+      # noDataState is OK, so a BMC or exporter outage drops the series rather than firing.
+      - uid: ipmi-sel-nearly-full
+        title: BMC event log nearly full
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: ipmi_sel_free_space_bytes < 13100
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: ipmi
+        annotations:
+          summary: 'BMC event log nearly full on {{ $labels.instance }}'
+          description: |
+            The BMC event log on {{ $labels.instance }} has under 20 % free. When it is
+            full this BMC drops every new event. That includes the record of a power fault or thermal
+            trip, which is the reason the log exists.
+            Save it on the host, then clear it in the BMC web UI (Logs & Reports > IPMI Event Log >
+            Clear Event Logs):
+              sudo ipmitool sel elist > sel-$(date +%F).txt
+
 # The rule this file used to provision for the ASRock BMC alone, replaced by bmc-cert-expiring above.
 # Leaving a rule out of a provisioning file does not delete it: Grafana's provisioner only acts on
 # what the files list (pkg/services/provisioning/alerting/rules_provisioner.go, read at v13.0.2), so

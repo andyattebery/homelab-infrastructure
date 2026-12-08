@@ -1,0 +1,115 @@
+# BMC chassis-status alerts. They run on the metrics of the `textfile_collector_bmc_chassis_status`
+# role (ansible/roles/textfile_collector_bmc_chassis_status/README.md), which docker-01 reads
+# out-of-band from each BMC every 30 s.
+#
+# These fire on the condition only. A BMC, host or Prometheus outage never fires them, by the same
+# design as rules-pcie-aer.yaml:
+#   - noDataState: OK. Each threshold is inside the PromQL, so an empty result is the normal
+#     state. A BMC or host that goes away drops its series, and the alert resolves rather than
+#     fires.
+#   - execErrState: KeepLast (Grafana 11.0+). A Prometheus outage neither pages nor clears.
+# `$1` in an expr is safe. Grafana's file provisioning interpolates $variables, but not in the query
+# model or annotations.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: bmc-chassis
+    folder: Hardware
+    interval: 1m
+    rules:
+      # A host that cuts its own power latches why in its BMC until AC is removed: Main Power
+      # Fault, Power Overload, Power Control Fault, and the Last Power Event. This pages with the
+      # bit named, so the cause is known before anyone pulls AC.
+      #
+      # The byte-0 flags are current state, and page whenever set. The Last Power Event clause
+      # counts only while the host is off. The bit describes the last power-down and stays set after
+      # the host comes back on, so without the power_on guard it would page for weeks after one
+      # event. ac_failed never pages, because every AC cycle leaves it behind.
+      #
+      # Whether nas-host-01's BMC (ASRock ROMED8-2T, firmware 2.02) sets these bits for its
+      # power-offs is unknown until one happens with this running.
+      - uid: bmc-chassis-fault-latched
+        title: BMC reports a latched power fault
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: >-
+                (bmc_chassis_status{flag=~"main_power_fault|power_overload|power_control_fault"} == 1)
+                or
+                ((bmc_chassis_last_power_event{cause=~"power_overload|power_fault"} == 1)
+                and on (bmc) (bmc_chassis_status{flag="power_on"} == 0))
+              instant: true
+              refId: A
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: critical
+          component: ipmi
+        annotations:
+          summary: 'BMC {{ $labels.bmc }} reports {{ with $labels.flag }}{{ . }}{{ end }}{{ with $labels.cause }}last power event {{ . }}{{ end }}'
+          description: |
+            The BMC {{ $labels.bmc }} reports {{ with $labels.flag }}{{ . }} set{{ end }}{{ with $labels.cause }}its last power-down was caused by {{ . }}, and the host is off{{ end }}.
+            This is the state the board latched at the power cut. It lasts only until AC is removed,
+            so it is recorded now: Prometheus bmc_chassis_status / bmc_chassis_last_power_event, and on
+            docker-01:
+              journalctl -u textfile_collector_bmc-chassis-status.service -n 20
+            main_power_fault or power_control_fault point at the board's power sequencing or a PSU
+            fault, and power_overload at an overcurrent trip. Read the PSU's own fault indicator, if it
+            has one, before removing AC.
+      # The poller cannot read a BMC that the exporter can reach, or it stopped reporting. Then the
+      # next power-off would go unrecorded. Three clauses:
+      #   1. a failed poll, while ipmi_exporter's chassis collector reaches the same BMC. A BMC
+      #      outage fails both and stays quiet. label_replace gives the exporter's series a `bmc`
+      #      label from its instance, which is the same name the poller uses;
+      #   2. the file stale for 5 minutes (a stopped timer). The mtime series exists only while
+      #      docker-01's node_exporter is scraped, so a docker-01 outage stays quiet;
+      #   3. the file present but holding no `up` series. A script error makes the wrapper write an
+      #      empty file every 30 s, which is fresh, so clause 2 cannot see it.
+      - uid: bmc-chassis-poller-failing
+        title: BMC chassis-status poller failing
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: >-
+                ((bmc_chassis_status_up == 0)
+                and on (bmc) (label_replace(ipmi_up{collector="chassis"}, "bmc", "$1", "instance", "(.*)") == 1))
+                or on (instance)
+                (time() - node_textfile_mtime_seconds{file="/var/lib/node_exporter/bmc-chassis-status.prom"} > 300)
+                or on (instance)
+                (node_textfile_mtime_seconds{file="/var/lib/node_exporter/bmc-chassis-status.prom"}
+                unless on (instance) count by (instance) (bmc_chassis_status_up))
+              instant: true
+              refId: A
+        for: 15m
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: ipmi
+        annotations:
+          summary: 'BMC chassis-status poller failing on {{ $labels.instance }}'
+          description: |
+            The poller that records BMC chassis status (and so the fault state latched at a power cut)
+            is failing while the BMC is reachable, or has stopped. A power-off now would go unrecorded.
+            On docker-01:
+              systemctl status textfile_collector_bmc-chassis-status.timer
+              journalctl -u textfile_collector_bmc-chassis-status.service -n 20

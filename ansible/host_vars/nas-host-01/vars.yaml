@@ -49,6 +49,12 @@ kernel_parameters_new_parameters:
     - "32K$0xa6a890000"   # DDR4_B1, 8 pages, 2,453 errors
     - "4K$0x6ad451000"    # DDR4_A1, 198 errors
     - "4K$0x2961ceb000"   # DDR4_F1, 33 errors
+  # No device gets PCIe ATS. The Arc B580 is the only device here with the capability (1 of 125,
+  # 2026-11-24). Bound to vfio-pci at boot (vfio_pci_early_bind_ids below), it never answered the
+  # IOMMU's ATS invalidations when VM 201 started: 30 IOTLB_INV_TIMEOUT and 291 "Completion-Wait
+  # loop timed out" over the guest's boot, and the guest's xe then failed to probe
+  # (hardware/nas-host-01.md, PCIE3). With ATS off the IOMMU sends the card no invalidations.
+  pci: "noats"
 
 # power_saving — narrow PCIe runtime PM scope: only the AMD FCH SATA
 # controller. Keeps NICs (Mellanox, Intel onboard) untouched.
@@ -69,9 +75,9 @@ nut_client_password: "{{ vault_nut_client_password }}"
 # the role never starts a VM. Topology = root bus + dev.fn chain from
 # `readlink -f /sys/bus/pci/devices/<addr>` with the bus numbers dropped.
 pve_pci_mapping_mappings:
-  - { id: nvidia_rtx_a4000,     topology: "0000:00/03.1/00.0",           pci_id: "10de:24b0", subsystem_id: "1028:14ad" }
-  - { id: intel_arc_b580,       topology: "0000:40/03.1/00.0/01.0/00.0", pci_id: "8086:e20b", subsystem_id: "1849:6021" }
-  - { id: intel_arc_b580_audio, topology: "0000:40/03.1/00.0/02.0/00.0", pci_id: "8086:e2f7", subsystem_id: "1849:6021" }
+  - { id: nvidia_rtx_a4000,     topology: "0000:40/03.1/00.0",           pci_id: "10de:24b0", subsystem_id: "1028:14ad" }
+  - { id: intel_arc_b580,       topology: "0000:c0/01.1/00.0/01.0/00.0", pci_id: "8086:e20b", subsystem_id: "1849:6021" }
+  - { id: intel_arc_b580_audio, topology: "0000:c0/01.1/00.0/02.0/00.0", pci_id: "8086:e2f7", subsystem_id: "1849:6021" }
   - { id: broadcom_9305_24i,    topology: "0000:80/03.1/00.0",           pci_id: "1000:00c4", subsystem_id: "1000:31a0" }
   # Misnamed original (the card is a 24i), deleted 2026-09-09 once VM 200 referenced the new
   # name. Kept declared absent so a stray recreation is removed rather than failing the run as
@@ -104,6 +110,16 @@ pve_vm_hostpci_vms:
       - { index: 1, mapping: intel_arc_b580, pcie: 1 }
       - { index: 2, mapping: intel_arc_b580_audio, pcie: 1 }
 
+# vfio-pci claims both B580 functions at boot, so the host's xe and snd_hda_intel never own the
+# card. Host-owned, the card is runtime-suspended together with its root port (c0:01.1) and its
+# own PCIe switch until VM 201 starts, and it does not always come back from that: VM 201's start
+# then hangs in xe's unbind (hardware/nas-host-01.md, PCIE3). disable_idle_d3 is the half that
+# keeps that chain up; without it vfio-pci idle-suspends the card the same way. The IDs come from
+# the mapping entries above.
+vfio_pci_early_bind_ids: "{{ pve_pci_mapping_mappings | selectattr('id', 'in', ['intel_arc_b580', 'intel_arc_b580_audio']) | map(attribute='pci_id') | list }}"
+vfio_pci_early_bind_softdep_drivers: [xe, snd_hda_intel]
+vfio_pci_early_bind_disable_idle_d3: true
+
 # Block rasdaemon's per-AER-event OEM writes to the BMC event log. This host's two noisy PCIe
 # links generated about 185 of them a day, and together with the BIOS's own PCI PERR entry for
 # the same events they were filling a ~3,600-entry log in a week. That log is the only record
@@ -111,11 +127,28 @@ pve_vm_hostpci_vms:
 # cluster nodes, which have no such traffic. See ansible/roles/rasdaemon/README.md.
 rasdaemon_block_ipmitool_sel: true
 
-# This host cuts its own power without warning (spurious CPU_THERMTRIP, three times between
-# 2026-06 and 2026-09), and journald's default 5-minute sync means a power cut takes the last
-# few minutes of kernel log with it. On 09-09 the journal's final entry was three minutes before
-# the trip. 30s bounds that loss. Only this host needs it; the other two cluster nodes shut down
-# cleanly.
+# Mask corrected Receiver Errors on PCIE6's fourth x4 lane group: the Hyper M.2 card's fourth
+# position, root port 0000:c0:03.4.
+# - That link logs RxErr whatever sits there. The drive and the card were both swapped on
+#   2026-09-10, and the errors stayed with the position.
+# - The BIOS writes a SEL "PCI PERR" entry for each one. That was 74 % of the BMC event log's
+#   entries from the 2026-10-08 boot to 2026-11-07, when the log filled and stopped recording. The
+#   2026-11-26 power-off left no trace there.
+# - BadTLP, BadDLLP, replay and uncorrectable errors stay reported.
+# - The mask is set once at boot, before the guests start. See
+#   ansible/roles/pcie_aer_cor_mask/README.md.
+pcie_aer_cor_mask_ports: ["0000:c0:03.4"]
+
+# Export every device's PCIe AER counters, plus the mask and the masked errors behind the port
+# above, for the alerts in rules-pcie-aer.yaml.
+install_textfile_collector_pcie_aer: true
+textfile_collector_pcie_aer_masked_ports: "{{ pcie_aer_cor_mask_ports }}"
+
+# This host cuts its own power without warning: five times between 2026-06 and 2026-11, see
+# hardware/nas-host-01.md, "Shutdowns". journald's default 5-minute sync means a power cut takes
+# the last few minutes of kernel log with it. On 09-09 the journal's final entry was three minutes
+# before the cut. 30s bounds that loss. Only this host needs it; the other two cluster nodes shut
+# down cleanly.
 journald_config_settings:
   SyncIntervalSec: "30s"
 

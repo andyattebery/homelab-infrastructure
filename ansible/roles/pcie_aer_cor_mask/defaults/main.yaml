@@ -1,0 +1,12 @@
+---
+# Root ports whose directly attached devices get the mask, as PCI addresses ("0000:c0:03.4").
+pcie_aer_cor_mask_ports: []
+# AER Correctable Error Mask bits to manage, hex. Bit 0 is Receiver Error.
+pcie_aer_cor_mask_bits: "0x00000001"
+# masked sets the managed bits; unmasked clears them (the revert).
+pcie_aer_cor_mask_state: masked
+# Units the mask must land before. On Proxmox, pve-guests starts the VMs, and vfio-pci snapshots a
+# device's config when its VM first opens it, so the mask has to be in place by then.
+pcie_aer_cor_mask_before_units:
+  - pve-guests.service
+pcie_aer_cor_mask_script_path: /usr/local/sbin/pcie-aer-cor-mask

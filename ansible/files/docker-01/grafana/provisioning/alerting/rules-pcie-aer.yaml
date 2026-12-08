@@ -1,0 +1,141 @@
+# PCIe AER alert rules, on the metrics of the `textfile_collector_pcie_aer` role
+# (ansible/roles/textfile_collector_pcie_aer/README.md).
+#
+# These fire on the error condition only. A host that is down or a Prometheus outage never fires
+# them:
+#   - noDataState: OK. Each threshold is inside the PromQL, so an empty result is the normal
+#     state. A host that goes down drops its series, and its alerts resolve rather than fire.
+#   - execErrState: KeepLast (Grafana 11.0+). If the query cannot run (Prometheus down or
+#     unreachable), the rule keeps its last state and neither pages nor clears. The older rule files
+#     use Alerting, which pages every rule at once when Prometheus is unreachable.
+#   - pcie-aer-collector-stale needs the host's own node_exporter series to exist, so it cannot fire
+#     for a host that is down.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: pcie-errors
+    folder: Hardware
+    interval: 1m
+    rules:
+      # A new or growing source of corrected PCIe errors: a link starting to fail, or a new noise
+      # source that will fill the BMC's event log on a firmware-first host. That log gets one entry
+      # per corrected error.
+      #
+      # Threshold grounded in the BMC event log of the host this was written for (3,639 entries,
+      # 2026-09-09 to 2026-11-07):
+      #   - apart from the one noisy link, now masked, PCIe sources wrote 31 entries in 59 days,
+      #     a few per boot and none between boots;
+      #   - the noisy link wrote ~34 a day, which is what 20 a day is meant to catch.
+      #
+      # Gated to a day after boot. A link's errors during boot-time training arrive before any
+      # mask can be applied (34 on the masked link at the 2026-11-27 boot), and they sit inside the
+      # 24 h window for a day. increase() handles the counter reset at reboot.
+      - uid: pcie-aer-correctable-rate-elevated
+        title: PCIe corrected error rate elevated
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: >-
+                (sum by (instance, device) (increase(pcie_aer_correctable_errors_total[24h])) > 20)
+                and on (instance) (time() - node_boot_time_seconds > 86400)
+              instant: true
+              refId: A
+        for: 30m
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: pcie
+        annotations:
+          summary: 'Corrected PCIe errors elevated on {{ $labels.instance }} {{ $labels.device }}'
+          description: |
+            More than 20 corrected PCIe errors in 24 hours on {{ $labels.device }} ({{ $labels.instance }}).
+            Corrected means the link recovered and nothing was lost. Each one is still an entry in the
+            BMC's event log, and a rising rate is how a failing link starts.
+            Which types, from the host:
+              cat /sys/bus/pci/devices/{{ $labels.device }}/aer_dev_correctable
+            RxErr alone is physical-layer noise, a candidate for pcie_aer_cor_mask. BadTLP, BadDLLP or
+            replay errors mean the data-link layer is retrying, which is the link getting worse.
+      # Any uncorrectable PCIe error. The host this was written for has none on record:
+      #   - none in its BMC event log from 2026-09-09 to 2026-11-07, where all 2,507 PCIe entries
+      #     were corrected (PCI PERR);
+      #   - every uncorrectable counter was 0 after the 2026-11-27 boot.
+      - uid: pcie-aer-uncorrectable-error
+        title: PCIe uncorrectable error
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: increase(pcie_aer_uncorrectable_errors_total[1h]) > 0
+              instant: true
+              refId: A
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: critical
+          component: pcie
+        annotations:
+          summary: 'Uncorrectable PCIe error on {{ $labels.instance }} {{ $labels.device }} ({{ $labels.severity }})'
+          description: |
+            An uncorrectable ({{ $labels.severity }}) PCIe error was counted on {{ $labels.device }}
+            ({{ $labels.instance }}) in the last hour. Data on that link may have been lost or the device
+            reset.
+              cat /sys/bus/pci/devices/{{ $labels.device }}/aer_dev_{{ $labels.severity }}
+              journalctl -k | grep {{ $labels.device }}
+      # The collector stopped reporting while its host is up. Either the timer stopped, which leaves
+      # a stale file, or the script fails, and the wrapper then writes an empty file. The
+      # mtime series exists only while that host's node_exporter is up and scraped, so this cannot
+      # fire for a host that is down. It names no host: any host with the collector's file is
+      # covered. The `for` absorbs the minute after a boot before the first run.
+      - uid: pcie-aer-collector-stale
+        title: PCIe AER collector stale
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: >-
+                (time() - node_textfile_mtime_seconds{file="/var/lib/node_exporter/pcie-aer.prom"} > 600)
+                or on (instance)
+                (node_textfile_mtime_seconds{file="/var/lib/node_exporter/pcie-aer.prom"}
+                unless on (instance) count by (instance) (pcie_aer_correctable_errors_total))
+              instant: true
+              refId: A
+        for: 15m
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: pcie
+        annotations:
+          summary: 'PCIe AER collector stale on {{ $labels.instance }}'
+          description: |
+            {{ $labels.instance }} is up, but its PCIe AER metrics are stale or missing, so new PCIe
+            errors there would go unseen.
+              systemctl status textfile_collector_pcie-aer.timer textfile_collector_pcie-aer.service
+              journalctl -u textfile_collector_pcie-aer.service -n 20

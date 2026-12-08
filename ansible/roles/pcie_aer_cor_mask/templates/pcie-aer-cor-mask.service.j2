@@ -1,0 +1,12 @@
+[Unit]
+Description=Set AER correctable error masks behind {{ pcie_aer_cor_mask_ports | join(' ') }}
+Before={{ pcie_aer_cor_mask_before_units | join(' ') }}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ pcie_aer_cor_mask_script_path }} --state {{ pcie_aer_cor_mask_state }} --bits {{ pcie_aer_cor_mask_bits }}{% for port in pcie_aer_cor_mask_ports %} --port {{ port }}{% endfor %}
+
+
+[Install]
+WantedBy=multi-user.target

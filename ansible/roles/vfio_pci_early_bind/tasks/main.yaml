@@ -1,0 +1,75 @@
+---
+- name: Validate vfio_pci_early_bind_ids
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item is match('^[0-9a-f]{4}:[0-9a-f]{4}$')
+    fail_msg: >-
+      Each vfio_pci_early_bind_ids entry is a vendor:device pair in lowercase hex, as
+      `lspci -nn` prints it in brackets (8086:e20b). Got: {{ item }}
+    quiet: true
+  loop: "{{ vfio_pci_early_bind_ids }}"
+
+# A softdep only orders loads where it is read. A softdep driver that sits in the initramfs while
+# vfio-pci does not can bind the device there, before vfio-pci is loadable at all.
+- name: Check no softdep driver can load ahead of vfio-pci in the initramfs
+  when:
+    - vfio_pci_early_bind_ids | length > 0
+    - vfio_pci_early_bind_softdep_drivers | length > 0
+  block:
+    - name: List the running kernel's initramfs
+      ansible.builtin.command:
+        cmd: "{{ vfio_pci_early_bind_lsinitramfs }} {{ vfio_pci_early_bind_initramfs_path }}"
+      register: _vfio_pci_early_bind_initramfs
+      changed_when: false
+
+    - name: Assert vfio-pci is in the initramfs wherever a softdep driver is
+      vars:
+        # Module names from the listing's .ko paths, with - folded to _ the way modprobe reads
+        # them: snd-hda-intel.ko is snd_hda_intel, vfio-pci.ko is vfio_pci.
+        _modules: >-
+          {{ _vfio_pci_early_bind_initramfs.stdout_lines
+             | select('search', '[.]ko([.][a-z0-9]+)?$')
+             | map('basename')
+             | map('regex_replace', '[.]ko([.][a-z0-9]+)?$', '')
+             | map('replace', '-', '_')
+             | list }}
+        _drivers_in_initramfs: >-
+          {{ vfio_pci_early_bind_softdep_drivers
+             | map('replace', '-', '_')
+             | select('in', _modules)
+             | list }}
+      ansible.builtin.assert:
+        that:
+          - _drivers_in_initramfs | length == 0 or 'vfio_pci' in _modules
+        fail_msg: >-
+          {{ _drivers_in_initramfs | join(', ') }} is in {{ vfio_pci_early_bind_initramfs_path }}
+          and vfio-pci is not, so it can bind the device there before the softdep in
+          {{ vfio_pci_early_bind_conf_path }} is read. Add vfio_pci to
+          /etc/initramfs-tools/modules and run update-initramfs -u -k all.
+        quiet: true
+
+- name: Write the vfio-pci early-bind config
+  when: vfio_pci_early_bind_ids | length > 0
+  ansible.builtin.template:
+    src: vfio-pci-early-bind.conf.j2
+    dest: "{{ vfio_pci_early_bind_conf_path }}"
+    mode: "0644"
+  register: _vfio_pci_early_bind_written
+
+# Emptying the list is how a host stops binding early, so the role removes its file rather than
+# skipping.
+- name: Remove the vfio-pci early-bind config
+  when: vfio_pci_early_bind_ids | length == 0
+  ansible.builtin.file:
+    path: "{{ vfio_pci_early_bind_conf_path }}"
+    state: absent
+  register: _vfio_pci_early_bind_removed
+
+- name: Report that the change needs a reboot
+  when: _vfio_pci_early_bind_written is changed or _vfio_pci_early_bind_removed is changed
+  ansible.builtin.debug:
+    msg: >-
+      {{ vfio_pci_early_bind_conf_path }} changed on {{ inventory_hostname }}. modprobe reads it
+      when vfio-pci and the drivers it orders load, which is at boot, so it takes effect at the
+      next reboot.

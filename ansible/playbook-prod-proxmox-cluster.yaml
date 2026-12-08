@@ -86,6 +86,22 @@
       ansible.builtin.import_role:
         name: rasdaemon
 
+    # PCIe AER: the collector exports every device's error counters, and the mask silences one
+    # noisy link's corrected Receiver Errors at boot. An imported role's defaults are visible to the
+    # task-level when, so the collector gates on a host var that no role defines, and the mask on
+    # the length of its port list.
+    - name: Export PCIe AER error counters
+      when: install_textfile_collector_pcie_aer | default(false)
+      tags: pcie_aer_metrics
+      ansible.builtin.import_role:
+        name: textfile_collector_pcie_aer
+
+    - name: Mask noisy correctable PCIe errors at boot
+      when: pcie_aer_cor_mask_ports | default([]) | length > 0
+      tags: pcie_aer_cor_mask
+      ansible.builtin.import_role:
+        name: pcie_aer_cor_mask
+
     - name: Install ipmitool-asrock-fan-control
       when: install_ipmitool_asrock_fan_control | default(false)
       tags: fan_control
@@ -212,10 +228,17 @@
       ansible.builtin.import_role:
         name: pve_node_acme
 
-    # PCI passthrough: cluster-level resource mappings, then the VM lines that reference them,
-    # then the metric that says whether PVE still accepts them. Mappings live in pmxcfs, hence
-    # after the join. `is defined` would not skip on the other nodes — an imported role's
-    # defaults are visible to the task-level when — so these gate on length.
+    # PCI passthrough: vfio-pci's boot-time claim on this node's devices, then cluster-level
+    # resource mappings, then the VM lines that reference them, then the metric that says
+    # whether PVE still accepts them. Mappings live in pmxcfs, hence after the join. `is defined`
+    # would not skip on the other nodes — an imported role's defaults are visible to the
+    # task-level when — so the mapping tasks gate on length. vfio_pci_early_bind is not gated:
+    # with no IDs it removes its file, which is how a node stops binding early.
+    - name: Bind passthrough devices to vfio-pci at boot
+      tags: pci_passthrough
+      ansible.builtin.import_role:
+        name: vfio_pci_early_bind
+
     - name: Configure PCI resource mappings for this node
       when: pve_pci_mapping_mappings | default([]) | length > 0
       tags: pci_passthrough
