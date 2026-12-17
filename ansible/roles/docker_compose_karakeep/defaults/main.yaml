@@ -1,0 +1,31 @@
+---
+# The ZFS dataset to keep Karakeep's data on, such as pool/karakeep. The role creates it, and it has to be mounted at
+# karakeep_directory. Empty: the role only makes directories.
+karakeep_zfs_dataset: ""
+
+# Karakeep's image tag: `release` is its latest stable version.
+karakeep_image_tag: release
+
+# Meilisearch, the search engine, pinned to the version in upstream's compose file (docker/docker-compose.yml at v0.36.0),
+# which is the one Karakeep is tested with. README.md, "Updates", says how to move it.
+karakeep_meilisearch_image_tag: v1.55.0
+
+# Any other setting from Karakeep's configuration page, as NAME: value. It wins over the role's own (vars/main.yaml). Never a key
+# or a password: these go into the compose file, which every user of the host can read.
+karakeep_environment: {}
+
+# AI search, off while the URL is empty (README.md, "AI search"). The key's default is a placeholder and not an empty value,
+# because Karakeep would then send the embedding server the tagging model's key.
+karakeep_embedding_base_url: ""
+karakeep_embedding_model: ""
+karakeep_embedding_dimensions: ""
+karakeep_embedding_api_key: unused
+
+# Memory limits for Karakeep, its browser and its search engine. A container that goes over is killed and restarted, instead
+# of the host running out of memory.
+karakeep_memory: 2g
+karakeep_chrome_memory: 2g
+karakeep_meilisearch_memory: 1g
+
+# Required, with no defaults (README.md, "Required inputs"): karakeep_directory, karakeep_nextauth_secret,
+# karakeep_meili_master_key, karakeep_openai_base_url, karakeep_openai_api_key and karakeep_inference_model.

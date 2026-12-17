@@ -1,0 +1,390 @@
+---
+# Exercises docker_compose_karakeep against a throwaway directory. It runs on localhost, starts no container and contacts
+# no host. It needs the docker CLI but no daemon: `docker compose config` renders and exits.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose_karakeep/tests/inventory \
+#       roles/docker_compose_karakeep/tests/test.yml
+#
+# What it is for, all of it silent when it goes wrong:
+# - Chrome's control port has no password. On the traefik network, every container there could drive the browser.
+# - AI search is off until an embedding server is given. Half configured, Karakeep falls back to the tagging model's server and
+#   sends it that server's key.
+# - Karakeep refuses to start on a boolean written `True`, which is what Jinja makes of a YAML true.
+# - The keys belong in the .env, which is 0600. The compose file is 0644.
+- name: Test docker_compose_karakeep
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # group_vars/all is not loaded under `-i <file>`, and these four are what docker_compose writes into every .env.
+    # Literals: no vault, no real domain.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    # Play vars, which outrank role defaults. Each turns off a docker_compose step that needs root, a docker group, a registry
+    # or the containers themselves, as in docker_compose_calibre's test.
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_should_pull: false
+    docker_compose_should_run_up: false
+
+    karakeep_directory: "{{ _tmp.path }}/pool/karakeep"
+    karakeep_nextauth_secret: NotARealSecret0123456789NotARealSecret0123456789
+    karakeep_meili_master_key: NotARealMeiliKey0123456789
+    karakeep_openai_base_url: https://llm.example.test/v1
+    karakeep_openai_api_key: NotARealModelKey0123456789
+    karakeep_inference_model: some-model
+
+    _compose_dir: "{{ _tmp.path }}/compose"
+    _compose_file: "{{ _compose_dir }}/docker-compose-karakeep.yaml"
+    _compose_text: "{{ lookup('ansible.builtin.file', _compose_file) }}"
+    _config_command: >-
+      docker compose --env-file {{ _compose_dir }}/.env --file {{ _compose_file }} config --format json
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: karakeep-tests
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        # Up front, so a missing binary reads as that rather than as a failure three tasks later.
+        - name: Check the docker CLI is available
+          ansible.builtin.command:
+            cmd: docker compose version
+          changed_when: false
+
+        # ---------- 1. the required inputs alone ----------
+        - name: Deploy with the required inputs alone
+          ansible.builtin.include_role:
+            name: docker_compose_karakeep
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+
+        # docker_compose doesn't strip .j2, and files/dc globs docker-compose*.y*ml: a .j2 name would deploy and then be
+        # invisible to dc and dcup.
+        - name: Stat what was deployed
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ _compose_file }}"
+            - "{{ _compose_file }}.j2"
+            - "{{ _compose_dir }}/.env"
+            - "{{ karakeep_directory }}/data"
+            - "{{ karakeep_directory }}/meilisearch"
+          register: _stats
+
+        - name: The compose file lands under a name files/dc can glob, and the data directories are private
+          ansible.builtin.assert:
+            that:
+              - _stats.results[0].stat.exists
+              - not _stats.results[1].stat.exists
+              - _stats.results[2].stat.mode == '0600'
+              - _stats.results[3].stat.isdir and _stats.results[3].stat.mode == '0700'
+              - _stats.results[4].stat.isdir and _stats.results[4].stat.mode == '0700'
+
+        - name: Render it
+          ansible.builtin.command:
+            cmd: "{{ _config_command }}"
+          register: _first
+          changed_when: false
+
+        - name: Three services, no published port, and only Karakeep on the traefik network
+          vars:
+            _services: "{{ (_first.stdout | from_json).services }}"
+          ansible.builtin.assert:
+            that:
+              - _services.keys() | sort == ['karakeep', 'karakeep-chrome', 'karakeep-meilisearch']
+              - _services.values() | selectattr('ports', 'defined') | length == 0
+              - _services['karakeep'].networks.keys() | sort == ['karakeep', 'traefik']
+              - _services['karakeep-chrome'].networks.keys() | list == ['karakeep']
+              - _services['karakeep-meilisearch'].networks.keys() | list == ['karakeep']
+              - _services.values() | selectattr('mem_limit', 'defined') | length == 3
+            fail_msg: "{{ _services | to_json }}"
+
+        - name: Karakeep runs as the deploy user on its own directory
+          vars:
+            _karakeep: "{{ (_first.stdout | from_json).services.karakeep }}"
+          ansible.builtin.assert:
+            that:
+              - _karakeep.user == (docker_compose_uid ~ ':' ~ docker_compose_gid)
+              - _karakeep.volumes | map(attribute='source') | list == [karakeep_directory ~ '/data']
+              - _karakeep.volumes | map(attribute='target') | list == ['/data']
+              - _karakeep.environment.DATA_DIR == '/data'
+            fail_msg: "{{ _karakeep | to_json }}"
+
+        # An unset variable is only a warning to Compose, which substitutes a blank and carries on. So each is compared with
+        # its value, not checked for presence.
+        - name: Karakeep is pointed at its model server, its search engine and its browser
+          vars:
+            _env: "{{ (_first.stdout | from_json).services.karakeep.environment }}"
+            _meili: "{{ (_first.stdout | from_json).services['karakeep-meilisearch'] }}"
+          ansible.builtin.assert:
+            that:
+              - _env.NEXTAUTH_URL == 'https://karakeep.example.test'
+              - _env.NEXTAUTH_SECRET == karakeep_nextauth_secret
+              - _env.OPENAI_BASE_URL == karakeep_openai_base_url
+              - _env.OPENAI_API_KEY == karakeep_openai_api_key
+              - _env.INFERENCE_TEXT_MODEL == karakeep_inference_model
+              - _env.INFERENCE_IMAGE_MODEL == karakeep_inference_model
+              - _env.BROWSER_WEB_URL == 'http://karakeep-chrome:9222'
+              - _env.MEILI_ADDR == 'http://karakeep-meilisearch:7700'
+              - _env.MEILI_MASTER_KEY == karakeep_meili_master_key
+              - _meili.environment.MEILI_MASTER_KEY == karakeep_meili_master_key
+              - _meili.volumes | map(attribute='source') | list == [karakeep_directory ~ '/meilisearch']
+            fail_msg: "{{ _env | to_json }}"
+
+        - name: AI search is off, with nothing half configured
+          vars:
+            _env: "{{ (_first.stdout | from_json).services.karakeep.environment }}"
+          ansible.builtin.assert:
+            that:
+              - _env | length > 0
+              - _env.keys() | select('match', 'EMBEDDING_') | length == 0
+
+        - name: No key is in the compose file
+          ansible.builtin.assert:
+            that:
+              - _compose_text | length > 0
+              - karakeep_nextauth_secret not in _compose_text
+              - karakeep_meili_master_key not in _compose_text
+              - karakeep_openai_api_key not in _compose_text
+
+        # ---------- 2. the same again ----------
+        - name: Deploy the same again
+          ansible.builtin.include_role:
+            name: docker_compose_karakeep
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+
+        - name: Render it again
+          ansible.builtin.command:
+            cmd: "{{ _config_command }}"
+          register: _second
+          changed_when: false
+
+        - name: The second run changed nothing
+          ansible.builtin.assert:
+            that:
+              - _second.stdout | length > 0
+              - _second.stdout == _first.stdout
+
+        # ---------- 3. an embedding server with a key ----------
+        - name: Deploy with an embedding server
+          ansible.builtin.include_role:
+            name: docker_compose_karakeep
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            karakeep_embedding_base_url: http://embeddings.example.test:8081/v1
+            karakeep_embedding_model: some-embedder
+            karakeep_embedding_dimensions: 1024
+            karakeep_embedding_api_key: NotARealEmbeddingKey0123456789
+
+        - name: Render the embedding settings
+          ansible.builtin.command:
+            cmd: "{{ _config_command }}"
+          register: _embedding
+          changed_when: false
+
+        - name: AI search is on, at its own server with its own key
+          vars:
+            _env: "{{ (_embedding.stdout | from_json).services.karakeep.environment }}"
+          ansible.builtin.assert:
+            that:
+              - _env.EMBEDDING_ENABLE_AUTO_INDEXING == 'true'
+              - _env.EMBEDDING_OPENAI_BASE_URL == 'http://embeddings.example.test:8081/v1'
+              - _env.EMBEDDING_OPENAI_API_KEY == 'NotARealEmbeddingKey0123456789'
+              - _env.EMBEDDING_TEXT_MODEL == 'some-embedder'
+              - _env.EMBEDDING_DIMENSIONS == '1024'
+              - _env.OPENAI_BASE_URL == karakeep_openai_base_url
+              - "'NotARealEmbeddingKey0123456789' not in _compose_text"
+            fail_msg: "{{ _env | to_json }}"
+
+        # ---------- 4. an embedding server without one ----------
+        # With no EMBEDDING_OPENAI_API_KEY, Karakeep sends OPENAI_API_KEY to the embedding server.
+        - name: Deploy with an embedding server that takes no key
+          ansible.builtin.include_role:
+            name: docker_compose_karakeep
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            karakeep_embedding_base_url: http://embeddings.example.test:8081/v1
+            karakeep_embedding_model: some-embedder
+            karakeep_embedding_dimensions: 1024
+
+        - name: Render the settings without a key
+          ansible.builtin.command:
+            cmd: "{{ _config_command }}"
+          register: _keyless
+          changed_when: false
+
+        - name: The embedding server never gets the tagging model's key
+          vars:
+            _env: "{{ (_keyless.stdout | from_json).services.karakeep.environment }}"
+          ansible.builtin.assert:
+            that:
+              - _env.EMBEDDING_OPENAI_API_KEY | length > 0
+              - _env.EMBEDDING_OPENAI_API_KEY != karakeep_openai_api_key
+            fail_msg: "{{ _env | to_json }}"
+
+        # ---------- 5. other Karakeep settings ----------
+        - name: Deploy with a number, a boolean, a word and a setting of the role's own
+          ansible.builtin.include_role:
+            name: docker_compose_karakeep
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            karakeep_environment:
+              INFERENCE_CONTEXT_LENGTH: 8192
+              DISABLE_SIGNUPS: true
+              OPENAI_REASONING_EFFORT: none
+              # One the role sets itself. A second key of that name would make the file unreadable, and dc and dcup read
+              # every stack's file at once, so they would fail for the whole host.
+              LOG_LEVEL: debug
+
+        - name: Render the other settings
+          ansible.builtin.command:
+            cmd: "{{ _config_command }}"
+          register: _settings
+          changed_when: false
+
+        - name: Each reaches Karakeep as a string it accepts, over the role's own setting
+          vars:
+            _env: "{{ (_settings.stdout | from_json).services.karakeep.environment }}"
+          ansible.builtin.assert:
+            that:
+              - _env.INFERENCE_CONTEXT_LENGTH == '8192'
+              - _env.DISABLE_SIGNUPS == 'true'
+              - _env.OPENAI_REASONING_EFFORT == 'none'
+              - _env.LOG_LEVEL == 'debug'
+            fail_msg: "{{ _env | to_json }}"
+
+        # ---------- 6. a ZFS dataset ----------
+        # The cases above run with no zfs on the PATH, so a role that called it without being asked to would fail there.
+        - name: Deploy onto a ZFS dataset
+          environment:
+            PATH: "{{ _tmp.path }}/bin:{{ ansible_facts['env'].PATH }}"
+            STUB_ZFS: "{{ _tmp.path }}/zfs"
+          vars:
+            _zfs_directory: "{{ _tmp.path }}/zpool/karakeep"
+          block:
+            - name: Create the stand-in's directories
+              ansible.builtin.file:
+                path: "{{ _tmp.path }}/{{ item }}"
+                state: directory
+                mode: "0755"
+              loop: [bin, zfs]
+
+            - name: Install the stand-in as zfs and zpool
+              ansible.builtin.copy:
+                src: stub-zfs.sh
+                dest: "{{ _tmp.path }}/bin/{{ item }}"
+                mode: "0755"
+              loop: [zfs, zpool]
+
+            - name: Say where a new dataset is mounted
+              ansible.builtin.copy:
+                dest: "{{ _tmp.path }}/zfs/{{ item.name }}"
+                content: "{{ item.content }}"
+                mode: "0644"
+              loop:
+                - {name: mountpoint, content: "{{ _zfs_directory }}\n"}
+                - {name: mounted, content: "yes\n"}
+                - {name: changes, content: ""}
+
+            # Twice: the second run finds the dataset and must leave it alone.
+            - name: Deploy with a dataset
+              ansible.builtin.include_role:
+                name: docker_compose_karakeep
+              vars:
+                docker_compose_dst_directory_path: "{{ _tmp.path }}/zfs-compose"
+                karakeep_directory: "{{ _zfs_directory }}"
+                karakeep_zfs_dataset: pool/karakeep
+              loop: [first, second]
+
+            # A directory made first would end up underneath the dataset, with whatever had been written to it.
+            - name: It was created once, before its directory, and with no property set
+              ansible.builtin.assert:
+                that:
+                  - _changes == ['create -p pool/karakeep (mountpoint was absent)']
+                fail_msg: "{{ _changes | to_json }}"
+              vars:
+                _changes: "{{ lookup('ansible.builtin.file', _tmp.path ~ '/zfs/changes').splitlines() }}"
+
+            - name: Stat the data directory on it
+              ansible.builtin.stat:
+                path: "{{ _zfs_directory }}/data"
+              register: _zfs_data
+
+            - name: The data directory is on the dataset
+              ansible.builtin.assert:
+                that:
+                  - _zfs_data.stat.isdir
+
+            - name: Try the datasets it must refuse
+              ansible.builtin.include_tasks:
+                file: refused.yml
+              loop:
+                # The pool's other data would be next to Karakeep's, not under it.
+                - what: a dataset mounted somewhere else
+                  refused_by: Check that karakeep_directory is the dataset's
+                  zfs_dataset: pool/karakeep
+                  directory: "{{ _tmp.path }}/refused/karakeep"
+                - what: a whole pool
+                  refused_by: Check the inputs
+                  zfs_dataset: pool
+              loop_control:
+                loop_var: _case
+                label: "{{ _case.what }}"
+
+            - name: Unmount it
+              ansible.builtin.copy:
+                dest: "{{ _tmp.path }}/zfs/mounted"
+                content: "no\n"
+                mode: "0644"
+
+            - name: Try a dataset that exists but isn't mounted
+              ansible.builtin.include_tasks:
+                file: refused.yml
+              vars:
+                _case:
+                  what: a dataset that isn't mounted
+                  refused_by: Check that karakeep_directory is the dataset's
+                  zfs_dataset: pool/karakeep
+                  directory: "{{ _zfs_directory }}"
+
+        # ---------- 7. what the role refuses ----------
+        - name: Try each input it must refuse
+          ansible.builtin.include_tasks:
+            file: refused.yml
+          loop:
+            - what: a secret that the unquoted .env would cut short
+              refused_by: Check the inputs
+              nextauth_secret: "NotARealSecret0123456789NotARealSecret #0123456789"
+            - what: no directory
+              refused_by: Check the inputs
+              directory: ""
+            - what: an embedding server without its vector size
+              refused_by: Check the embedding inputs
+              embedding_base_url: http://embeddings.example.test:8081/v1
+              embedding_model: some-embedder
+            - what: an embedding server without its model
+              refused_by: Check the embedding inputs
+              embedding_base_url: http://embeddings.example.test:8081/v1
+              embedding_dimensions: 1024
+          loop_control:
+            loop_var: _case
+            label: "{{ _case.what }}"
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

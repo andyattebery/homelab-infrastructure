@@ -238,6 +238,28 @@
     #   vars:
     #     docker_compose_nextcloud_data_directory: "/mnt/tank/nextcloud/app/"
     #     nextcloud_trusted_domains: "nextcloud.{{ domain_name }}"
+    # Karakeep, the bookmark manager, at karakeep.<domain_name>. Strata on media-01 writes the tags. AI search needs an embedding
+    # model, which Strata doesn't serve, so it is off until the karakeep_embedding_* inputs are set (role README, "AI search").
+    - role: docker_compose_karakeep
+      vars:
+        karakeep_directory: /mnt/tank/karakeep
+        # A dataset per app, like the others on tank. sanoid and both syncoid jobs take tank recursively, so it is covered.
+        karakeep_zfs_dataset: tank/karakeep
+        karakeep_openai_base_url: "https://strata.{{ domain_name }}/v1"
+        karakeep_openai_api_key: "{{ hostvars['media-01'].strata_api_key }}"
+        # Strata's alias. It answers for whichever model strata-model loads.
+        karakeep_inference_model: strata
+        karakeep_environment:
+          # The account exists. Karakeep's admin can still add others (role README, "The first account").
+          DISABLE_SIGNUPS: true
+          # With thinking on, a tag would take Strata up to ~30 s. Without, it takes 2-4 (2026-12-15).
+          OPENAI_REASONING_EFFORT: none
+          OPENAI_IMAGE_REASONING_EFFORT: none
+          # Tokens of each page the model reads. Upstream's default is 2048.
+          INFERENCE_CONTEXT_LENGTH: 8192
+          # Strata answers one request at a time, so a tag can wait behind a long Hermes answer. Upstream's default is 30.
+          INFERENCE_JOB_TIMEOUT_SEC: 600
+      tags: karakeep
     # - role: docker_compose_omnivore
     # - role: docker_compose_paperless_ngx
     #   vars:
@@ -256,10 +278,6 @@
           MINIO_PASSWORD: "{{ minio_password }}"
           LINKDING_SUPERUSER_NAME: "{{ linkding_superuser_name }}"
           LINKDING_SUPERUSER_PASSWORD: "{{ linkding_superuser_password }}"
-          LINKWARDEN_POSTGRES_DB: "linkwarden"
-          LINKWARDEN_POSTGRES_USER: "{{ linkwarden_postgres_user }}"
-          LINKWARDEN_POSTGRES_PASSWORD: "{{ linkwarden_postgres_password }}"
-          LINKWARDEN_NEXTAUTH_SECRET: "{{ linkwarden_nextauth_secret }}"
           FORGEJO_SMTP_HOST: "{{ smtp_host }}"
           FORGEJO_SMTP_PORT: "{{ smtp_port }}"
           FORGEJO_SMTP_USERNAME: "{{ smtp_username }}"

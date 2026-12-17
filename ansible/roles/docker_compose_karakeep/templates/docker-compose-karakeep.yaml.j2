@@ -1,0 +1,62 @@
+---
+# Karakeep (github.com/karakeep-app/karakeep), a bookmark manager, with the browser it reads pages with and its search engine.
+# It follows upstream's docker/docker-compose.yml at v0.36.0. README.md gives the reason for each difference.
+services:
+  karakeep:
+    container_name: karakeep
+    image: ghcr.io/karakeep-app/karakeep:{{ karakeep_image_tag }}
+    restart: unless-stopped
+    # The deploy user, where upstream runs as root, so what it writes to /data belongs to that user.
+    user: "${PUID}:${PGID}"
+    # The role's settings (its vars/main.yaml) with karakeep_environment over them. All strings, with booleans in lower case:
+    # Karakeep doesn't start on "True".
+    environment:
+{% for name, value in karakeep_merged_environment | dictsort %}
+      {{ name }}: {{ (value | string | lower if value is boolean else value | string) | to_json }}
+{% endfor %}
+    volumes:
+      - {{ karakeep_directory }}/data:/data
+    mem_limit: {{ karakeep_memory }}
+    networks:
+      - traefik
+      - karakeep
+    labels:
+      - traefik.enable=true
+  karakeep-chrome:
+    container_name: karakeep-chrome
+    image: ghcr.io/karakeep-app/karakeep-chrome:release
+    restart: unless-stopped
+    init: true
+    command:
+      - --disable-gpu
+      - --disable-dev-shm-usage
+      - --hide-scrollbars
+      - --disable-blink-features=AutomationControlled
+      - --window-size=1440,900
+    mem_limit: {{ karakeep_chrome_memory }}
+    # Never traefik. Its control port, 9222, has no password: whatever reaches it can drive this browser.
+    networks:
+      - karakeep
+  karakeep-meilisearch:
+    container_name: karakeep-meilisearch
+    image: getmeili/meilisearch:{{ karakeep_meilisearch_image_tag }}
+    restart: unless-stopped
+    environment:
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MASTER_KEY: ${KARAKEEP_MEILI_MASTER_KEY}
+      # Meilisearch's own default is two thirds of the host's RAM.
+      MEILI_MAX_INDEXING_MEMORY: 512Mb
+      # Migrates the index when a newer version starts on it. The version is pinned, so that only happens when someone moves it.
+      MEILI_UPGRADE_DB: "true"
+    volumes:
+      - {{ karakeep_directory }}/meilisearch:/meili_data
+    mem_limit: {{ karakeep_meilisearch_memory }}
+    networks:
+      - karakeep
+
+networks:
+  karakeep:
+    name: karakeep
+  traefik:
+    name: traefik
+    external: true

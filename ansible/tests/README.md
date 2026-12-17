@@ -97,7 +97,7 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_lxc/tests/inventory \
   roles/pve_lxc/tests/test.yml
 
-# these three fixture tests need the `docker` CLI -- the only ones with an external
+# these four fixture tests need the `docker` CLI -- the only ones with an external
 # dependency. None needs a daemon: `docker compose config` renders and exits,
 # starts nothing.
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
@@ -112,6 +112,10 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook \
     -i roles/docker_compose_tdarr/tests/inventory \
     roles/docker_compose_tdarr/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_karakeep/tests/inventory \
+    roles/docker_compose_karakeep/tests/test.yml
 
 # container integration — see each harness's own README.md, and use its wrapper
 tests/apt-sources/run.sh setup.yml verify-fish.yml

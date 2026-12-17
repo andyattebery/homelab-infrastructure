@@ -69,9 +69,6 @@ vault_jellystat_db_password: "{{ op://Personal/jellystat/database/password }}"
 vault_jellystat_jwt_secret: "{{ op://Personal/jellystat/secrets/jwt secret }}"
 vault_linkding_superuser_name: {{ op://Personal/linkding/username }}
 vault_linkding_superuser_password: {{ op://Personal/linkding/password }}
-vault_linkwarden_postgres_user: {{ op://Personal/Linkwarden/config/postgres_user }}
-vault_linkwarden_postgres_password: {{ op://Personal/Linkwarden/config/postgres_password }}
-vault_linkwarden_nextauth_secret: {{ op://Personal/Linkwarden/config/nextauth_secret }}
 vault_manyfold_db_name: "{{ op://Personal/Manyfold/database/name }}"
 vault_manyfold_db_username: "{{ op://Personal/Manyfold/database/username }}"
 vault_manyfold_db_password: "{{ op://Personal/Manyfold/database/password }}"

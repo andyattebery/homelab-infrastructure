@@ -1,0 +1,37 @@
+---
+# Included by test.yml once per input the role must refuse: at its own assert, not at some later task, and before it has
+# written anything. The directories are used by no other case, so finding one means the role wrote it.
+- name: "Run the role with {{ _case.what }}"
+  block:
+    - name: Run docker_compose_karakeep
+      ansible.builtin.include_role:
+        name: docker_compose_karakeep
+      vars:
+        docker_compose_dst_directory_path: "{{ _tmp.path }}/refused/compose"
+        karakeep_directory: "{{ _case.directory | default(_tmp.path ~ '/refused/karakeep') }}"
+        karakeep_nextauth_secret: "{{ _case.nextauth_secret | default('NotARealSecret0123456789NotARealSecret0123456789') }}"
+        karakeep_zfs_dataset: "{{ _case.zfs_dataset | default('') }}"
+        karakeep_embedding_base_url: "{{ _case.embedding_base_url | default('') }}"
+        karakeep_embedding_model: "{{ _case.embedding_model | default('') }}"
+        karakeep_embedding_dimensions: "{{ _case.embedding_dimensions | default('') }}"
+
+    - name: Note that nothing refused it
+      ansible.builtin.set_fact:
+        _refused_by: nothing
+  rescue:
+    - name: Note the task that refused it
+      ansible.builtin.set_fact:
+        _refused_by: "{{ ansible_failed_task.name }}"
+
+- name: Stat where it would have written
+  ansible.builtin.stat:
+    path: "{{ _tmp.path }}/refused"
+  register: _refused_stat
+
+- name: "Refused by the assert, with nothing written: {{ _case.what }}"
+  ansible.builtin.assert:
+    that:
+      - _refused_by == _case.refused_by
+      - not _refused_stat.stat.exists
+    fail_msg: "refused by: {{ _refused_by }}; wrote something: {{ _refused_stat.stat.exists }}"
+    success_msg: "refused by: {{ _refused_by }}"

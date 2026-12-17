@@ -6,6 +6,12 @@ docker_compose_dst_data_directory_path: "/mnt/docker"
 forgejo_runner_uuid: "{{ vault_forgejo_runner_uuid }}"
 forgejo_runner_token: "{{ vault_forgejo_runner_token }}"
 
+# Karakeep's two internal keys: one signs its login sessions, the other is its search engine's password. Nobody types either.
+# scripts/vault-populate-from-op.sh fills them from 1Password into the encrypted vault.yaml next to this file. Letters and
+# digits only: docker_compose_karakeep writes them into the shared .env unquoted, and checks them before anything is written.
+karakeep_nextauth_secret: "{{ vault_karakeep_nextauth_secret }}"
+karakeep_meili_master_key: "{{ vault_karakeep_meili_master_key }}"
+
 # One Samba share per media data disk, appended to the one-off shares in playbook-nas-01.yaml.
 # Derived from storage_media_data_disks (group_vars/all/vars.yaml) so this host, media-01 and
 # htpc-01 cannot drift: the same list creates the share here and mounts it there.

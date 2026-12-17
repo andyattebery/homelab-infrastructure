@@ -1,0 +1,83 @@
+---
+# Checked before anything is written, so a missing or unsafe value never reaches the host. The messages name the inputs, never
+# their values. The keys go into the host's shared .env unquoted (docker_compose's templates/env.j2), where a space-preceded #
+# starts a comment, hence the narrow character sets.
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - karakeep_directory | default('') is match('^/.')
+      - karakeep_nextauth_secret | default('') is match('^[A-Za-z0-9]{32,}$')
+      - karakeep_meili_master_key | default('') is match('^[A-Za-z0-9]{16,}$')
+      - karakeep_openai_base_url | default('') is match('^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$')
+      - karakeep_openai_api_key | default('') is match('^[A-Za-z0-9._-]+$')
+      - karakeep_inference_model | default('') | length > 0
+      # With a slash in it, so never a whole pool.
+      - karakeep_zfs_dataset is match('^$|^[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9_.:-]+)+$')
+    fail_msg: >-
+      docker_compose_karakeep needs karakeep_directory (an absolute path), karakeep_nextauth_secret (32 or more letters and
+      digits), karakeep_meili_master_key (16 or more), karakeep_openai_base_url (an http or https URL),
+      karakeep_openai_api_key (letters, digits, dots, underscores and hyphens) and karakeep_inference_model.
+      karakeep_zfs_dataset, where it is set, is pool/name. Values are not printed.
+    quiet: true
+
+- name: Check the embedding inputs
+  when: karakeep_embedding_base_url | length > 0
+  ansible.builtin.assert:
+    that:
+      - karakeep_embedding_base_url is match('^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$')
+      - karakeep_embedding_model | length > 0
+      - karakeep_embedding_dimensions | int > 0
+      - karakeep_embedding_api_key is match('^[A-Za-z0-9._-]+$')
+    fail_msg: >-
+      karakeep_embedding_base_url (an http or https URL) needs karakeep_embedding_model and karakeep_embedding_dimensions, a
+      whole number, with it. karakeep_embedding_api_key is letters, digits, dots, underscores and hyphens, and never empty.
+      Values are not printed.
+    quiet: true
+
+# Before any directory: `zfs create` makes the mountpoint itself, and what is written to a directory made first ends up hidden
+# underneath the dataset. No property is set, so the name of a dataset that exists already changes nothing about it.
+- name: Create the ZFS dataset
+  when: karakeep_zfs_dataset | length > 0
+  block:
+    - name: "Create {{ karakeep_zfs_dataset }}"
+      community.general.zfs:
+        name: "{{ karakeep_zfs_dataset }}"
+        state: present
+
+    - name: "Read where {{ karakeep_zfs_dataset }} is mounted"
+      ansible.builtin.command:
+        argv: [zfs, get, -H, -o, value, "mountpoint,mounted", "{{ karakeep_zfs_dataset }}"]
+      register: karakeep_zfs_mount
+      changed_when: false
+
+    - name: Check that karakeep_directory is the dataset's
+      ansible.builtin.assert:
+        that: karakeep_zfs_mount.stdout_lines == [karakeep_directory, 'yes']
+        fail_msg: >-
+          {{ karakeep_zfs_dataset }} is mounted at {{ karakeep_zfs_mount.stdout_lines[0] }} (mounted:
+          {{ karakeep_zfs_mount.stdout_lines[1] }}), and karakeep_directory is {{ karakeep_directory }}. They have to be the
+          same, or Karakeep's data goes to whatever filesystem is there instead.
+        quiet: true
+
+- name: Deploy Karakeep with docker_compose
+  vars:
+    docker_compose_src_file_path: templates/docker-compose-karakeep.yaml.j2
+    # docker_compose doesn't strip .j2, and dc and dcup only see docker-compose*.y*ml.
+    docker_compose_dst_file_name: docker-compose-karakeep.yaml
+    docker_compose_copy_scripts: false
+    docker_compose_envs:
+      KARAKEEP_NEXTAUTH_SECRET: "{{ karakeep_nextauth_secret }}"
+      KARAKEEP_MEILI_MASTER_KEY: "{{ karakeep_meili_master_key }}"
+      KARAKEEP_OPENAI_API_KEY: "{{ karakeep_openai_api_key }}"
+      KARAKEEP_EMBEDDING_API_KEY: "{{ karakeep_embedding_api_key }}"
+    # Created before `up`, so Docker doesn't make them root-owned: Karakeep runs as the deploy user. 0700, because the database
+    # holds the accounts. Absolute paths on purpose: path_join drops docker_compose's own data directory in front of one.
+    docker_compose_data_dirs:
+      - dst_relative_dir_path: "{{ karakeep_directory }}"
+        mode: "0700"
+      - dst_relative_dir_path: "{{ karakeep_directory }}/data"
+        mode: "0700"
+      - dst_relative_dir_path: "{{ karakeep_directory }}/meilisearch"
+        mode: "0700"
+  ansible.builtin.include_role:
+    name: docker_compose

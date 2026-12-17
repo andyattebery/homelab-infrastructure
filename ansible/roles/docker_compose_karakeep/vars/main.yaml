@@ -1,0 +1,34 @@
+---
+# What Karakeep is started with. karakeep_environment is laid over it, so a caller can change any of these. Compose fills in the
+# ${...} values from the host's .env, so no key is written into the compose file.
+karakeep_base_environment:
+  DATA_DIR: /data
+  DB_WAL_MODE: "true"
+  # Upstream's default is debug.
+  LOG_LEVEL: info
+  # The heap of each of its two Node processes, in MB. Together they have to stay well under karakeep_memory.
+  NODE_OPTIONS: --max-old-space-size=1024
+  NEXTAUTH_URL: https://karakeep.${DOMAIN_NAME}
+  NEXTAUTH_SECRET: ${KARAKEEP_NEXTAUTH_SECRET}
+  MEILI_ADDR: http://karakeep-meilisearch:7700
+  MEILI_MASTER_KEY: ${KARAKEEP_MEILI_MASTER_KEY}
+  BROWSER_WEB_URL: http://karakeep-chrome:9222
+  # The server and the model that write the tags and the summaries. The image model is the one that tags pictures.
+  OPENAI_BASE_URL: "{{ karakeep_openai_base_url }}"
+  OPENAI_API_KEY: ${KARAKEEP_OPENAI_API_KEY}
+  INFERENCE_TEXT_MODEL: "{{ karakeep_inference_model }}"
+  INFERENCE_IMAGE_MODEL: "{{ karakeep_inference_model }}"
+
+# Added when there is an embedding server.
+karakeep_embedding_environment:
+  # Karakeep turns AI search on by itself only for OpenAI's own API.
+  EMBEDDING_ENABLE_AUTO_INDEXING: "true"
+  EMBEDDING_OPENAI_BASE_URL: "{{ karakeep_embedding_base_url }}"
+  EMBEDDING_OPENAI_API_KEY: ${KARAKEEP_EMBEDDING_API_KEY}
+  EMBEDDING_TEXT_MODEL: "{{ karakeep_embedding_model }}"
+  EMBEDDING_DIMENSIONS: "{{ karakeep_embedding_dimensions }}"
+
+karakeep_merged_environment: >-
+  {{ karakeep_base_environment
+     | combine(karakeep_embedding_environment if karakeep_embedding_base_url | length > 0 else {})
+     | combine(karakeep_environment) }}

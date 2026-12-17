@@ -181,10 +181,6 @@ jellystat_jwt_secret: "{{ vault_jellystat_jwt_secret }}"
 linkding_superuser_name: "{{ vault_linkding_superuser_name }}"
 linkding_superuser_password: "{{ vault_linkding_superuser_password }}"
 
-linkwarden_postgres_user: "{{ vault_linkwarden_postgres_user }}"
-linkwarden_postgres_password: "{{ vault_linkwarden_postgres_password }}"
-linkwarden_nextauth_secret: "{{ vault_linkwarden_nextauth_secret }}"
-
 manyfold_db_name: "{{ vault_manyfold_db_name }}"
 manyfold_db_username: "{{ vault_manyfold_db_username }}"
 manyfold_db_password: "{{ vault_manyfold_db_password }}"
