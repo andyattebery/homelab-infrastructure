@@ -61,6 +61,9 @@ homelab_hosts:
   vdesktop-01:
     ip: 192.168.1.237
     mac: {{ op://Home Lab/vdesktop-01/hardware/mac address }}
+  claude-01:
+    ip: 192.168.1.239
+    mac: {{ op://Home Lab/claude-01/hardware/mac address }}
 
   # Single Purpose
   pi-camera:
