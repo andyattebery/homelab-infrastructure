@@ -8,6 +8,10 @@
 # never stored, yet omits `strict` entirely; two of three resources carry an
 # explicit `failback` and the third does not. Comparing on a key's presence would
 # rewrite settings that already match.
+#
+# A rule's `nodes` is sorted on both sides too. PVE stores it sorted by node name,
+# whatever order it was given in, so a rule declared in priority order would
+# otherwise be rewritten on every run.
 
 - name: Read the HA resources
   ansible.builtin.command:
@@ -53,7 +57,7 @@
       {% for r in _rule_rows %}
       {% set _ = out.update({r.rule: {
            'type': r.type,
-           'nodes': r.nodes | default(''),
+           'nodes': r.nodes | default('') | split(',') | map('trim') | sort | join(','),
            'resources': r.resources | default(''),
            'strict': (r.strict | default(0)) | bool | ternary(1, 0),
            'affinity': r.affinity | default('positive'),
@@ -98,7 +102,7 @@
       {% if sids | reject('in', _skipped) | list | length == sids | length %}
       {% set _ = out.update({d.rule: {
            'type': d.type,
-           'nodes': d.nodes | default(''),
+           'nodes': d.nodes | default('') | split(',') | map('trim') | sort | join(','),
            'resources': d.resources,
            'strict': (d.strict | default(false)) | bool | ternary(1, 0),
            'affinity': d.affinity | default('positive'),

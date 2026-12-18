@@ -384,6 +384,30 @@
                 fail_msg: "got {{ _calls }}"
                 success_msg: "{{ _calls[0] }}"
 
+        # PVE stores a node-affinity rule's nodes sorted by node name, so a live copy never arrives in
+        # this order. It is shuffled so that the case also goes red if only one side were sorted.
+        - name: 16. Node order is ignored on both sides
+          vars:
+            pve_cluster_ha_resources: "{{ _want_res_today }}"
+            pve_cluster_ha_rules: >-
+              {{ _want_rules_today | map('combine', {'nodes': 'vm-host-01:3,vm-host-02:2,nas-host-01:1'}) | list }}
+            _case_live_res: "{{ _live_res_today }}"
+            _case_live_rules: >-
+              [{"affinity":"positive","comment":"Generated from HA group 'main'.","digest":"d959de85",
+                "nodes":"vm-host-02:2,nas-host-01:1,vm-host-01:3","order":1,
+                "resources":"vm:102,vm:103,vm:110","rule":"ha-group-main","type":"node-affinity"}]
+          block:
+            - ansible.builtin.include_tasks: run_case.yml
+            - name: 16. No writes
+              ansible.builtin.assert:
+                that:
+                  - pve_cluster_ha_rule_ops == []
+                  - _calls == []
+                fail_msg: "expected no writes, got {{ _calls }}"
+                success_msg: >-
+                  no writes: the declared vm-host-01:3,vm-host-02:2,nas-host-01:1 (priority order) and the
+                  live vm-host-02:2,nas-host-01:1,vm-host-01:3 are the same node list
+
       always:
         - name: Remove the tempdir
           ansible.builtin.file:

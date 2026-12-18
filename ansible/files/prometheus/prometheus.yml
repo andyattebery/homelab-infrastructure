@@ -5,6 +5,7 @@ scrape_configs:
 - job_name: node
   static_configs:
   - targets:
+      - claude-01.{{ domain_name }}:9100
       - docker-01.{{ domain_name }}:9100
       - media-01.{{ domain_name }}:9100
       - nas-01.{{ domain_name }}:9100

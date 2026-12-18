@@ -4,7 +4,7 @@ Converges Proxmox HA resources and HA rules from a declaration, refuses anything
 was not told about, and never deletes.
 
 ## Status: Production — converged the prod cluster 2026-09-08 with changed=0 and both
-`/cluster/ha` digests unchanged. 15 fixture cases, each shown red under a mutation.
+`/cluster/ha` digests unchanged. 16 fixture cases, each shown red under a mutation.
 
 ## Required inputs
 
@@ -108,6 +108,11 @@ key's presence would rewrite settings that already match, every run. So both sid
 comparison are normalised against the documented default first, and booleans are emitted as `1`/`0`
 rather than Ansible's `True`/`False`.
 
+Order is normalised the same way. PVE stores a node-affinity rule's `nodes` sorted by node name,
+whatever order it was given in: a rule declared `<node-b>:2,<node-a>:1` reads back as
+`<node-a>:1,<node-b>:2`. Both sides are sorted before they are compared, so a rule can be declared in
+priority order.
+
 ## Why you cannot hand-migrate a preferred resource off its top-priority node
 
 `ha-manager add|set --failback <boolean> (default=1)`:
@@ -167,11 +172,14 @@ and single-key set; `strict` absent live and declared both ways; a resource-affi
 neither `--nodes` nor `--strict`; undeclared resource, undeclared rule, unmanaged key, and rule-type
 change each refused by name; a malformed declaration refused by `validate.yaml` with the CLI paths
 pointed at `/nonexistent`, proving it runs before the cluster is contacted; a missing guest skipping
-both its resource and its rule; and a removed comment emitting `--delete`.
+both its resource and its rule; a removed comment emitting `--delete`; and a rule's node list
+matching whatever its order on either side.
 
-Each of the 15 cases was shown red under a mutation before it counted (2026-09-08), and the mutation
-that catches a case was recorded, not just the fact that the suite went red. Two of the mutations
-abort at an earlier case than intended, so case 6 needed one written specifically for it.
+Each case was shown red under a mutation before it counted, and the mutation that catches a case was
+recorded, not just the fact that the suite went red. Cases 1–15 date from 2026-09-08: two of their
+mutations abort at an earlier case than intended, so case 6 needed one written specifically for it.
+Case 16 (2026-12-18) goes red if either side alone is left unsorted; its live list is shuffled for
+that reason, although PVE always returns it sorted.
 
 **Not covered, on purpose:** whether `ha-manager rules add --resources` accepts a sid that is not yet
 an HA resource. Answering it requires creating a rule on a real cluster, and the role's behaviour is

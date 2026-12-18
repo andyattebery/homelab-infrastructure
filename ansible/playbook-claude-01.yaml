@@ -11,12 +11,16 @@
 #   --tags reboot        play 3: reboot, then wait for the Remote Control server
 #   --tags failover_test plays 4-6: vm-host-02 into node maintenance and back, with a ticker that
 #                        must run through both moves
+#   --tags failover_away play 5's first half: vm-host-02 into node maintenance, claude-01 on vm-host-01
+#   --tags failover_home play 5's second half: maintenance off, claude-01 back on vm-host-02
 #
 # docs/claude-01.md has the why and the traps.
 
 # --------------------------------------------------------------------------------------
-# The VM. This play targets the NODE, because the VM may not exist yet. Every PVE call goes through
-# the API token, as in playbook-vdesktop-01.yaml; root only reads `qm config`.
+# The VM. This play targets its home node, vm-host-02, because the VM may not exist yet. HA moves it
+# (to vm-host-01 while vm-host-02 is in node maintenance), so every read and update goes to the node
+# the cluster says holds it. Every PVE change goes through the API token, as in
+# playbook-vdesktop-01.yaml; root only reads the cluster's resource list, `qm config` and `qm pending`.
 - name: Create and converge the claude-01 VM
   hosts: vm-host-02
   become: true
@@ -45,6 +49,13 @@
       - "tags: claude"
     claude_vm_net_line: "net0: virtio={{ claude_01_mac_address }},bridge=vmbr0"
     claude_vm_lines: "{{ claude_vm_config.stdout_lines | default([]) }}"
+    # The node that holds the VM, from the cluster's resource list: `qm` reads only its own node's
+    # configs, and proxmox_kvm sends an update to the `node` it is given. While the VM doesn't exist,
+    # this play's own node, where the clone goes.
+    claude_vm_node: >-
+      {{ claude_vm_resources.stdout | from_json
+         | selectattr('vmid', 'equalto', claude_vmid | int)
+         | map(attribute='node') | first | default(inventory_hostname) }}
 
   module_defaults:
     community.proxmox.proxmox_kvm: &pve_api
@@ -55,7 +66,13 @@
     community.proxmox.proxmox_disk: *pve_api
 
   tasks:
+    - name: Find the node that holds the VM
+      ansible.builtin.command: pvesh get /cluster/resources --type vm --output-format json
+      register: claude_vm_resources
+      changed_when: false
+
     - name: Read the VM's current config
+      delegate_to: "{{ claude_vm_node }}"
       ansible.builtin.command: qm config {{ claude_vmid }}
       register: claude_vm_config
       changed_when: false
@@ -99,7 +116,7 @@
         - name: Bootstrap cloud-init
           when: "('ciuser: ' ~ ansible_user) not in claude_vm_lines"
           community.proxmox.proxmox_kvm:
-            node: "{{ inventory_hostname }}"
+            node: "{{ claude_vm_node }}"
             vmid: "{{ claude_vmid }}"
             update: true
             ciuser: "{{ ansible_user }}"
@@ -110,7 +127,7 @@
         - name: Size and CPU weight
           when: claude_vm_size_lines | difference(claude_vm_lines) | length > 0
           community.proxmox.proxmox_kvm:
-            node: "{{ inventory_hostname }}"
+            node: "{{ claude_vm_node }}"
             vmid: "{{ claude_vmid }}"
             update: true
             cpu: x86-64-v3
@@ -127,7 +144,7 @@
         - name: The vault's MAC on net0
           when: (claude_vm_net_line | upper) not in (claude_vm_lines | map('upper') | list)
           community.proxmox.proxmox_kvm:
-            node: "{{ inventory_hostname }}"
+            node: "{{ claude_vm_node }}"
             vmid: "{{ claude_vmid }}"
             update: true
             update_unsafe: true
@@ -144,6 +161,7 @@
     # A running VM takes a change to cpu, cores or memory only when it next starts. PVE keeps such a
     # change pending and lists it as a `new` or `del` line.
     - name: Read the VM's pending config changes
+      delegate_to: "{{ claude_vm_node }}"
       ansible.builtin.command: qm pending {{ claude_vmid }}
       register: claude_vm_pending
       changed_when: false
@@ -160,14 +178,14 @@
         - name: Restart it to apply the pending change
           when: claude_vm_pending.stdout_lines | select('match', '^(new|del) ') | list | length > 0
           community.proxmox.proxmox_kvm:
-            node: "{{ inventory_hostname }}"
+            node: "{{ claude_vm_node }}"
             vmid: "{{ claude_vmid }}"
             state: restarted
             timeout: 300
 
         - name: Start it
           community.proxmox.proxmox_kvm:
-            node: "{{ inventory_hostname }}"
+            node: "{{ claude_vm_node }}"
             vmid: "{{ claude_vmid }}"
             state: started
 
@@ -476,6 +494,8 @@
 # maintenance does, and show that a process running on it doesn't notice. Safe only while claude-01
 # is vm-host-02's only HA guest. The ticker stands in for a session's running command: it writes the
 # time every second, so any pause shows as a gap.
+# `--tags failover_away` and `--tags failover_home` run part 2's two halves alone, without the ticker,
+# to hold claude-01 on vm-host-01 in between: for example, to run `--tags vm` against it there.
 - name: Failover test, part 1, start a ticker on claude-01
   hosts: claude-01
   become: true
@@ -508,12 +528,12 @@
 
   tasks:
     - name: Put vm-host-02 into maintenance
-      tags: [failover_test]
+      tags: [failover_test, failover_away]
       ansible.builtin.command: ha-manager crm-command node-maintenance enable vm-host-02
       changed_when: true
 
     - name: Wait for claude-01 to run on vm-host-01
-      tags: [failover_test]
+      tags: [failover_test, failover_away]
       ansible.builtin.command: ha-manager status
       register: failover_status
       changed_when: false
@@ -522,13 +542,13 @@
       delay: 10
 
     - name: End the maintenance
-      tags: [failover_test]
+      tags: [failover_test, failover_home]
       ansible.builtin.command: ha-manager crm-command node-maintenance disable vm-host-02
       changed_when: true
 
     # failback: vm-host-02 has the higher priority in ha-group-claude, so HA moves it home.
     - name: Wait for claude-01 to be back on vm-host-02
-      tags: [failover_test]
+      tags: [failover_test, failover_home]
       ansible.builtin.command: ha-manager status
       register: failover_status
       changed_when: false

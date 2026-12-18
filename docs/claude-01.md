@@ -9,8 +9,8 @@ closed. It is headless: no desktop, no browser. Computer use isn't available on 
 - **Address:** 192.168.1.239, `claude-01.<domain_name>`, from the network inventory and its vault MAC.
 - **HA:** an HA resource (`vm:130`, rule `ha-group-claude`). It runs on vm-host-02, fails over to
   vm-host-01, and never runs on nas-host-01.
-- **Monitoring:** the fleet baseline (`configure_server`): beszel-agent, node_exporter,
-  geerlingguy.security, unattended-upgrades.
+- **Monitoring:** the fleet baseline (`configure_server`): beszel-agent, node_exporter (scraped by
+  Prometheus's `node` job), geerlingguy.security, unattended-upgrades.
 
 ## How it is built
 
@@ -19,13 +19,18 @@ closed. It is headless: no desktop, no browser. Computer use isn't available on 
 | `playbook-pve-template-ubuntu-2604.yaml` | (none) | Template 1002 from the Ubuntu 26.04 cloud image. Root on vm-host-02 only for the disk import; the rest goes through the PVE API token |
 | `playbook-prod-proxmox-cluster.yaml` | `pve_api_role` | The token's PVE role, `Ansible`, including `VM.Clone`, set as root on the designated runner |
 | `playbook-prod-proxmox-cluster.yaml` | `ha` | `vm:130` and `ha-group-claude` |
-| `playbook-claude-01.yaml` | `vm` | Clone, size, cloud-init, MAC, disk and start, through the token |
+| `playbook-claude-01.yaml` | `vm` | Clone, size, cloud-init, MAC, disk and start, through the token, on whichever node holds the VM |
 | `playbook-claude-01.yaml` | `claude` | Claude Code from Anthropic's apt repo, the `andy` account, the Remote Control user unit |
 | `playbook-claude-01.yaml` | `baseline` | `configure_server` |
-| `playbook-claude-01.yaml` | `rc_restart`, `reboot`, `failover_test` | On demand only (`never`); see "Checks" |
+| `playbook-claude-01.yaml` | `rc_restart`, `reboot`, `failover_test`, `failover_away`, `failover_home` | On demand only (`never`); see "Checks" |
 
 Host values live in `ansible/host_vars/claude-01/vars.yaml`. The template's ID and name are in
 `group_vars/prod_proxmox_cluster`, because two playbooks read them.
+
+Play 1 runs on vm-host-02, the VM's home, but reads which node holds the VM from the cluster's
+resource list and sends its reads and updates there: `qm` reads only its own node's configs, and
+community.proxmox sends an update to the node it is given. So it converges claude-01 on vm-host-01
+too, while vm-host-02 is in maintenance. With vm-host-02 down, it can't run at all.
 
 ## Accounts
 
@@ -74,7 +79,7 @@ run.
 
 ## One-time sign-ins
 
-Both run in an ssh session as `andy`. Nothing on the machine holds a browser session.
+Each runs in an ssh session as `andy`. Nothing on the machine holds a browser session.
 
     ssh -t andy@claude-01 claude auth login        # open the URL elsewhere, paste the code back
     ssh -t andy@claude-01 tmux attach -t claude-rc # answer the trust prompt and "Enable Remote Control?"
@@ -98,6 +103,8 @@ The on-demand plays:
 - **`--tags failover_test`** puts vm-host-02 into `node-maintenance`, so claude-01 live-migrates to
   vm-host-01, then back. A ticker on claude-01 must keep running with no gap of 30 s or more. Measured
   gap: 2 s. Run it only while claude-01 is vm-host-02's only HA guest.
+- **`--tags failover_away`** and **`--tags failover_home`** run its two halves on their own, without the
+  ticker, so claude-01 stays on vm-host-01 in between: for example, to run `--tags vm` against it there.
 
 ## Traps
 
@@ -117,9 +124,9 @@ PVE's reboot, which applies pending changes. With `force` it would be a reset, w
 ### `proxmox_kvm` reports "changed" on every `update: true`
 
 community.proxmox 2.0.0 reports `changed=True` on any update, whether or not anything differs. Play 1
-reads `qm config` first and runs each update only when the live config lacks a declared line. `net`
-is one of the options plain `update` refuses, so the vault MAC goes through `update_unsafe`, and that
-task is given nothing else.
+reads `qm config` first, on the node that holds the VM, and runs each update only when the live config
+lacks a declared line. `net` is one of the options plain `update` refuses, so the vault MAC goes
+through `update_unsafe`, and that task is given nothing else.
 
 ### A `url` lookup crashes Ansible's worker on macOS
 
@@ -131,12 +138,6 @@ GitHub keys for cloud-init come from the `uri` module instead, which runs in a f
 
 Implicit fact gathering is tagged `always`. The plays that target claude-01 turn it off and gather facts
 with a task tagged `claude` and `baseline`, so creating the VM doesn't need it to be reachable.
-
-### The HA rule's node order
-
-PVE stores a node-affinity rule's `nodes` sorted by node name, and `pve_cluster_ha` compares the string.
-`ha-group-claude` is therefore written as `vm-host-01:1,vm-host-02:2`. Written in priority order, it
-would be rewritten on every run. The higher number wins, so vm-host-02 is preferred.
 
 ### Status 69 right after a restart
 

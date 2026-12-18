@@ -57,11 +57,9 @@ pve_cluster_ha_rules:
     comment: "Generated from HA group 'main'."
   # strict, so claude-01 runs only on these two: never on nas-host-01, which is full and has
   # unexplained power-offs on record. The higher priority is preferred, so vm-host-02 (2) first.
-  # Written in node-name order because PVE stores it that way and the role compares the string: in
-  # priority order the rule would be rewritten on every run.
   - rule: ha-group-claude
     type: node-affinity
-    nodes: "vm-host-01:1,vm-host-02:2"
+    nodes: "vm-host-02:2,vm-host-01:1"
     resources: "vm:130"
     strict: true
     affinity: positive
