@@ -143,9 +143,10 @@
               - _svc.volumes[0].read_only
               - _svc.runtime == 'nvidia'
               - _svc.deploy.resources.reservations.devices[0].driver == 'nvidia'
-              # The positive controls for case B: none of these unless asked for.
+              # The positive controls for cases B and E: none of these unless asked for.
               - "'environment' not in _svc"
               - "'mem_limit' not in _svc"
+              - "'cpuset' not in _svc"
             success_msg: "{{ _svc.command | to_json }}"
 
         # ---------- 2. a Jetson, with a draft model and a key ----------
@@ -252,6 +253,45 @@
                 that:
                   - ansible_failed_task.name == 'Check the inputs'
                 success_msg: "failed at: {{ ansible_failed_task.name }}"
+
+        # ---------- 4. embeddings on a CPU ----------
+        # gpu_device_request stays at its default (true), so this also shows that nvidia: false wins
+        # over it.
+        - name: Deploy case E
+          vars:
+            docker_compose_dst_directory_path: "{{ _tmp.path }}"
+            docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
+            llama_server_image: ghcr.io/ggml-org/llama.cpp
+            llama_server_image_tag: server-v1.1.1
+            llama_server_nvidia: false
+            llama_server_cpuset: "4-7"
+            llama_server_model: "{{ _model }}"
+            llama_server_extra_args: ["--embeddings", "--threads", "4", "--ubatch-size", "8192"]
+          ansible.builtin.import_role:
+            name: docker_compose_llama_server
+
+        - name: Render case E
+          ansible.builtin.command:
+            cmd: >-
+              docker compose
+              --env-file {{ _tmp.path }}/.env
+              --file {{ _tmp.path }}/docker-compose-llama-server.yaml
+              config --format json
+          register: _render_e
+          changed_when: false
+
+        - name: Case E runs the stock image on the given CPUs, with no GPU
+          vars:
+            _svc: "{{ (_render_e.stdout | from_json).services['llama-server'] }}"
+          ansible.builtin.assert:
+            that:
+              - _svc.image == 'ghcr.io/ggml-org/llama.cpp:server-v1.1.1'
+              - "'runtime' not in _svc"
+              - "'deploy' not in _svc"
+              # .get(): a missing cpuset fails the assertion instead of raising an undefined error.
+              - _svc.get('cpuset') == '4-7'
+              - _svc.command == _base_command + ['--embeddings', '--threads', '4', '--ubatch-size', '8192']
+            success_msg: "cpuset={{ _svc.get('cpuset') }} {{ _svc.command | to_json }}"
 
       always:
         - name: Remove the scratch directory

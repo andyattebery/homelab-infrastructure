@@ -2,7 +2,8 @@
 
 Deploys llama.cpp's OpenAI-compatible server, `llama-server`, serving one GGUF model pinned by revision and checksum,
 through [docker_compose](../docker_compose/README.md). It was written for Home Assistant's voice assistant, which
-reaches it through HA's core llama.cpp integration.
+reaches it through HA's core llama.cpp integration. It also serves an embedding model from a CPU ("Embeddings on a
+CPU").
 
 ## Status: Production
 
@@ -25,8 +26,8 @@ reaches it through HA's core llama.cpp integration.
 
 | Variable | Default | If it is wrong |
 | --- | --- | --- |
-| `llama_server_image` | `ghcr.io/andyattebery/llama-cpp-jetson` | Another image must keep upstream's layout: `llama-server` as the entrypoint, the CUDA backend in `/app`. |
-| `llama_server_image_tag` | `server` (floating) | Callers pin a build, e.g. `server-b12648-cuda13.2`. A floating tag changes the engine, and with it the tool-call parsers, under you. |
+| `llama_server_image` | `ghcr.io/andyattebery/llama-cpp-jetson` | Another image must keep upstream's layout: `llama-server` as the entrypoint and, for a GPU, the CUDA backend in `/app`. On a CPU, use upstream's own, `ghcr.io/ggml-org/llama.cpp`. |
+| `llama_server_image_tag` | `server` (floating) | Callers pin a build, e.g. `server-b12648-cuda13.2`, or upstream's `server-v1.1.1`. A floating tag changes the engine, and with it the tool-call parsers, under you. |
 | `llama_server_draft_model` | `{}` (none) | Same mapping as `llama_server_model`. Needed by the `draft-*` speculative types that use a separate model, such as `draft-dflash`; `draft-mtp` uses the model's own head. Set without `llama_server_spec_type`, it fails the first task. |
 | `llama_server_spec_type` | `""` (no speculative decoding) | Passed to `--spec-type`. A type that needs a draft model but has none fails when the container starts, in its log. |
 | `llama_server_context` | `8192` | `--ctx-size`. Too small for the longest prompt plus its reply, and requests fail with "exceeds the available context size". The KV cache for it is allocated at start-up, so too large fails to load on a small GPU. |
@@ -37,29 +38,55 @@ reaches it through HA's core llama.cpp integration.
 | `llama_server_port` | `8080` | The host port. A port already in use fails `up`. |
 | `llama_server_api_key` | `""` (no key) | With none, anyone who can reach the port can use the server. When set, it must be 16+ letters and digits, or the first task fails: it is written to the host's shared `.env` unquoted, and reaches the container as `LLAMA_API_KEY` from there (mode 0600), never through the compose file. |
 | `llama_server_memory_limit` | `""` (none) | Compose's `mem_limit`. On a Jetson, see "On a Jetson". |
-| `llama_server_nvidia` | `true` | `false` renders no `runtime:` and no device request. |
+| `llama_server_cpuset` | `""` (any CPU) | The CPUs the container may run on, as Compose's `cpuset` (`"4-7"`). It is rendered into the compose file, not the `.env`. A wrong set still works, slower; a CPU that doesn't exist fails `up`. It doesn't set the number of threads: see "Embeddings on a CPU". |
+| `llama_server_nvidia` | `true` | `false`, for a CPU, renders no `runtime:` and no device request. |
 | `llama_server_gpu_device_request` | `true` | Read only when `llama_server_nvidia` is true. A device request needs dockerd's nvidia device driver; a host where that is missing fails `up` with `could not select device driver "nvidia"`. |
 | `llama_server_models_directory_path` | `<docker_compose_dst_data_directory_path>/llama-server/models` | Where the GGUFs are kept. The default needs `docker_compose_dst_data_directory_path` set at play level, because the docker_compose role's own default is not visible before that role is included. Unset, the role fails on the undefined variable. |
 
-## Example
+## Examples
 
-From `playbook-turingpi-jetson.yaml`:
+Home Assistant's voice LLM on a Jetson, from `playbook-turingpi-jetson.yaml`:
 
 ```yaml
 - role: docker_compose_llama_server
   vars:
     llama_server_image_tag: server-b12648-cuda13.2
     llama_server_model:
-      repo: unsloth/Qwen3-4B-Instruct-2507-GGUF
-      revision: a06e946bb6b655725eafa393f4a9745d460374c9
-      file: Qwen3-4B-Instruct-2507-Q4_K_M.gguf
-      sha256: 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+      repo: unsloth/Qwen3.5-4B-MTP-GGUF
+      revision: 86835bf9949e4d14d6860f7910b1340ad4f271a9
+      file: Qwen3.5-4B-Q4_K_M.gguf
+      sha256: 3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630
+    llama_server_spec_type: draft-mtp
+    llama_server_context: 11264
     llama_server_extra_args: ["--fit", "off", "--cache-ram", "0"]
     llama_server_extra_environment:
       GGML_CUDA_ENABLE_UNIFIED_MEMORY: "1"
     llama_server_memory_limit: 6500m
     llama_server_gpu_device_request: false
   tags: llama_server
+```
+
+An embedding model on an RK3588's four fast cores, from `playbook-turingpi-rk1.yaml`:
+
+```yaml
+- name: Deploy llama-server (pplx-embed-v1 on the CPU)
+  tags: [embeddings]
+  ansible.builtin.import_role:
+    name: docker_compose_llama_server
+  vars:
+    llama_server_image: ghcr.io/ggml-org/llama.cpp
+    llama_server_image_tag: server-v1.1.1
+    llama_server_nvidia: false
+    llama_server_cpuset: "4-7"
+    llama_server_model:
+      repo: mykor/pplx-embed-v1-4b-GGUF
+      revision: c909d1d6bbb9bdf63c3cc31286b6ef7625649316
+      file: pplx-embed-v1-4B-Q8_0.gguf
+      sha256: da50993c99c0c018ca3b148d636093ce9a42e294194c966da40250800162bba4
+    llama_server_context: 8192
+    llama_server_memory_limit: 8g
+    llama_server_extra_args: ["--embeddings", "--alias", "pplx-embed-v1-4b", "--threads", "4",
+                              "--batch-size", "8192", "--ubatch-size", "8192"]
 ```
 
 ## The image
@@ -120,6 +147,23 @@ The main model checks every drafted token, so a draft changes speed and not the 
   allocations, so size the model and the context to fit.
 - **CUDA compatibility libraries:** the image must not carry them. JetPack's container toolkit panics on them before
   the container starts. llama-cpp-jetson removes them; other images may not.
+
+## Embeddings on a CPU
+
+`--embeddings` in `llama_server_extra_args` turns the server into an embedding server: it answers `POST /v1/embeddings`
+and no chat. Read from llama.cpp v1.1.1:
+- **Threads:** pass `--threads`, one per CPU in the cpuset. llama.cpp counts the machine's cores and doesn't look at the
+  cpuset, so on an RK3588 pinned to four cores it would start eight threads.
+- **Text length:** a text has to fit in one physical batch, or the request fails: `input (<n> tokens) is too large to
+  process`. Set `--batch-size` and `--ubatch-size` both to the context: the physical batch is cut to the logical one,
+  which is 2,048 by default.
+- **Vector size:** the request's `dimensions` field is ignored. The answer always has the model's full size.
+- **The GGUF has to say how the model reads and pools text:**
+  - Without `<architecture>.pooling_type`, `/v1/embeddings` answers with an error. `--pooling` sets it.
+  - Without `<architecture>.attention.causal = false`, a model trained to read in both directions is run in one. The
+    vectors are wrong and nothing says so. The server has no flag for it, only
+    `--override-kv <architecture>.attention.causal=bool:false`.
+  - Of the two conversions of `pplx-embed-v1` on Hugging Face, `mykor`'s carry both and `bowang0911`'s neither.
 
 ## Home Assistant
 

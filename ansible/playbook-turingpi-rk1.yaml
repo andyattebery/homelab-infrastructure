@@ -28,3 +28,39 @@
         immich_machine_learning_environment:
           MACHINE_LEARNING_MODEL_REVISION: v2
         immich_machine_learning_model_cache_directory: "{{ (docker_compose_dst_data_directory_path, 'immich/model_cache') | path_join }}"
+
+# Text embeddings on turingpi-rk1-02's CPU, for Karakeep's AI search (playbook-nas-01.yaml) and
+# anything else that speaks OpenAI's /v1/embeddings, on port 8080. Perplexity's pplx-embed-v1 through
+# llama.cpp's stock arm64 image, pinned to the four Cortex-A76 cores
+# (docker_compose_llama_server/README.md, "Embeddings on a CPU"). The NPU is left to Immich. Which
+# model and why this node: research/text-embeddings/README.md.
+- name: Text embeddings on turingpi-rk1-02
+  hosts: turingpi-rk1-02
+  become: true
+  vars:
+    # The data disk's pool, as the Immich play above; the model lands at <pool>/llama-server/models.
+    docker_compose_dst_data_directory_path: "{{ data_disk_offload_mount_path }}"
+  tasks:
+    # Tagged so it can run alone: --tags embeddings. import_role, not include_role, so the tag
+    # reaches docker_compose's tasks through the role's own include_role.
+    - name: Deploy llama-server (pplx-embed-v1 on the CPU)
+      tags: [embeddings]
+      ansible.builtin.import_role:
+        name: docker_compose_llama_server
+      vars:
+        llama_server_image: ghcr.io/ggml-org/llama.cpp
+        llama_server_image_tag: server-v1.1.1
+        llama_server_nvidia: false
+        llama_server_cpuset: "4-7"
+        llama_server_model:
+          repo: mykor/pplx-embed-v1-4b-GGUF
+          revision: c909d1d6bbb9bdf63c3cc31286b6ef7625649316
+          file: pplx-embed-v1-4B-Q8_0.gguf
+          sha256: da50993c99c0c018ca3b148d636093ce9a42e294194c966da40250800162bba4
+        # Karakeep sends 8,000 characters at most. One text has to fit in one batch, so both batch
+        # sizes match the context.
+        llama_server_context: 8192
+        # It holds 5.8 GiB itself after its longest test text. The rest is file cache, which it gives back.
+        llama_server_memory_limit: 8g
+        llama_server_extra_args: ["--embeddings", "--alias", "pplx-embed-v1-4b", "--threads", "4",
+                                  "--batch-size", "8192", "--ubatch-size", "8192"]

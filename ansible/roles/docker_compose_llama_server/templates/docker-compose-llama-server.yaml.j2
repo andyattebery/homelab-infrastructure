@@ -21,6 +21,10 @@ services:
 {% if llama_server_memory_limit | length > 0 %}
     mem_limit: "{{ llama_server_memory_limit }}"
 {% endif %}
+{% if llama_server_cpuset | length > 0 %}
+    # The CPUs the container may run on (README, "Embeddings on a CPU").
+    cpuset: "{{ llama_server_cpuset }}"
+{% endif %}
 {% if llama_server_api_key | length > 0 or llama_server_extra_environment | length > 0 %}
     environment:
 {% if llama_server_api_key | length > 0 %}

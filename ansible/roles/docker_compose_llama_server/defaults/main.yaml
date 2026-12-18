@@ -52,6 +52,10 @@ llama_server_api_key: ""
 # Compose's mem_limit, e.g. "6500m". "" means no limit.
 llama_server_memory_limit: ""
 
+# The CPUs the container may run on, as Compose's cpuset, e.g. "4-7". "" means no cpuset, so any CPU.
+# It limits where threads run, not how many llama-server starts (README, "Embeddings on a CPU").
+llama_server_cpuset: ""
+
 # Give the container the NVIDIA GPU: runtime: nvidia, plus the device request below when that is
 # also true. false renders neither.
 llama_server_nvidia: true

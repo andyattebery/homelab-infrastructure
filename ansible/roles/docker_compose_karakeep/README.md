@@ -91,13 +91,20 @@ similar bookmarks have.
 1. Set `karakeep_embedding_base_url`, `karakeep_embedding_model` and `karakeep_embedding_dimensions`, and the key if the server
    has one, and run the role.
 2. In Karakeep: Admin settings, Background jobs, "Regenerate embeddings for all bookmarks".
+3. When searching, set "Search mode" to Hybrid or Semantic. The search box starts on Keyword, which doesn't use the embeddings
+   (`apps/web/lib/hooks/bookmark-search.ts`, v0.36.0).
 
 - **Another model or another vector size needs step 2 again.** Vectors from different models can't be compared.
+- **During step 2, AI search doesn't find the older bookmarks.** Karakeep empties the index, embeds every bookmark, and indexes them
+  only after the last one (`packages/trpc/routers/admin.ts`, v0.36.0; its queue runs by priority, then age). Pages saved meanwhile
+  go first and are found right away.
 - **Karakeep adds no "query:" or "passage:" prefix** to what it sends. A model trained with them does worse without.
 - **Its cut-offs are fixed.** Search drops what is under 0.2 cosine similarity, and similar bookmarks start at 0.5
   (`packages/trpc/routers/bookmarks.ts`, `apps/workers/workers/inference/tagging.ts`, v0.36.0). With a model that gives
   everything a high score, nearly every bookmark counts as similar.
 - **It sends up to 8,000 characters of a bookmark,** set by `EMBEDDING_CONTEXT_LENGTH`. A model with a shorter window needs less.
+- **A new page is embedded first and tagged after that,** so a slow embedding server delays its tags.
+- **Karakeep gives up on an embedding after 60 s.** `EMBEDDING_JOB_TIMEOUT_SEC` in `karakeep_environment` raises that.
 
 ## Pages it won't read
 

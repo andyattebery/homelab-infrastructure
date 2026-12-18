@@ -238,8 +238,8 @@
     #   vars:
     #     docker_compose_nextcloud_data_directory: "/mnt/tank/nextcloud/app/"
     #     nextcloud_trusted_domains: "nextcloud.{{ domain_name }}"
-    # Karakeep, the bookmark manager, at karakeep.<domain_name>. Strata on media-01 writes the tags. AI search needs an embedding
-    # model, which Strata doesn't serve, so it is off until the karakeep_embedding_* inputs are set (role README, "AI search").
+    # Karakeep, the bookmark manager, at karakeep.<domain_name>. Strata on media-01 writes the tags. Strata doesn't serve
+    # embeddings, so AI search uses the embedding server on turingpi-rk1-02 (role README, "AI search").
     - role: docker_compose_karakeep
       vars:
         karakeep_directory: /mnt/tank/karakeep
@@ -249,6 +249,11 @@
         karakeep_openai_api_key: "{{ hostvars['media-01'].strata_api_key }}"
         # Strata's alias. It answers for whichever model strata-model loads.
         karakeep_inference_model: strata
+        # playbook-turingpi-rk1.yaml deploys it. Why this model: research/text-embeddings/README.md. Another model or vector size
+        # means embedding every bookmark again.
+        karakeep_embedding_base_url: "http://turingpi-rk1-02.{{ domain_name }}:8080/v1"
+        karakeep_embedding_model: pplx-embed-v1-4b
+        karakeep_embedding_dimensions: 2560
         karakeep_environment:
           # The account exists. Karakeep's admin can still add others (role README, "The first account").
           DISABLE_SIGNUPS: true
@@ -259,6 +264,8 @@
           INFERENCE_CONTEXT_LENGTH: 8192
           # Strata answers one request at a time, so a tag can wait behind a long Hermes answer. Upstream's default is 30.
           INFERENCE_JOB_TIMEOUT_SEC: 600
+          # A page takes the embedding server about 30 s, and a long one minutes (2026-12-15). Upstream's default is 60.
+          EMBEDDING_JOB_TIMEOUT_SEC: 600
       tags: karakeep
     # - role: docker_compose_omnivore
     # - role: docker_compose_paperless_ngx
