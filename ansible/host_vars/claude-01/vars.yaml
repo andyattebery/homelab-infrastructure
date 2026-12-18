@@ -1,0 +1,32 @@
+---
+# claude-01: the always-on Claude Code VM on vm-host-02 (playbook-claude-01.yaml).
+
+# The VM's ID. The play that creates the VM targets the node, so it reads this through
+# hostvars['claude-01']: one value for both plays.
+claude_01_vmid: 130
+
+# The account Claude Code runs as, with no password and no sudo. Packages and system state belong
+# to the playbook; a Claude that could sudo would drift this machine by hand. ansible_user stays
+# the playbooks' own account.
+claude_01_user: andy
+
+# Where the Remote Control server runs. It must be the same directory every time: running
+# `claude remote-control` again there is what brings back the sessions it was serving.
+claude_01_rc_dir: "/home/{{ claude_01_user }}/Projects"
+
+# The tmux session the server runs in. Attaching to it answers the server's one-time prompts.
+claude_01_rc_session: claude-rc
+
+# The systemd user unit that keeps that tmux session running.
+claude_01_rc_unit: claude-remote-control.service
+
+# The loop inside the session that restarts `claude remote-control` whenever it exits. In server
+# mode it exits by itself after about 10 minutes without network.
+claude_01_rc_loop: /usr/local/bin/claude-rc-loop
+
+# apt installs of Claude Code don't update themselves, so unattended-upgrades takes its repo too.
+# The values are the repo's own Release file (Origin: Anthropic, Codename: stable; it has no Suite),
+# in geerlingguy.security's documented format. New sessions start on an upgraded version without
+# a server restart.
+security_autoupdate_additional_origins:
+  - "origin=Anthropic,codename=stable"

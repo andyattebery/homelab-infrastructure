@@ -223,6 +223,27 @@
           ansible.builtin.import_role:
             name: pve_cluster_ha
 
+        # The automation token's PVE role, as declared in group_vars (pve_api_role_privs). Root, not
+        # the token: changing a role needs Sys.Modify on /access. Converge it on its own with
+        #   --tags pve_api_role --limit <designated runner>
+        - name: Read the PVE roles
+          tags: pve_api_role
+          ansible.builtin.command: pveum role list --output-format json
+          register: pve_api_roles
+          changed_when: false
+
+        # Without --append, so the declared list is the whole role. Runs only when the live list differs.
+        - name: Set the automation token's role to the declared privileges
+          tags: pve_api_role
+          vars:
+            pve_api_role_live: >-
+              {{ (pve_api_roles.stdout | from_json
+                  | selectattr('roleid', 'equalto', pve_api_role_name) | first).privs.split(',') | sort }}
+          when: pve_api_role_live != (pve_api_role_privs | sort)
+          ansible.builtin.command: >-
+            pveum role modify {{ pve_api_role_name }} --privs {{ pve_api_role_privs | sort | join(',') }}
+          changed_when: true
+
     # ---------- (d) Per-node cluster-dependent config ----------
     - name: Configure node ACME
       ansible.builtin.import_role:

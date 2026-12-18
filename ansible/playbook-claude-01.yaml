@@ -1,0 +1,588 @@
+---
+# claude-01: an always-on, headless Claude Code machine. VM 130 on vm-host-02, cloned from the
+# Ubuntu 26.04 template that playbook-pve-template-ubuntu-2604.yaml builds. Claude Code runs a Remote
+# Control server, so sessions are started and continued from the Claude app and claude.ai with the
+# Mac closed.
+#
+#   --tags vm            play 1: the VM itself, through the PVE API token
+#   --tags claude        play 2: Claude Code and the Remote Control server
+#   --tags baseline      play 2: the fleet baseline (configure_server)
+#   --tags rc_restart    play 3: restart the Remote Control unit, then wait for it
+#   --tags reboot        play 3: reboot, then wait for the Remote Control server
+#   --tags failover_test plays 4-6: vm-host-02 into node maintenance and back, with a ticker that
+#                        must run through both moves
+#
+# docs/claude-01.md has the why and the traps.
+
+# --------------------------------------------------------------------------------------
+# The VM. This play targets the NODE, because the VM may not exist yet. Every PVE call goes through
+# the API token, as in playbook-vdesktop-01.yaml; root only reads `qm config`.
+- name: Create and converge the claude-01 VM
+  hosts: vm-host-02
+  become: true
+  tags: [vm]
+
+  vars:
+    claude_vmid: "{{ hostvars['claude-01'].claude_01_vmid }}"
+    claude_storage: pve_pool
+    # The settings converged below, written the way `qm config` prints them. proxmox_kvm 2.0.0
+    # reports changed on EVERY `update: true` call, whether or not anything differs, so each
+    # update runs only when the live config lacks one of these lines.
+    claude_vm_size_lines:
+      # Claude Code is a Bun binary, and Bun needs SSE4.2. A VM created through the API with no `cpu`
+      # gets PVE's default model, which lacks it: "this CPU is missing SSE4.2 support, which Bun
+      # requires" (2026-12-18). x86-64-v3 is what docker-01 and homeassistant run, live-migrating
+      # between these same two nodes.
+      - "cpu: x86-64-v3"
+      - "cores: 4"
+      # 8 GB, ballooning down to 4 GB when the node passes 80% (docs/claude-01.md, "Memory and
+      # failover").
+      - "memory: 8192"
+      - "balloon: 4096"
+      # Half the default weight of 100, so the HA guests get twice its CPU when they move here.
+      - "cpuunits: 50"
+      - "onboot: 1"
+      - "tags: claude"
+    claude_vm_net_line: "net0: virtio={{ claude_01_mac_address }},bridge=vmbr0"
+    claude_vm_lines: "{{ claude_vm_config.stdout_lines | default([]) }}"
+
+  module_defaults:
+    community.proxmox.proxmox_kvm: &pve_api
+      api_host: "{{ inventory_hostname }}.{{ domain_name }}"
+      api_user: "{{ proxmox_api_user_ansible }}"
+      api_token_id: "{{ proxmox_api_token_id_ansible | regex_replace('^.*!', '') }}"
+      api_token_secret: "{{ proxmox_api_token_secret_ansible }}"
+    community.proxmox.proxmox_disk: *pve_api
+
+  tasks:
+    - name: Read the VM's current config
+      ansible.builtin.command: qm config {{ claude_vmid }}
+      register: claude_vm_config
+      changed_when: false
+      failed_when: claude_vm_config.rc != 0 and 'does not exist' not in claude_vm_config.stderr
+
+    - name: PVE API calls, from the controller
+      delegate_to: localhost
+      become: false
+      vars:
+        # A delegated task gets interpreter discovery and lands on a python without proxmoxer.
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      block:
+        # A full clone, so the VM doesn't pin the template. Needs VM.Clone on the token
+        # (playbook-prod-proxmox-cluster.yaml, tag pve_api_role).
+        - name: Clone the template
+          when: claude_vm_config.rc != 0
+          community.proxmox.proxmox_kvm:
+            node: "{{ inventory_hostname }}"
+            vmid: "{{ pve_template_ubuntu_2604_vmid }}"
+            clone: "{{ pve_template_ubuntu_2604_name }}"
+            newid: "{{ claude_vmid }}"
+            name: claude-01
+            full: true
+            storage: "{{ claude_storage }}"
+            timeout: 600
+
+        # A module, not a `url` lookup. A lookup runs inside Ansible's forked worker on the
+        # controller, and on macOS a forked process that reaches the system's network settings dies
+        # ("A worker was found in a dead state", 2026-12-18). A module runs in a fresh process, as the
+        # PVE calls here do.
+        - name: Fetch your GitHub keys for cloud-init
+          when: "('ciuser: ' ~ ansible_user) not in claude_vm_lines"
+          ansible.builtin.uri:
+            url: https://github.com/andyattebery.keys
+            return_content: true
+          register: claude_github_keys
+
+        # First boot only: cloud-init creates ansible_user with these keys. After that, the keys
+        # belong to the playbooks (configure_server for ansible_user, play 2 for Claude's account),
+        # so this is gated on ciuser being set, not compared on every run.
+        - name: Bootstrap cloud-init
+          when: "('ciuser: ' ~ ansible_user) not in claude_vm_lines"
+          community.proxmox.proxmox_kvm:
+            node: "{{ inventory_hostname }}"
+            vmid: "{{ claude_vmid }}"
+            update: true
+            ciuser: "{{ ansible_user }}"
+            sshkeys: "{{ claude_github_keys.content }}"
+            ipconfig:
+              ipconfig0: ip=dhcp
+
+        - name: Size and CPU weight
+          when: claude_vm_size_lines | difference(claude_vm_lines) | length > 0
+          community.proxmox.proxmox_kvm:
+            node: "{{ inventory_hostname }}"
+            vmid: "{{ claude_vmid }}"
+            update: true
+            cpu: x86-64-v3
+            cores: 4
+            memory: 8192
+            balloon: 4096
+            cpuunits: 50
+            onboot: true
+            tags: [claude]
+
+        # The vault's MAC, so the DHCP reservation and DNS name from network-inventory follow the VM
+        # through a rebuild. net is one of the options plain `update` refuses; `update_unsafe` is
+        # given nothing else.
+        - name: The vault's MAC on net0
+          when: (claude_vm_net_line | upper) not in (claude_vm_lines | map('upper') | list)
+          community.proxmox.proxmox_kvm:
+            node: "{{ inventory_hostname }}"
+            vmid: "{{ claude_vmid }}"
+            update: true
+            update_unsafe: true
+            net:
+              net0: "virtio={{ claude_01_mac_address }},bridge=vmbr0"
+
+        - name: Grow the disk to 64 GB
+          community.proxmox.proxmox_disk:
+            vmid: "{{ claude_vmid }}"
+            disk: scsi0
+            size: 64G
+            state: resized
+
+    # A running VM takes a change to cpu, cores or memory only when it next starts. PVE keeps such a
+    # change pending and lists it as a `new` or `del` line.
+    - name: Read the VM's pending config changes
+      ansible.builtin.command: qm pending {{ claude_vmid }}
+      register: claude_vm_pending
+      changed_when: false
+
+    - name: Start it, applying any pending change
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      block:
+        # `restarted` without force is PVE's reboot: shut down, then start again, which applies
+        # pending changes. (With force it would be a reset, which doesn't.) On a stopped VM it does
+        # nothing, and the start below runs instead.
+        - name: Restart it to apply the pending change
+          when: claude_vm_pending.stdout_lines | select('match', '^(new|del) ') | list | length > 0
+          community.proxmox.proxmox_kvm:
+            node: "{{ inventory_hostname }}"
+            vmid: "{{ claude_vmid }}"
+            state: restarted
+            timeout: 300
+
+        - name: Start it
+          community.proxmox.proxmox_kvm:
+            node: "{{ inventory_hostname }}"
+            vmid: "{{ claude_vmid }}"
+            state: started
+
+        # A first boot runs cloud-init, which can take minutes.
+        - name: Wait for its ssh
+          ansible.builtin.wait_for:
+            host: "claude-01.{{ domain_name }}"
+            port: 22
+            timeout: 900
+
+# --------------------------------------------------------------------------------------
+# Claude Code and its Remote Control server (`claude`), and the fleet baseline (`baseline`).
+- name: Configure claude-01
+  hosts: claude-01
+  become: true
+  # Facts are gathered by the tagged task below instead. Implicit fact gathering is tagged
+  # `always`, so it would reach claude-01 on a `--tags vm` run, before the VM is ready.
+  gather_facts: false
+
+  tasks:
+    - name: Gather facts
+      tags: [claude, baseline]
+      ansible.builtin.setup:
+
+    - name: Install the base packages
+      tags: [claude]
+      ansible.builtin.apt:
+        name:
+          # REQUIRED BY ANSIBLE: the become_user tasks below hand their temp files to an
+          # unprivileged account with setfacl (see playbook-vdesktop-01.yaml).
+          - acl
+          - git
+          # From Ubuntu's archive (2.46 in 26.04 universe), not GitHub's repo: no second
+          # third-party apt source for a CLI the archive carries.
+          - gh
+          - gnupg
+          # deb822_repository needs it.
+          - python3-debian
+          # The cloud image lacks it. PVE reads the VM's address through it.
+          - qemu-guest-agent
+          - tmux
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # Static unit, started by its virtio port: there is nothing to enable.
+    - name: Start the guest agent
+      tags: [claude]
+      ansible.builtin.systemd_service:
+        name: qemu-guest-agent
+        state: started
+
+    - name: Download Anthropic's apt signing key
+      tags: [claude]
+      ansible.builtin.get_url:
+        url: https://downloads.claude.ai/keys/claude-code.asc
+        dest: /etc/apt/keyrings/claude-code.asc
+        mode: "0644"
+
+    - name: Read the key's fingerprint
+      tags: [claude]
+      ansible.builtin.command: gpg --show-keys --with-colons /etc/apt/keyrings/claude-code.asc
+      register: claude_code_key
+      changed_when: false
+
+    # The fingerprint Anthropic publishes in its setup docs. A different key is refused before apt
+    # is told to trust it.
+    - name: Refuse a key that isn't Anthropic's
+      tags: [claude]
+      ansible.builtin.assert:
+        that:
+          - "claude_code_key.stdout is search('^fpr:+31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE:', multiline=True)"
+        fail_msg: /etc/apt/keyrings/claude-code.asc does not carry fingerprint 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+        quiet: true
+
+    # The stable channel: about a week behind latest, skipping releases with major regressions.
+    # apt installs don't update themselves; the baseline adds this origin to unattended-upgrades
+    # (host_vars).
+    - name: Add the Claude Code apt repository
+      tags: [claude]
+      ansible.builtin.deb822_repository:
+        name: claude-code
+        types: [deb]
+        uris: https://downloads.claude.ai/claude-code/apt/stable
+        suites: [stable]
+        components: [main]
+        signed_by: /etc/apt/keyrings/claude-code.asc
+        state: present
+      register: claude_code_repo
+
+    - name: Refresh apt for the new repository  # noqa no-handler
+      tags: [claude]
+      when: claude_code_repo.changed
+      ansible.builtin.apt:
+        update_cache: true
+
+    - name: Install Claude Code
+      tags: [claude]
+      ansible.builtin.apt:
+        name: claude-code
+        state: present
+
+    - name: Create the account Claude runs as
+      tags: [claude]
+      # No password and no sudo: see host_vars.
+      ansible.builtin.user:
+        name: "{{ claude_01_user }}"
+        shell: /bin/bash
+        create_home: true
+        password: "!"
+        password_lock: true
+
+    # The keys the fleet trusts, so the phone (Blink, ServerCat) and the Mac can ssh in and attach to
+    # the server's tmux session.
+    - name: Authorize your GitHub keys for it
+      tags: [claude]
+      ansible.posix.authorized_key:
+        user: "{{ claude_01_user }}"
+        key: https://github.com/andyattebery.keys
+        state: present
+
+    - name: Authorize the device keys for it
+      tags: [claude]
+      ansible.posix.authorized_key:
+        user: "{{ claude_01_user }}"
+        key: "{{ ssh_public_key }}"
+        state: present
+      loop:
+        - "{{ blink_ssh_public_key }}"
+        - "{{ ideapad_3_ssh_public_key }}"
+        - "{{ servercat_ssh_public_key }}"
+        - "{{ steamdeck_ssh_public_key }}"
+      loop_control:
+        loop_var: ssh_public_key
+
+    # Its user manager has to run with nobody logged in, or the Remote Control unit never starts.
+    - name: Let its user manager run without a login
+      tags: [claude]
+      ansible.builtin.command: loginctl enable-linger {{ claude_01_user }}
+      args:
+        creates: /var/lib/systemd/linger/{{ claude_01_user }}
+
+    - name: Create its directories
+      tags: [claude]
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: "{{ claude_01_rc_dir }}", mode: "0755"}
+        - {path: "/home/{{ claude_01_user }}/.claude", mode: "0700"}
+        - {path: "/home/{{ claude_01_user }}/.config", mode: "0755"}
+        - {path: "/home/{{ claude_01_user }}/.config/systemd", mode: "0755"}
+        - {path: "/home/{{ claude_01_user }}/.config/systemd/user", mode: "0755"}
+
+    # The Mac's global instructions, copied on every run so the two machines' Claude follows the
+    # same rules. Settings stay yours to set on the VM: this copies no settings.json.
+    - name: Give Claude your global instructions
+      tags: [claude]
+      ansible.builtin.copy:
+        src: "{{ lookup('ansible.builtin.env', 'HOME') }}/.claude/CLAUDE.md"
+        dest: "/home/{{ claude_01_user }}/.claude/CLAUDE.md"
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "0644"
+
+    - name: Install the Remote Control restart loop
+      tags: [claude]
+      ansible.builtin.copy:
+        dest: "{{ claude_01_rc_loop }}"
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/env bash
+          # Managed by playbook-claude-01.yaml. Runs inside tmux session {{ claude_01_rc_session }},
+          # started in {{ claude_01_rc_dir }} by the user unit {{ claude_01_rc_unit }}.
+          #
+          # Restarts `claude remote-control` whenever it exits. In server mode it exits by itself
+          # after about 10 minutes without network, and before /login it exits at once.
+          #
+          # No flags, deliberately. A restart in the same directory brings back every session the
+          # server was serving; --no-create-session-in-dir would make each stop archive them.
+          #
+          # Backoff: 5 s, doubling to 300 s; back to 5 s after a run that lasted over 10 minutes.
+          delay=5
+          while true; do
+              start=$(date +%s)
+              claude remote-control
+              status=$?
+              ran=$(( $(date +%s) - start ))
+              if (( ran > 600 )); then
+                  delay=5
+              fi
+              line="claude remote-control exited with status $status after ${ran}s; restarting in ${delay}s"
+              echo "$line"
+              logger -t claude-rc "$line"
+              sleep "$delay"
+              delay=$(( delay * 2 > 300 ? 300 : delay * 2 ))
+          done
+
+    - name: Run the Remote Control server in tmux as a user unit
+      tags: [claude]
+      ansible.builtin.copy:
+        dest: "/home/{{ claude_01_user }}/.config/systemd/user/{{ claude_01_rc_unit }}"
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "0644"
+        content: |
+          # Managed by playbook-claude-01.yaml
+          [Unit]
+          Description=Claude Code Remote Control server, in tmux session {{ claude_01_rc_session }}
+
+          [Service]
+          # tmux forks its server and returns; systemd follows the forked server.
+          Type=forking
+          ExecStart=/usr/bin/tmux new-session -d -s {{ claude_01_rc_session }} -c {{ claude_01_rc_dir }} {{ claude_01_rc_loop }}
+          ExecStop=/usr/bin/tmux kill-session -t {{ claude_01_rc_session }}
+          # The loop inside keeps the server running; this keeps tmux running.
+          Restart=always
+          RestartSec=10
+
+          [Install]
+          WantedBy=default.target
+      register: claude_rc_unit
+
+    - name: Look up the account's uid
+      tags: [claude]
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ claude_01_user }}"
+
+    - name: Enable and start the Remote Control unit
+      tags: [claude]
+      become: true
+      become_user: "{{ claude_01_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][claude_01_user][1] }}"
+      ansible.builtin.systemd_service:
+        name: "{{ claude_01_rc_unit }}"
+        scope: user
+        daemon_reload: "{{ claude_rc_unit.changed }}"
+        enabled: true
+        state: started
+
+    # The fleet baseline: beszel_agent and node_exporter, geerlingguy.security, fish and the dotfiles,
+    # topgrade. host_vars adds the Claude Code repo's origin to unattended-upgrades.
+    - name: Fleet server baseline
+      tags: [baseline]
+      ansible.builtin.import_role:
+        name: configure_server
+
+# --------------------------------------------------------------------------------------
+# On demand, never in a plain run: restart the Remote Control unit (`--tags rc_restart`, which sends
+# SIGTERM as a shutdown does) or reboot (`--tags reboot`), then wait for the server to be back.
+- name: Restart Remote Control or reboot, then wait for the server
+  hosts: claude-01
+  become: true
+  tags: [never]
+  # Nothing here reads facts, and implicit gathering is `always`, so it would reach claude-01 on any run.
+  gather_facts: false
+
+  tasks:
+    - name: Look up the account's uid
+      tags: [rc_restart, reboot]
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ claude_01_user }}"
+
+    - name: Restart the Remote Control unit
+      tags: [rc_restart]
+      become_user: "{{ claude_01_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][claude_01_user][1] }}"
+      ansible.builtin.systemd_service:
+        name: "{{ claude_01_rc_unit }}"
+        scope: user
+        state: restarted
+
+    - name: Reboot
+      tags: [reboot]
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+
+    - name: Wait for the server process
+      tags: [rc_restart, reboot]
+      ansible.builtin.command: pgrep -u {{ claude_01_user }} -f remote-control
+      register: claude_rc_pgrep
+      changed_when: false
+      failed_when: false
+      until: claude_rc_pgrep.rc == 0
+      retries: 30
+      delay: 10
+
+    - name: Fail if it never came back
+      tags: [rc_restart, reboot]
+      ansible.builtin.assert:
+        that: claude_rc_pgrep.rc == 0
+        fail_msg: "No `claude remote-control` process for {{ claude_01_user }} after 5 minutes"
+        quiet: true
+
+# --------------------------------------------------------------------------------------
+# On demand (`--tags failover_test`): move claude-01 to vm-host-01 and back, the way node
+# maintenance does, and show that a process running on it doesn't notice. Safe only while claude-01
+# is vm-host-02's only HA guest. The ticker stands in for a session's running command: it writes the
+# time every second, so any pause shows as a gap.
+- name: Failover test, part 1, start a ticker on claude-01
+  hosts: claude-01
+  become: true
+  tags: [never]
+  gather_facts: false
+
+  tasks:
+    - name: Look up the account's uid
+      tags: [failover_test]
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ claude_01_user }}"
+
+    - name: Start the ticker
+      tags: [failover_test]
+      become_user: "{{ claude_01_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][claude_01_user][1] }}"
+      ansible.builtin.shell: >-
+        systemctl --user stop failover-ticker.service 2>/dev/null; rm -f /tmp/failover-ticker;
+        systemd-run --user --unit=failover-ticker
+        bash -c 'while :; do date +%s >> /tmp/failover-ticker; sleep 1; done'
+      changed_when: true
+
+- name: Failover test, part 2, put vm-host-02 into maintenance and back
+  hosts: vm-host-01
+  become: true
+  tags: [never]
+  gather_facts: false
+
+  tasks:
+    - name: Put vm-host-02 into maintenance
+      tags: [failover_test]
+      ansible.builtin.command: ha-manager crm-command node-maintenance enable vm-host-02
+      changed_when: true
+
+    - name: Wait for claude-01 to run on vm-host-01
+      tags: [failover_test]
+      ansible.builtin.command: ha-manager status
+      register: failover_status
+      changed_when: false
+      until: "('service vm:' ~ hostvars['claude-01'].claude_01_vmid ~ ' (vm-host-01, started)') in failover_status.stdout"
+      retries: 60
+      delay: 10
+
+    - name: End the maintenance
+      tags: [failover_test]
+      ansible.builtin.command: ha-manager crm-command node-maintenance disable vm-host-02
+      changed_when: true
+
+    # failback: vm-host-02 has the higher priority in ha-group-claude, so HA moves it home.
+    - name: Wait for claude-01 to be back on vm-host-02
+      tags: [failover_test]
+      ansible.builtin.command: ha-manager status
+      register: failover_status
+      changed_when: false
+      until: "('service vm:' ~ hostvars['claude-01'].claude_01_vmid ~ ' (vm-host-02, started)') in failover_status.stdout"
+      retries: 60
+      delay: 10
+
+- name: Failover test, part 3, read the ticker
+  hosts: claude-01
+  become: true
+  tags: [never]
+  gather_facts: false
+
+  tasks:
+    - name: Look up the account's uid
+      tags: [failover_test]
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ claude_01_user }}"
+
+    - name: Is the ticker still running
+      tags: [failover_test]
+      become_user: "{{ claude_01_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][claude_01_user][1] }}"
+      ansible.builtin.command: systemctl --user is-active failover-ticker.service
+      register: failover_ticker_active
+      changed_when: false
+      failed_when: false
+
+    - name: Read the ticker's longest gap, in seconds
+      tags: [failover_test]
+      ansible.builtin.command: >-
+        awk 'NR > 1 { g = $1 - p; if (g > m) m = g } { p = $1 } END { print m + 0, NR }' /tmp/failover-ticker
+      register: failover_gap
+      changed_when: false
+
+    - name: Stop the ticker
+      tags: [failover_test]
+      become_user: "{{ claude_01_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][claude_01_user][1] }}"
+      ansible.builtin.shell: systemctl --user stop failover-ticker.service; rm -f /tmp/failover-ticker
+      changed_when: true
+
+    - name: The ticker ran through both moves without a gap
+      tags: [failover_test]
+      ansible.builtin.assert:
+        that:
+          - failover_ticker_active.stdout == 'active'
+          - (failover_gap.stdout.split()[0] | int) < 30
+        fail_msg: >-
+          ticker {{ failover_ticker_active.stdout }}; longest gap {{ failover_gap.stdout.split()[0] }} s
+          over {{ failover_gap.stdout.split()[1] }} lines
+        success_msg: >-
+          ticker active; longest gap {{ failover_gap.stdout.split()[0] }} s
+          over {{ failover_gap.stdout.split()[1] }} lines

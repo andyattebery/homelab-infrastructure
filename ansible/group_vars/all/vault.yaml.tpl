@@ -12,6 +12,7 @@ vault_beszel_username: {{ op://Personal/Beszel/email }}
 vault_beszel_password: {{ op://Personal/Beszel/passwordConfirm }}
 vault_blink_ssh_public_key: {{ op://Personal/vn2mbjsxznrduprppa427rlzvm/public key }}
 vault_certbot_email: {{ op://Personal/Certbot Email/notesPlain }}
+vault_claude_01_mac_address: {{ op://Home Lab/claude-01/hardware/mac address }}
 vault_cloudflare_account_id: {{ op://Personal/Cloudflare Account ID/credential }}
 vault_cloudflare_api_token: {{ op://Personal/Cloudflare API Token - Ansible Vault DNS Edit/credential }}
 vault_diun_pushover_token: {{ op://Personal/6iivbkri4bhihgjhc7rnxva5l4/tokens/diun }}

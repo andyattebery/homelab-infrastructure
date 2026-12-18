@@ -29,6 +29,8 @@ backup_01_timemachine_path: "{{ vault_backup_01_timemachine_path }}"
 backup_01_timemachine_username: "{{ vault_backup_01_timemachine_username }}"
 backup_01_timemachine_password: "{{ vault_backup_01_timemachine_password }}"
 
+claude_01_mac_address: "{{ vault_claude_01_mac_address }}"
+
 smb_nas_01_username: "{{ vault_smb_nas_01_username }}"
 smb_nas_01_password: "{{ vault_smb_nas_01_password }}"
 smb_nas_01_uid: "{{ vault_smb_nas_01_uid }}"

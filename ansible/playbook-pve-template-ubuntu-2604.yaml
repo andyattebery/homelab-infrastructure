@@ -1,0 +1,121 @@
+---
+# The Ubuntu 26.04 (resolute) cloud image as a cloud-init VM template on vm-host-02, stored on
+# pve_pool so any node can clone it. playbook-claude-01.yaml clones it; its ID and name are in
+# group_vars/prod_proxmox_cluster because both playbooks read them.
+#
+# Root on the node for exactly one thing: putting the image in as a disk. A token cannot import from
+# an absolute path ("Only root can use absolute paths", community.proxmox 2.0.0 proxmox_disk), and no
+# storage on this cluster accepts the `import` content type. `qm set --scsi0 ...,import-from=`
+# imports the image, attaches it and sets the boot order in one call; the module could attach an
+# existing volume only through update_unsafe. Everything else goes through the API token, as in
+# playbook-vdesktop-01.yaml.
+- name: Build the Ubuntu 26.04 cloud-init template
+  hosts: vm-host-02
+  become: true
+
+  vars:
+    template_storage: pve_pool
+    template_image_url: https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img
+    # get_url reads the image's line from the release's own checksum file.
+    template_image_checksum: sha256:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS
+    # On the node's local disk only for the import, then removed.
+    template_staging_dir: /var/lib/vz/import-staging
+    template_image_path: "{{ template_staging_dir }}/{{ template_image_url | basename }}"
+
+  module_defaults:
+    community.proxmox.proxmox_kvm:
+      api_host: "{{ inventory_hostname }}.{{ domain_name }}"
+      api_user: "{{ proxmox_api_user_ansible }}"
+      api_token_id: "{{ proxmox_api_token_id_ansible | regex_replace('^.*!', '') }}"
+      api_token_secret: "{{ proxmox_api_token_secret_ansible }}"
+      node: "{{ inventory_hostname }}"
+      vmid: "{{ pve_template_ubuntu_2604_vmid }}"
+
+  tasks:
+    # Every later step is gated on this read, so a finished template is a run with nothing to do.
+    - name: Read the template's current config
+      ansible.builtin.command: qm config {{ pve_template_ubuntu_2604_vmid }}
+      register: template_config
+      changed_when: false
+      failed_when: template_config.rc != 0 and 'does not exist' not in template_config.stderr
+
+    # The cloud image boots with its console on ttyS0, hence the serial port and vga: serial0. The
+    # MAC is left to the clone, which sets its own from the vault.
+    - name: Create the VM shell
+      when: template_config.rc != 0
+      delegate_to: localhost
+      become: false
+      vars:
+        # A delegated task gets interpreter discovery and lands on a python without proxmoxer.
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      community.proxmox.proxmox_kvm:
+        name: "{{ pve_template_ubuntu_2604_name }}"
+        ostype: l26
+        cpu: x86-64-v3
+        cores: 2
+        memory: 2048
+        scsihw: virtio-scsi-single
+        net:
+          net0: virtio,bridge=vmbr0
+        ide:
+          ide2: "{{ template_storage }}:cloudinit"
+        serial:
+          serial0: socket
+        vga: serial0
+        agent: enabled=1
+        state: present
+
+    # Set at creation above. This task is for a template built before that: a VM created through the
+    # API with no `cpu` gets PVE's default model, which lacks SSE4.2, and clones inherit it. Bun, and
+    # so Claude Code, refuses to start on it (claude-01, 2026-12-18). x86-64-v3 matches claude-01, and
+    # every node supports it (two Intel 9th-gen, one EPYC Zen 2).
+    - name: CPU type
+      when: >-
+        template_config.rc == 0
+        and 'cpu: x86-64-v3' not in template_config.stdout_lines
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      community.proxmox.proxmox_kvm:
+        update: true
+        cpu: x86-64-v3
+
+    - name: Import the cloud image as the boot disk
+      when: "'scsi0:' not in template_config.stdout"
+      block:
+        - name: Create the staging directory
+          ansible.builtin.file:
+            path: "{{ template_staging_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+
+        - name: Download the release image, checked against its SHA256SUMS
+          ansible.builtin.get_url:
+            url: "{{ template_image_url }}"
+            dest: "{{ template_image_path }}"
+            checksum: "{{ template_image_checksum }}"
+            mode: "0600"
+
+        - name: Import it as scsi0 and boot from it
+          ansible.builtin.command: >-
+            qm set {{ pve_template_ubuntu_2604_vmid }}
+            --scsi0 {{ template_storage }}:0,import-from={{ template_image_path }}
+            --boot order=scsi0
+          changed_when: true
+
+        - name: Remove the staging directory
+          ansible.builtin.file:
+            path: "{{ template_staging_dir }}"
+            state: absent
+
+    - name: Convert to a template
+      when: "'template: 1' not in template_config.stdout"
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      community.proxmox.proxmox_kvm:
+        state: template

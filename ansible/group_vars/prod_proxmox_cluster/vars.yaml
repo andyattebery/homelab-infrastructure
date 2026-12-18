@@ -43,6 +43,9 @@ pve_cluster_ha_resources:
   - {sid: "vm:102", state: started, failback: true, max_relocate: 3, max_restart: 2}
   - {sid: "vm:103", state: started, failback: true, max_relocate: 3, max_restart: 2}
   - {sid: "vm:110", state: started, failback: true, max_relocate: 3, max_restart: 2}
+  # claude-01 (playbook-claude-01.yaml). failback, so it returns to vm-host-02 after a vm-host-01
+  # stint; evacuate vm-host-02 with node-maintenance, not a hand migration (see above).
+  - {sid: "vm:130", state: started, failback: true}
 
 pve_cluster_ha_rules:
   - rule: ha-group-main
@@ -52,3 +55,53 @@ pve_cluster_ha_rules:
     strict: false
     affinity: positive
     comment: "Generated from HA group 'main'."
+  # strict, so claude-01 runs only on these two: never on nas-host-01, which is full and has
+  # unexplained power-offs on record. The higher priority is preferred, so vm-host-02 (2) first.
+  # Written in node-name order because PVE stores it that way and the role compares the string: in
+  # priority order the rule would be rewritten on every run.
+  - rule: ha-group-claude
+    type: node-affinity
+    nodes: "vm-host-01:1,vm-host-02:2"
+    resources: "vm:130"
+    strict: true
+    affinity: positive
+    comment: "claude-01: vm-host-02, then vm-host-01; never nas-host-01."
+
+# The PVE role the automation token (rw-api@pam!ansible) holds, set as root by
+# playbook-prod-proxmox-cluster.yaml (tag pve_api_role). Changing a role needs Sys.Modify on /access,
+# which the token lacks, and granting it that would let it grant itself anything.
+# This is the WHOLE role, not an addition: `pveum role modify` runs without --append, so a privilege
+# missing here is taken away. The list read live on 2026-12-17, plus VM.Clone for
+# playbook-claude-01.yaml's full clone of the Ubuntu 26.04 template.
+pve_api_role_name: Ansible
+pve_api_role_privs:
+  - Datastore.AllocateSpace
+  - Datastore.AllocateTemplate
+  - Datastore.Audit
+  - Mapping.Audit
+  - Mapping.Modify
+  - Mapping.Use
+  - Pool.Audit
+  - SDN.Use
+  - Sys.Audit
+  - VM.Allocate
+  - VM.Audit
+  - VM.Backup
+  - VM.Clone
+  - VM.Config.CDROM
+  - VM.Config.CPU
+  - VM.Config.Cloudinit
+  - VM.Config.Disk
+  - VM.Config.HWType
+  - VM.Config.Memory
+  - VM.Config.Network
+  - VM.Config.Options
+  - VM.Console
+  - VM.Migrate
+  - VM.PowerMgmt
+  - VM.Snapshot
+
+# The Ubuntu 26.04 cloud-init template: built by playbook-pve-template-ubuntu-2604.yaml, cloned by
+# playbook-claude-01.yaml. Both target a node of this cluster, so it is named here once.
+pve_template_ubuntu_2604_vmid: 1002
+pve_template_ubuntu_2604_name: ubuntu-2604-cloudinit-template
