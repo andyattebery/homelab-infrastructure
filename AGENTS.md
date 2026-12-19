@@ -108,6 +108,40 @@ Honest labelling: "fix the role first" is **exhortation**. The enforceable part 
 a diff to a role, or a file in `scripts/`. If neither exists, the work did not happen the right
 way, whatever the outcome.
 
+## A script is not "read-only diagnosis"
+
+Triggered by: writing or extending a file outside `scripts/` (in `tasks/`, the scratchpad,
+anywhere) that runs commands on an inventory host over ssh (`ssh <host> …`, `ssh <host> 'bash -s'
+<<EOF`), or a wrapper that calls such a file.
+
+The read-only exemption above covers a command typed once to look at something. **A file is not
+that.** It gets re-run, it grows, and it ends up doing a playbook's job:
+- outside the inventory, host_vars and vault;
+- where nobody reviews it as a play.
+
+Threads in this repo have built that private remote-execution layer more than once, each step
+justified as "just a read" or "just a measurement". In order:
+- a benchmark runner that writes its results on the host;
+- wrappers that toggle state between its runs;
+- a loop over the wrappers.
+
+Every invocation is also a login with side effects of its own. On media-01, each login's MOTD
+reads hwmon and wakes the B580.
+
+Required artifact: **the remote part is a playbook**, or a tagged play in the host's playbook. A
+local script may run `ansible-playbook` and process what it registers or fetches; it opens no ssh
+session of its own.
+
+Check before declaring the task done, on every file the task wrote or changed:
+
+    grep -nE '\bssh\b' <those files>
+
+A hit that reaches an inventory host = not done.
+
+Honest labelling: "don't write the file" is **exhortation**, and a memory note saying the same
+did not stop the last thread that did it. The grep is the structural part: its output is visible,
+and it can't be produced without looking at the files.
+
 ## `ansible-lint` is not a verification step
 
 Do not run it. From its own documentation:
@@ -182,6 +216,19 @@ Must print nothing. Re-run it at the end — editing a role's file pulls it into
 set grows as the work proceeds.
 
 `## Status: WIP` on a role that is deployed is a stale marker, not documentation. Fix it.
+
+## The inventory is RackPeek
+
+What a machine is, what runs on it and its address are looked up through the `rackpeek` MCP
+server, not in a doc. `search_resources` finds an entry, `get_resource` shows all of it, and
+`get_tree` shows what runs on which hardware. Cores, RAM, operating systems, addresses and web
+apps are read from the live systems every hour.
+
+Triggered by: changing hardware or cabling, adding or retiring a physical machine, or adding a
+service without a web page.
+Required artifact: the call that changed the entry, with its response. `upsert_resources` adds or
+edits an entry, `delete_resource` removes one, `add_connection` and `remove_connection` are for
+cables, `edit_labels` and `edit_tags` for labels and tags. No response = not done.
 
 ## Playbooks: no silent commented-out blocks
 
@@ -262,6 +309,23 @@ Verify from the service, not the file: `systemctl status`, the unit's log, wheth
 the far end connected. That is almost always the question you actually had.
 
 If the value itself has to be seen, you don't see it. Say which value and why, and I'll look.
+
+## Homelab secrets live in the `Home Lab` vault
+
+Every 1Password item a template or script here reads is in `Home Lab`. A service account, like
+NIM's, cannot open the built-in Private vault, which the CLI calls `Personal`. Personal items stay
+out of `Home Lab`: a homelab secret kept in a personal item, such as an account's API token or a
+device's public key, gets its own `Home Lab` item holding only what the homelab reads
+(`Github - Tokens`, `SSH Public Keys`).
+
+Triggered by: adding or changing an `op://` reference.
+Required artifact: this prints nothing but `exit=1`. `research/` is left out: its dated records
+keep the references they had.
+
+    git grep --untracked -nE 'op://(Personal|Private|Work)/' -- ':!research'; echo "exit=$?"
+
+Honest labelling: the grep is structural. "Only the homelab's fields go in `Home Lab`" is
+exhortation.
 
 ## Audit the index, not the working tree
 
