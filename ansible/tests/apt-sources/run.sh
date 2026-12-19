@@ -7,10 +7,11 @@
 #   tests/apt-sources/run.sh lint
 #
 # It exists for one reason: ansible.cfg points vault_password_file at a script
-# that prompts 1Password, and ansible calls it on nearly every invocation. A test
-# loop run without this wrapper opens a 1Password prompt per run and leaves
-# hundreds of them queued waiting for a human. Nothing here uses a vaulted
-# variable, so the stub password is correct and sufficient.
+# that returns the real vault password (the login keychain on the Mac, else
+# 1Password), and ansible calls it on nearly every invocation. Wherever the
+# keychain holds no copy, a test loop run without this wrapper opens a 1Password
+# prompt per run and leaves hundreds of them queued waiting for a human. Nothing
+# here uses a vaulted variable, so the stub password is correct and sufficient.
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

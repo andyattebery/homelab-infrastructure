@@ -77,8 +77,10 @@ catches non-idempotence. Both verifies are `changed=0` on their second run today
 ## Always use `run.sh` — never call ansible directly
 
 `ansible.cfg` points `vault_password_file` at `scripts/vault-password-op.sh`, which
-prompts 1Password, and ansible calls it on nearly every invocation. A loop run without
-the wrapper queues one prompt per run. `run.sh` points `ANSIBLE_VAULT_PASSWORD_FILE` at
+returns the real vault password (the login keychain on the Mac, else 1Password), and
+ansible calls it on nearly every invocation. Wherever the keychain holds no copy, a loop
+run without the wrapper queues one 1Password prompt per run. `run.sh` points
+`ANSIBLE_VAULT_PASSWORD_FILE` at
 the shared `no-vault.sh` stub, which returns a deliberately wrong password so that
 anything genuinely needing a secret fails loudly rather than proceeding.
 

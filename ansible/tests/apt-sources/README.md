@@ -95,11 +95,12 @@ tests/apt-sources/run.sh teardown.yml                 # clean up
 ```
 
 **This is not a convenience wrapper.** `ansible.cfg` points `vault_password_file`
-at `scripts/vault-password-op.sh`, which prompts 1Password, and ansible calls it
-on nearly every invocation — `ansible-lint` most reliably, since it loads every
-playbook in the project including vaulted ones. Running the suite in a loop
-without the wrapper opens **one 1Password prompt per run** and leaves hundreds
-queued waiting for a human. That has already happened once.
+at `scripts/vault-password-op.sh`, which returns the real vault password (from the
+login keychain on the Mac, else from 1Password), and ansible calls it on nearly
+every invocation — `ansible-lint` most reliably, since it loads every playbook in
+the project including vaulted ones. Wherever the keychain holds no copy, running
+the suite in a loop without the wrapper opens **one 1Password prompt per run** and
+leaves hundreds queued waiting for a human. That has already happened once.
 
 `run.sh` sets `ANSIBLE_VAULT_PASSWORD_FILE` to `no-vault.sh`, a stub that returns
 a string which is deliberately **not** a real password. Nothing under

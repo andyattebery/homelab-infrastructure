@@ -1,26 +1,24 @@
-#!/usr/bin/env sh
-
-get_input_vault_all() {
-  echo "$(op inject --in-file $1)\nvault_nas_01_syncoid_ssh_private_key: |\n$(op read "op://Personal/nas-01 - syncoid - SSH Key/private key" | sed 's/^/  /')"
-}
-
-populate_vault_from_onepassword() {
-  input_vault_template_file_path=$1
-  output_vault_file_path=${input_vault_template_file_path%.*}
-  # echo $input_vault_template_file_path
-  echo "Writing $output_vault_file_path..."
-
-  # if [ "${input_vault_template_file_path#*"all/vault.yaml.tpl"}" != "$input_vault_template_file_path" ]; then
-  #   get_input_vault_all $input_vault_template_file_path | ansible-vault encrypt --out $output_vault_file_path
-  # else
-    op inject --in-file $input_vault_template_file_path | ansible-vault encrypt --out $output_vault_file_path
-  # fi
-}
-
-# Optional first arg: the ansible dir to scan for *vault.yaml.tpl (so this can populate the vault of any
-# repo.) Defaults to the ansible dir above this script (unchanged).
+#!/usr/bin/env bash
+# Regenerates each *vault.yaml.tpl under the dir given as the first argument (default: the ansible
+# dir above this script) into its encrypted vault.yaml. One `op inject` per template, piped
+# straight into `ansible-vault encrypt`: one op call is one 1Password authorization. The output
+# goes to a temp file that replaces the vault only when both commands succeed, so a failed inject
+# keeps the old vault. Exits 1 if any template failed. Run from ansible/, so ansible-vault finds
+# ansible.cfg.
+set -uo pipefail
 target_dir="${1:-"$(dirname "$0")/.."}"
-
-export -f get_input_vault_all
-export -f populate_vault_from_onepassword
-find "$target_dir" -name '*vault.yaml.tpl' -exec /usr/bin/env sh -c 'populate_vault_from_onepassword "$1"' _ {} \;
+failed=0
+tmp=""
+trap 'rm -f "$tmp"' EXIT
+while IFS= read -r -d '' tpl; do
+  out="${tpl%.tpl}"
+  tmp="$out.tmp.$$"
+  echo "Writing $out..."
+  if op inject --in-file "$tpl" | ansible-vault encrypt --output "$tmp" && mv "$tmp" "$out"; then
+    continue
+  fi
+  rm -f "$tmp"
+  echo "FAILED: $tpl (kept the old $out)" >&2
+  failed=1
+done < <(find "$target_dir" -name '*vault.yaml.tpl' -print0)
+exit "$failed"

@@ -7,9 +7,11 @@
 #   tests/vdesktop/run.sh lint
 #
 # Same reason as tests/apt-sources/run.sh: ansible.cfg points vault_password_file
-# at a script that prompts 1Password, and ansible calls it on nearly every
-# invocation. A test loop run without this wrapper queues one prompt per run.
-# Nothing here reads a vaulted variable, so the stub password is sufficient.
+# at a script that returns the real vault password (the login keychain on the Mac,
+# else 1Password), and ansible calls it on nearly every invocation. Wherever the
+# keychain holds no copy, a test loop run without this wrapper queues one 1Password
+# prompt per run. Nothing here reads a vaulted variable, so the stub password is
+# sufficient.
 #
 # The stub is shared with the apt-source harness rather than copied -- it is not
 # specific to either subject, as tests/apt-sources/no-vault.sh says itself.

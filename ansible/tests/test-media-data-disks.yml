@@ -10,8 +10,8 @@
 # ansible/group_vars/ are never loaded, so no encrypted file is opened — the real files under
 # test come in through include_vars instead. ANSIBLE_VAULT_PASSWORD_FILE overrides
 # ansible.cfg's vault_password_file, which ansible-core reads at CLI init on every invocation
-# and which prompts 1Password; nothing here is vaulted, so the stub's deliberately-wrong
-# password is never exercised.
+# and which returns the real vault password (the login keychain on the Mac, else 1Password);
+# nothing here is vaulted, so the stub's deliberately-wrong password is never exercised.
 #
 # The four files are loaded unnamespaced on purpose: storage_media_data_disks has to be in
 # scope for the two derivations to template. Their variable names do not collide.

@@ -2,9 +2,11 @@
 # Vault password stub for any test that reads no vaulted variable.
 #
 # ansible.cfg points vault_password_file at scripts/vault-password-op.sh, which
-# prompts 1Password. Ansible calls it on essentially every invocation, so an
-# unattended test loop generates one prompt per run -- hundreds of them, all
-# needing a human, none of them necessary: nothing under tests/apt-sources/ uses
+# returns the real vault password: from the login keychain on the Mac, else from
+# 1Password. Ansible calls it on essentially every invocation, so an unattended
+# test loop either hands every run the real password or, without the keychain
+# copy, generates one 1Password prompt per run -- hundreds of them, all needing a
+# human. Neither is necessary: nothing under tests/apt-sources/ uses
 # a vaulted variable, and neither does tests/test-media-data-disks.yml or
 # tests/test-tdarr-node-win-config.yml. It lives here for historical reasons; it
 # is not specific to the apt-source harness. Do NOT point it at

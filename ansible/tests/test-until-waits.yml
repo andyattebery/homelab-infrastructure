@@ -9,8 +9,9 @@
 # `-i localhost,` keeps inventory.ini and every host_vars/*/vault.yaml out of scope, so no
 # encrypted file is opened; ANSIBLE_VAULT_PASSWORD_FILE overrides ansible.cfg's
 # vault_password_file, which ansible-core reads at CLI init on every invocation and which
-# prompts 1Password. This play reads no vaulted variable at all, so the stub's
-# deliberately-wrong password is never exercised.
+# returns the real vault password (the login keychain on the Mac, else 1Password). This play
+# reads no vaulted variable at all, so the stub's deliberately-wrong password is never
+# exercised.
 #
 # The check itself is tests/check-until-waits.py. It is Python and not a Jinja expression in
 # this file on purpose: block/rescue/always nesting is arbitrary-depth, and a Jinja flatten

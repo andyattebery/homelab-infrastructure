@@ -10,8 +10,9 @@
 # `-i localhost,` keeps inventory.ini and every host_vars/*/vault.yaml out of scope, so no
 # encrypted file is opened; ANSIBLE_VAULT_PASSWORD_FILE overrides ansible.cfg's
 # vault_password_file, which ansible-core reads at CLI init on every invocation and which
-# prompts 1Password. Neither pve_ceph_osd_device nor pve_node_ceph_osd_mode is vaulted, so the
-# stub's deliberately-wrong password is never exercised.
+# returns the real vault password (the login keychain on the Mac, else 1Password). Neither
+# pve_ceph_osd_device nor pve_node_ceph_osd_mode is vaulted, so the stub's deliberately-wrong
+# password is never exercised.
 #
 # Each node's vars.yaml is loaded namespaced. Unnamespaced they would collide outright — every
 # node defines the same two variable names, and the last one loaded would win.

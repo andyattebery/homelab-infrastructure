@@ -7,7 +7,7 @@ metadata:
   namespace: cert-manager
 type: Opaque
 stringData:
-  api-token: "{{ op://Personal/Cloudflare API Token - Ansible Vault DNS Edit/credential }}"
+  api-token: "{{ op://Home Lab/Cloudflare API Token - Ansible Vault DNS Edit/credential }}"
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -16,7 +16,7 @@ metadata:
 spec:
   acme:
     server: https://acme-v02.api.letsencrypt.org/directory
-    email: "{{ op://Personal/Certbot Email/notesPlain }}"
+    email: "{{ op://Home Lab/Certbot Email/notesPlain }}"
     privateKeySecretRef:
       name: letsencrypt-account-key
     solvers:

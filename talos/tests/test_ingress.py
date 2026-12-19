@@ -106,8 +106,8 @@ def test_the_template_holds_exactly_the_five_resources_and_three_references():
         "Secret", "ClusterIssuer", "ConfigMap", "Gateway", "HTTPRoute",
     ]
     assert set(re.findall(r"\{\{\s*(op://[^}]*?)\s*\}\}", text)) == {
-        "op://Personal/Cloudflare API Token - Ansible Vault DNS Edit/credential",
-        "op://Personal/Certbot Email/notesPlain",
+        "op://Home Lab/Cloudflare API Token - Ansible Vault DNS Edit/credential",
+        "op://Home Lab/Certbot Email/notesPlain",
         "op://Home Lab/Home Lab/domains/internal",
     }
 
