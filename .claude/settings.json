@@ -43,6 +43,18 @@
       "Read(//Users/andy/Projects/network-inventory-manager/**)",
       "Bash(echo \"exit=$? \\(1 = clean\\)\")"
     ],
+    "ask": [
+      "Bash(git add*)",
+      "Bash(git * add*)",
+      "Bash(git commit*)",
+      "Bash(git * commit*)",
+      "Bash(git rm*)",
+      "Bash(git * rm*)",
+      "Bash(git mv*)",
+      "Bash(git * mv*)",
+      "Bash(git merge*)",
+      "Bash(git * merge*)"
+    ],
     "additionalDirectories": [
       "/Users/andy/Projects/network-inventory-manager/network_inventory_manager"
     ]

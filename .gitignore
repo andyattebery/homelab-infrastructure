@@ -18,10 +18,15 @@ nix/secrets/*.cleartext
 /talos/generated/
 /talos/images/
 
-# images from armbian/scripts/build-image.sh; each holds its node's password hash in /etc/shadow
-/armbian/images/
+# images for turingpi/scripts/flash-node.sh: releases of rk1-armbian-minimal, and the per-node
+# images of 2026-10-01, which hold a password hash
+/turingpi/rk1/images/
+
 # SD images downloaded from jetson-orin-nano-l4t-minimal releases, and the old rootfs tarball
 /turingpi/jetson/images/
+
+# Ubuntu images for the CM4 with the cloud-init seed written in, from turingpi/cm4/scripts/seed-image.sh
+/turingpi/cm4/images/
 
 # agent working notes — hold unvaulted hostnames, IPs, and WAN details.
 # Anchored with a leading slash: unanchored, `tasks/` matches a directory of that name at ANY
@@ -34,3 +39,5 @@ nix/secrets/*.cleartext
 
 # compiled bytecode
 __pycache__/
+
+research/meshtastic/scripts/mm_rx_compare.py

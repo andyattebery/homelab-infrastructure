@@ -11,4 +11,6 @@
         "ansible/**/*.j2": "ansible-jinja",
         "nix/**/*.yaml": "yaml",
     },
+    "ansible.mcpServer.enabled": true,
+    "ansible.python.interpreterPath": "",
 }

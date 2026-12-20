@@ -11,8 +11,8 @@ one that can actually fail for the right reason.**
 | --- | --- | --- | --- |
 | Invariant check | `tests/test-*.yml` | nothing (`connection: local`) | facts that must hold repo-wide — inventory, `host_vars`, vault wiring, and rules about the roles' own source |
 | Role fixture test | `roles/<role>/tests/test.yml` | nothing (localhost + tempdir) | a role's decision logic, with its paths pointed at a scratch directory |
-| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, systemd-free service config. Two subjects today: `apt-sources/` and `vdesktop/` |
-| pytest | `roles/<role>/tests/*.py` | nothing (I/O injected) | vendored Python that ships inside a role |
+| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, systemd-free service config — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Five subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/` and `nvfd/` |
+| pytest | `roles/<role>/tests/*.py`; `tests/<subject>/` for Python a playbook ships | nothing (I/O injected) | vendored Python that ships inside a role or from `files/` |
 
 ## Running them
 
@@ -96,6 +96,9 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_lxc/tests/inventory \
   roles/pve_lxc/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/docker_compose_podsync/tests/inventory \
+  roles/docker_compose_podsync/tests/test.yml
 
 # these four fixture tests need the `docker` CLI -- the only ones with an external
 # dependency. None needs a daemon: `docker compose config` renders and exits,
@@ -117,6 +120,31 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
     -i roles/docker_compose_karakeep/tests/inventory \
     roles/docker_compose_karakeep/tests/test.yml
 
+# this one needs a running Docker daemon, not just the CLI: it starts two busybox
+# containers in a throwaway Compose project and checks that docker_compose_state:
+# absent removes one stack and leaves the other
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose/tests/inventory \
+    roles/docker_compose/tests/test.yml
+
+# this one needs the daemon and the internet: it runs the real RackPeek and its sync job against a stand-in for
+# DSM, Prometheus and DNS (about a minute, and 150 MB of images the first time)
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_rackpeek/tests/inventory \
+    roles/docker_compose_rackpeek/tests/test.yml
+
+# these two need the daemon too, but start nothing: the role asks it for a container to restart
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_strata/tests/inventory \
+    roles/docker_compose_strata/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_hermes_agent/tests/inventory \
+    roles/docker_compose_hermes_agent/tests/test.yml
+
 # container integration — see each harness's own README.md, and use its wrapper
 tests/apt-sources/run.sh setup.yml verify-fish.yml
 tests/vdesktop/run.sh setup.yml verify-sunshine-repo.yml
@@ -126,15 +154,35 @@ tests/vdesktop/run.sh setup.yml verify-wayland-packages.yml
 # run twice without setup.yml in between
 tests/vdesktop/run.sh setup.yml verify-udev-rule.yml
 tests/vdesktop/run.sh setup.yml repro.yml
+# the real playbook-media-01-strata-bench.yaml against a stand-in for media-01
+tests/strata-bench/run.sh setup.yml verify-clean.yml
+tests/strata-bench/run.sh setup.yml verify-fail.yml
+tests/strata-bench/run.sh setup.yml verify-refuse.yml
+tests/strata-bench/run.sh setup.yml verify-restore.yml
+tests/strata-bench/run.sh setup.yml verify-single.yml
+tests/strata-bench/run.sh setup.yml verify-sanity.yml
+tests/strata-bench/run.sh setup.yml verify-host.yml
+tests/strata-bench/run.sh setup.yml verify-nocheck.yml
+# the real playbook-media-01-strata-model.yaml against a stand-in for media-01, all four scenarios
+tests/strata-model/run-all.sh
+# the real playbook-media-01.yaml --tags nvfd against a stand-in for media-01, all four scenarios. It installs nvfd's newest
+# release from GitHub
+tests/nvfd/run-all.sh
 
 # pytest
 .venv/bin/pytest roles/docker_compose_certbot_asrock_ipmi/tests/ -q
 .venv/bin/pytest roles/docker_compose_certbot_turingpi_bmc/tests/ -q
+.venv/bin/pytest roles/docker_compose_rackpeek/tests/ -q
 .venv/bin/pytest roles/pve_pci_mapping/tests/ -q
 .venv/bin/pytest roles/textfile_collector_pve_pci_mapping/tests/ -q
+.venv/bin/pytest roles/textfile_collector_rockchip/tests/ -q
 .venv/bin/pytest roles/github_release_install/tests/ -q
 .venv/bin/pytest roles/udev_shim/tests/ -q
 .venv/bin/pytest roles/pikvm_ch9329_kvm_switch_input/tests/ -q
+.venv/bin/pytest roles/docker_compose_hermes_agent/tests/ -q
+.venv/bin/pytest roles/docker_compose_strata/tests/ -q
+# ComfyUI's local-patches startup hook (files/htpc-01/comfyui/local-patches/); needs `git`
+.venv/bin/pytest tests/comfyui_local_patches/ -q
 ```
 
 ## Role resolution: the thing that bites first
@@ -271,8 +319,10 @@ a play that touches a real host.
 **A test that needs no secret still needs that variable.** `ansible.cfg` sets
 `vault_password_file = ./scripts/vault-password-op.sh`, and ansible-core reads it
 at CLI init on every invocation, not on first decryption — so an invariant check
-that opens nothing encrypted still prompts 1Password, and *fails outright* if the
-prompt is dismissed. `ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh`
+that opens nothing encrypted still fetches the real vault password: from the login
+keychain on the Mac (`scripts/vault-password-to-keychain.sh` keeps a copy there),
+else from 1Password, which prompts and *fails outright* if the prompt is dismissed.
+`ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh`
 is what makes "contacts nothing, needs no secret" actually true at the command
 line.
 
