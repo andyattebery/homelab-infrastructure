@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/kvmd-pstrun -- /usr/bin/tailscale cert \
+    --min-validity {{ pikvm_tailscale_certificate_min_validity }} \
     --cert-file {{ pikvm_tailscale_certificate_dir_path }}/server.crt \
     --key-file  {{ pikvm_tailscale_certificate_dir_path }}/server.key \
     {{ pikvm_tailscale_certificate_domain }}

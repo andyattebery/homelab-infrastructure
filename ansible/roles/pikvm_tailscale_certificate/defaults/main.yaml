@@ -2,3 +2,6 @@
 pikvm_tailscale_certificate_dir_path: /var/lib/kvmd/pst/data/tailscale_certificate
 pikvm_tailscale_certificate_kvmd_ssl_dir: /etc/kvmd/nginx/ssl/
 pikvm_tailscale_certificate_timer_on_calendar: "*-*-* 00:00:00"
+pikvm_tailscale_certificate_min_validity: 720h
+pikvm_tailscale_certificate_tailscaled_cert_dir: /var/lib/tailscale/certs
+pikvm_tailscale_certificate_tailscaled_cert_pst_dir: /var/lib/kvmd/pst/data/tailscaled-certs

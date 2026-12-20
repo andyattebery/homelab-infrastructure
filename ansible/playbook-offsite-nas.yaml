@@ -17,6 +17,16 @@
       ansible.builtin.package:
         name: jq
         state: present
+    # Before the roles, so it exists when the complete script starts pointing at it.
+    # Tagged with shutdown_tracker so these can deploy alone (--tags scrub).
+    - name: Install scrub_then_poweroff
+      tags: [scrub]
+      ansible.builtin.copy:
+        src: files/offsite-nas/scrub_then_poweroff.sh
+        dest: /usr/local/sbin/scrub_then_poweroff
+        owner: root
+        group: root
+        mode: "0755"
 
   roles:
     - configure_server
@@ -32,16 +42,21 @@
         scrutiny_collector_systemd_requires: tailscaled.service sys-subsystem-net-devices-tailscale0.device
         scrutiny_collector_systemd_after: tailscaled.service sys-subsystem-net-devices-tailscale0.device
     - role: shutdown_tracker
+      tags: [scrub]
       vars:
         shutdown_tracker_destination: true
+        # The brackets stop pgrep matching the sh -c that runs it. See the role's README.
         shutdown_tracker_expected_sources:
           - name: backup-01
-            busy_check_command: "pgrep -fa 'zfs receive'"
+            busy_check_command: "pgrep -fa 'zfs [r]eceive'"
           - name: nas-01
-            busy_check_command: "pgrep -fa 'zfs receive'"
+            busy_check_command: "pgrep -fa 'zfs [r]eceive'"
+          # Open files, not `smbstatus -S`: home-assistant keeps the share connected
+          # between backups, so a connection doesn't mean a backup is running.
           - name: home-assistant
-            busy_check_command: "smbstatus -S 2>/dev/null | grep -q '^offsite-homeassistant_backups\\s'"
+            busy_check_command: "smbstatus -L 2>/dev/null | grep -q 'offsite-homeassistant'"
         shutdown_tracker_destination_username: "{{ syncoid_destination_username }}"
+        shutdown_tracker_poweroff_command: /usr/local/sbin/scrub_then_poweroff
     - role: zfs_exporter
     - role: textfile_collector_zpool_scrub
     - role: textfile_collector

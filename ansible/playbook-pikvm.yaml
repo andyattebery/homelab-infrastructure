@@ -36,6 +36,7 @@
         pikvm_certbot_dns_cloudflare_cert_domain: "{{ inventory_hostname }}.{{ domain_name }}"
     - role: pikvm_tailscale_certificate # Creating cert for tailscale DNS name
       when: inventory_hostname == 'offsite-pikvm'
+      tags: tailscale_certificate
     - role: pikvm_hid_kvm_switch_input
       when: inventory_hostname == 'pikvm'
       vars:

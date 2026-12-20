@@ -35,4 +35,4 @@ fi
 logger -t shutdown_tracker "complete: all expected sources signaled; scheduling poweroff in ${grace}s"
 # systemd-run schedules a transient timer owned by PID 1, detached from the SSH/sudo session.
 # No --unit name: if two signals race to "all signaled", a fixed name would collide.
-systemd-run --on-active="${grace}sec" /usr/bin/systemctl poweroff
+systemd-run --on-active="${grace}sec" {{ shutdown_tracker_poweroff_command }}

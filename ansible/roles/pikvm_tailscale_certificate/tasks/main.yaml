@@ -14,6 +14,32 @@
   ansible.builtin.command:
     cmd: kvmd-pstrun -- mkdir -p {{ pikvm_tailscale_certificate_dir_path }}
   changed_when: false
+- name: Get tailscaled cert cache stat
+  ansible.builtin.stat:
+    path: "{{ pikvm_tailscale_certificate_tailscaled_cert_dir }}"
+  register: pikvm_tailscale_certificate_tailscaled_cert_dir_stat
+# tailscaled saves every cert it obtains to its cache before returning it, and loses an issued cert
+# if that write fails. On the read-only root it always fails; in PST it is writable inside
+# kvmd-pstrun. Steps from PiKVM's "Automatic Certificate Renewal for Nginx" docs.
+- name: Move tailscaled cert cache to persistent storage
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/kvmd-pstrun
+      - --
+      - /usr/bin/bash
+      - -c
+      - |
+        set -eu
+        install -d -o root -g root -m 0700 "$1"
+        if [[ -d "$2" ]]; then
+            cp -a "$2/." "$1/"
+            rm -rf "$2"
+        fi
+        ln -s "$1" "$2"
+      - bash
+      - "{{ pikvm_tailscale_certificate_tailscaled_cert_pst_dir }}"
+      - "{{ pikvm_tailscale_certificate_tailscaled_cert_dir }}"
+  when: not (pikvm_tailscale_certificate_tailscaled_cert_dir_stat.stat.islnk | default(false))
 - name: Link SSL cert and key into kvmd nginx ssl dir
   ansible.builtin.file:
     src: "{{ (pikvm_tailscale_certificate_dir_path, item) | path_join }}"

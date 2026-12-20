@@ -31,8 +31,12 @@ shutdown_tracker_sources_directory_path: /etc/shutdown_tracker/sources.d
 shutdown_tracker_completed_directory_path: /run/shutdown_tracker/completed
 shutdown_tracker_pause_file_path: /run/shutdown_tracker/pause
 
-# Seconds between "all sources signaled" and `systemctl poweroff`.
+# Seconds between "all sources signaled" and `shutdown_tracker_poweroff_command`.
 shutdown_tracker_poweroff_grace_seconds: 30
+
+# What the complete script runs once every source has signaled. A caller can point this at
+# a script to do work after the night's jobs. The watchdog always runs `systemctl poweroff`.
+shutdown_tracker_poweroff_command: /usr/bin/systemctl poweroff
 
 # ─── Source-mode vars ────────────────────────────────────────────────────────
 
