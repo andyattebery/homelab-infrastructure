@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# REPO_ROOT can be set to run against another repo; it's mounted at /work.
+REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 
 # Pinned Nix image, tracked in git and bumped by update.sh alongside flake.lock.
 IMAGE="$(cat "$SCRIPT_DIR/nix-image" 2>/dev/null || echo 'nixos/nix:2.35.1')"

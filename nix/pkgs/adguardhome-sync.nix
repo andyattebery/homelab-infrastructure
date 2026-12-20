@@ -3,12 +3,12 @@ let
   arch = if stdenv.hostPlatform.isAarch64 then "arm64" else "amd64";
 in stdenv.mkDerivation rec {
   pname = "adguardhome-sync";
-  version = "0.9.4";
+  version = "0.10.3";
   src = fetchurl {
     url = "https://github.com/bakito/adguardhome-sync/releases/download/v${version}/adguardhome-sync_${version}_linux_${arch}.tar.gz";
     hash = {
-      amd64 = "sha256-tFHTEFTZEsKXO9pXk+xvU4q4NOM15x2VnxVhz3Wyyd4=";
-      arm64 = "sha256-Xjdq4nSW4zT00GdyWzypvASDkt93Ae0Ikjjjy+ZTECQ=";
+      amd64 = "sha256-0C9KpbrRBFnaKvA9p47yzL02tbkPmQzUtfzs0xA3x+c=";
+      arm64 = "sha256-KPDjT/vW3znvzKRr3LmwEIXc7csIZ4XBq4LEJRP+w2M=";
     }.${arch};
   };
   sourceRoot = ".";

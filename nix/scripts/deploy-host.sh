@@ -121,29 +121,31 @@ if [[ ! "$NEW" =~ ^/nix/store/[a-z0-9]{32}-[a-zA-Z0-9.:_+?=-]+$ ]]; then
 fi
 
 echo
-# dix rather than `nix store diff-closures`: it drops size-only entries carrying no
-# version, groups multiple outputs, aligns columns and prints closure totals.
+# dix rather than `nix store diff-closures`: it hides packages whose version did not change
+# unless their size moved by at least 1 MiB (counted in a trailing NOTE line), groups
+# multiple outputs, aligns columns and prints PATHS and SIZE totals.
 #
-# The two marker characters are independent (crates/dix/src/render.rs:190-223): the first
+# The two marker characters are independent (dix v3.0.0 src/render.rs:295-330): the first
 # is the diff status (U upgraded, D downgraded, C changed or mixed, A added, R removed),
 # the second is SELECTION status (* selected, + newly selected, . unselected, - newly
 # unselected). So [U*] means "upgraded and selected", i.e. a top-level package rather than
 # a transitive dependency. It says nothing about how large the version jump is.
 #
-# --force-correctness because dix's default backend can fall back to opening nix's SQLite
-# database with ?immutable=1, which its own help notes "can be inaccurate if the database
-# is being written to at the same time". This runs immediately after a build on that host,
-# which is exactly that case.
+# `diff` is a subcommand since dix 3.0.0, and --color is a global option, so it goes
+# before it. 3.0.0 also removed --force-correctness by making its behaviour the only one:
+# dix never opens nix's SQLite database with ?immutable=1, which could be inaccurate this
+# soon after a build on that host.
 #
-# Empty output means no package VERSIONS moved, which is not the same as "no change" --
-# a config-only change shows up as a non-zero DIFF with no CHANGED section.
+# No CHANGED, ADDED or REMOVED section means no package VERSIONS moved, which is not the
+# same as "no change" -- a config-only change still shows non-zero PATHS counts.
 #
-# Followed from nixpkgs-unstable, NOT the flake's own nixpkgs: dix there is 2.2.0 versus
-# 1.4.2 in the pinned nixpkgs. 2.x is what prints exact closure path counts (the PATHS
-# line) and per-package size deltas, and it is the same version nh vendored. Note the node
-# is literally "nixpkgs-unstable" whereas plain nixpkgs is "nixpkgs_2", so the bracket
-# lookup is required here too. nixpkgs-unstable is already a flake input (flake.nix:4), so
-# no new input is added -- but the HOST does now fetch and evaluate that nixpkgs itself.
+# Followed from nixpkgs-unstable, NOT the flake's own nixpkgs: dix there is 3.0.0 versus
+# 1.4.2 in the pinned nixpkgs. 2.x onwards is what prints exact closure path counts (the
+# PATHS line) and per-package size deltas. Note the node is literally "nixpkgs-unstable"
+# whereas plain nixpkgs is "nixpkgs_2", so the bracket lookup is required here too.
+# nixpkgs-unstable is already a flake input (flake.nix:4), so no new input is added -- but
+# the HOST does now fetch and evaluate that nixpkgs itself. The cost of following it: a dix
+# major release breaks this invocation on a lock update, as 2.2.0 -> 3.0.0 did.
 #
 # This preview is a hard gate: under `set -e` a failed fetch or eval aborts before anything
 # is deployed. That is deliberate -- a deploy whose diff could not be shown is the one you
@@ -156,7 +158,7 @@ echo "Package changes:"
 # content is ever interpolated into a remote command string. The hosts' login shell is
 # fish; this makes that irrelevant rather than something to quote around.
 printf '%s\n' "$NEW" | ssh "$FQDN" \
-    "xargs nix run github:NixOS/nixpkgs/$DIX_REV#dix -- --color=always --force-correctness /run/current-system"
+    "xargs nix run github:NixOS/nixpkgs/$DIX_REV#dix -- --color=always diff /run/current-system"
 echo
 
 if [[ "$DRY_RUN" == "true" ]]; then

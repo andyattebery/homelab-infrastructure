@@ -1,14 +1,16 @@
 { config, pkgs, vars, nixos-raspberrypi, dsm, needledrop, ... }:
 let
-  # One value each for the whole audio path. The dsnoop PCM, the pipe service, OwnTone and
-  # needledrop all read these, so the capture rate cannot drift between them.
+  # One value each for the whole audio path. OwnTone and needledrop both read these, so the capture
+  # rate cannot drift between them.
   rate = 48000;
-  pcm = "dsnoopusb";
+  # The USB interface, named rather than numbered: NixOS registers the vc4 HDMI cards early, so the
+  # index Ubuntu gave it (hw:1,0) can point elsewhere here. needledrop is its only reader, so it
+  # captures from the card directly, in the card's own S16_LE stereo at 48 kHz.
+  pcm = "hw:CARD=CODEC,DEV=0";
   # OwnTone's library holds only the turntable's named pipes. This is the container's path, so the
   # database carried over from it still points at the right file.
   media = "/srv/media";
   owntoneHost = "owntone.${vars.domainName}";
-  asoundConf = config.environment.etc."asound.conf".source;
 in {
   imports = [
     # hardware -- a Raspberry Pi 4 Model B (Rev 1.1, 4 GB), root on a microSD card. The same
@@ -45,56 +47,13 @@ in {
     networks.${vars.pi-turntable.wifiSsid}.pskRaw = "ext:wifi_psk";
   };
 
-  # --- Turntable capture ---
-  # A dsnoop PCM, so the pipe service and needledrop can capture from the one USB interface at the
-  # same time. The card is named, not numbered: NixOS registers the vc4 HDMI cards early, so the
-  # index Ubuntu gave it (hw:1,0) can point elsewhere here. ipc_perm and ipc_gid let root (the
-  # pipe service) and the needledrop user share its segment; under Docker both were root.
-  environment.etc."asound.conf".text = ''
-    pcm.${pcm} {
-      type dsnoop
-      ipc_key 12345
-      ipc_perm 0660
-      ipc_gid audio
-      slave {
-        pcm "hw:CARD=CODEC,DEV=0"
-        rate ${toString rate}
-        channels 2
-      }
-    }
-  '';
-
-  # OwnTone plays the named pipes it finds in its library. Turntable.metadata carries needledrop's
-  # track info to it.
+  # OwnTone plays the named pipes it finds in its library. needledrop writes the turntable into
+  # Turntable while a record plays, and its track info into Turntable.metadata.
   systemd.tmpfiles.rules = [
     "d ${media} 0755 root root -"
     "p ${media}/Turntable 0666 root root -"
     "p ${media}/Turntable.metadata 0666 root root -"
   ];
-
-  # Capture into the pipe through sox's silence filter, so OwnTone only starts playing when a
-  # record does. A script, not ExecStart, so the % in the thresholds is literal; the Ansible unit
-  # had to write it as %%.
-  systemd.services.owntone-alsa-pipe = {
-    description = "ALSA capture to OwnTone pipe (Turntable)";
-    wantedBy = [ "multi-user.target" ];
-    wants = [ "sound.target" ];
-    after = [ "sound.target" ];
-    restartTriggers = [ asoundConf ];
-    path = [ pkgs.alsa-utils pkgs.sox ];
-    script = ''
-      arecord -D ${pcm} -r ${toString rate} -f S16_LE -c 2 -t raw --buffer-size=192000 2>/dev/null \
-        | sox -t raw -r ${toString rate} -b 16 -e signed-integer -c 2 - -t raw - \
-            silence 1 0.1 0.5% 1 5.0 0.5% \
-        > ${media}/Turntable
-    '';
-    serviceConfig = {
-      Restart = "always";
-      RestartSec = 1;
-      Nice = -5;
-      SupplementaryGroups = [ "audio" ];
-    };
-  };
 
   services.owntone = {
     enable = true;
@@ -104,7 +63,13 @@ in {
     trustedNetworks = [ "any" ];
   };
 
-  # --- needledrop: identifies the record, scrobbles it, and feeds OwnTone and the Tuneshine ---
+  # --- needledrop: captures the turntable for OwnTone and Music Assistant, identifies the record,
+  # scrobbles it, and feeds the Tuneshine ---
+  # owntone_audio replaces the owntone-alsa-pipe service and its sox silence filter: it opens the
+  # pipe 0.1 s after sound starts and closes it after 5 s of silence (audio.silence_hold_seconds).
+  # sendspin makes the turntable a live input in Music Assistant; openFirewall lets it be found.
+  # mp3_stream serves it as an Icecast-style MP3 stream with track titles, at
+  # http://<this host>:8000/turntable.mp3; openFirewall opens its port too.
   # The module reads these through LoadCredential, so they stay root-owned.
   sops.secrets."needledrop-lastfm-api-key" = { };
   sops.secrets."needledrop-lastfm-api-secret" = { };
@@ -113,6 +78,7 @@ in {
 
   services.needledrop = {
     enable = true;
+    openFirewall = true;
     secretFiles = {
       LASTFM_API_KEY = config.sops.secrets."needledrop-lastfm-api-key".path;
       LASTFM_API_SECRET = config.sops.secrets."needledrop-lastfm-api-secret".path;
@@ -133,10 +99,16 @@ in {
           password_hash = "$LASTFM_PASSWORD_HASH";
           scrobble_threshold_seconds = 30;
         };
+        owntone_audio = {
+          enabled = true;
+          audio_fifo = "${media}/Turntable";
+        };
         owntone_metadata = {
           enabled = true;
           metadata_fifo = "${media}/Turntable.metadata";
         };
+        sendspin.enabled = true;
+        mp3_stream.enabled = true;
         tuneshine = {
           enabled = true;
           host = "tuneshine.${vars.domainName}";
@@ -145,7 +117,6 @@ in {
       };
     };
   };
-  systemd.services.needledrop.restartTriggers = [ asoundConf ];
 
   # --- HTTPS for OwnTone's web interface: network.nix's pattern, for one name ---
   sops.secrets."cloudflare-api-token" = { };
