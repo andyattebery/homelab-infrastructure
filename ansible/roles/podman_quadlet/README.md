@@ -102,6 +102,16 @@ The restart is skipped when the service was not already running — the deploy t
 started it with the new config, so restarting again would be redundant, and a
 deliberately-stopped unit must not be started as a side effect.
 
+## Pull before restart
+
+The role pulls a `.container` unit's `Image=` before its handlers flush, so when a deploy changes
+`Image=` the restart handler starts the unit on an image that is already local. In the other
+order the restart comes first and Quadlet pulls the new image inside the unit's start, where
+`TimeoutStartSec` bounds it: a multi-GB image fails the restart, and with it the run.
+
+This pull does not run under `podman_quadlet_pqup_wrapper`, so on a host that autosuspends a
+long pull during a playbook run is not covered by a sleep hold.
+
 ## `pqup`
 
 Every call of this role installs `/usr/local/bin/pqup`, the operator's update command for

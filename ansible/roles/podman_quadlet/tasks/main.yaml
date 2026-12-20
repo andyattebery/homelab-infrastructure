@@ -68,9 +68,10 @@
     dest: /usr/local/bin/pqup
     mode: "0755"
 
-- name: Flush handlers
-  ansible.builtin.meta: flush_handlers
-
+# Before the handlers flush, not after. A deploy that changes Image= notifies the restart
+# handler; flushed first, that restart makes Quadlet pull the new image inside the unit's start,
+# bounded by its TimeoutStartSec, and a multi-GB image fails the restart and the run before this
+# task is reached. Pulled here, the restart finds the image local.
 - name: Pull image
   when: __podman_quadlet_type in __podman_quadlet_pullable_types
   vars:
@@ -79,6 +80,9 @@
     cmd: "podman pull {{ __image }}"
   register: __podman_quadlet_pull
   changed_when: "'Pulling' in __podman_quadlet_pull.stdout"
+
+- name: Flush handlers
+  ansible.builtin.meta: flush_handlers
 
 # Visible rather than silent: the playbook is deliberately not reconciling this
 # service, and that should be obvious in the run output rather than inferred from a

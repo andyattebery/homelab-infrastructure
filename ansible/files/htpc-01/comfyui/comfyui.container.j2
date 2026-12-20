@@ -1,0 +1,86 @@
+[Unit]
+Description=ComfyUI (ROCm 10.2 / RX 9070 XT)
+RequiresMountsFor={{ htpc_data_mount_path }} /run/media/system/nas_01_ai_images
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Container]
+# hardandheavy/comfyui-rocm: ROCm 10.2, PyTorch 2.15 (device-all, gfx1201 included), ComfyUI
+# with the ComfyUI-Manager 4.5 package. The choice is argued in research/comfyui-rocm10-images/.
+#
+# Pinned to a release tag, with no AutoUpdate=: a bump is an edit here after reading that
+# release's CHANGELOG entry. 3.0.0 replaced the image's whole state layout, and a release like
+# that must not land unattended. pqup still pulls this tag, and prunes only untagged images.
+Image=docker.io/hardandheavy/comfyui-rocm:3.1.0
+ContainerName=comfyui
+
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+SecurityLabelDisable=true
+
+# No HSA_OVERRIDE_GFX_VERSION. yanwk's image needed it at 12.0.1 for its ROCm to recognize the
+# RX 9070 XT (its README's RDNA 4 row). This image's ROCm 10.2 knows gfx1201 natively, and with
+# the override set it enumerates no GPU at all, as root or not.
+Environment=HSA_ENABLE_SDMA=0
+Environment=HIP_VISIBLE_DEVICES=0
+
+# The entrypoint starts as root, chowns /data's working directories to these ids, then drops to
+# them with the group ids of /dev/kfd and /dev/dri added. They are the nas-01 share's own
+# uid=/gid=, so ComfyUI can write its output there.
+Environment=PUID={{ smb_nas_01_uid }}
+Environment=PGID={{ smb_nas_01_gid }}
+
+# Appended after the flags the entrypoint sets itself (--listen 0.0.0.0, --port 8188,
+# --base-directory /data, --enable-manager); never repeat those here.
+#
+# --output-directory keeps the share out of /data: on every start the entrypoint runs chown -R
+# over /data/output, which on a CIFS share would walk every file over the network. ComfyUI's
+# help for it: "Overrides --base-directory".
+Environment=COMFYUI_LAUNCH_ARGS="--output-directory /mnt/output --fp16-vae"
+
+# /data holds models, custom_nodes, input, user, temp, previews, huggingface and .venv, the
+# overlay virtualenv where ComfyUI-Manager's pip installs live, so they survive the container
+# recreate every gpu-mode switch performs.
+Volume={{ htpc_data_mount_path }}/comfyui:/data
+Volume=/run/media/system/nas_01_ai_images:/mnt/output
+
+# ComfyUI-Custom-Scripts 1.2.5 (pysssss.py, get_web_ext_dir) always creates
+# <ComfyUI>/web/extensions/pysssss, then never uses it on a current ComfyUI: should_install_js()
+# is False, because the server serves the pack's JS itself. /opt/comfyui belongs to the image and
+# is read-only to the ComfyUI user, so without a writable directory here the pack fails to import.
+Tmpfs=/opt/comfyui/web:rw,noexec,nosuid,nodev,mode=1777
+
+PublishPort=127.0.0.1:8188:8188
+Network=caddy.network
+
+# tini is PID 1 and forwards SIGTERM to ComfyUI, which installs a handler for SIGINT only, so it
+# ends at once and tini exits 143 (128 + SIGTERM). 10 s is podman's default; reaching it means the
+# stop hung and podman escalated to SIGKILL.
+StopTimeout=10
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+# Comfortably above StopTimeout=10 so podman is never killed mid `rm`.
+TimeoutStopSec=30
+# 143 is the normal end of a stop (see StopTimeout). The unit exits with the container's exit
+# code, so without this every gpu-mode stop would leave it failed: "Main process exited,
+# code=exited, status=143" then "Failed with result 'exit-code'". 137, a SIGKILL after
+# StopTimeout, is deliberately not listed: it means a stop hung.
+#
+# With it, `systemctl show -p ExecMainStatus` reads 0 after a stop. That is not the container's
+# code, which stays 143 (podman events: died exit=143).
+SuccessExitStatus=143
+
+# No [Install] here on purpose — boot policy is owned by gpu-mode, not by this file.
+#
+# ComfyUI, llama-server and gaming cannot share the 16 GB card, so exactly one of them
+# may start at boot. podman-systemd.unit(5) documents the mechanism: "The Install
+# section can be part of the main file, or it can be in a separate drop-in file ...
+# The latter allows you to install an non-enabled unit and then later enabling it by
+# installing the drop-in." gpu-mode writes/removes
+# comfyui.container.d/50-gpu-mode.conf accordingly.
+#
+# Consequence: on a freshly provisioned host this container does not start at boot
+# until `gpu-mode comfy` (or `llm`) has been run once. That is deliberate — picking a
+# GPU owner is a decision, not a default.

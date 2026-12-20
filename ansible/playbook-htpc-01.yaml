@@ -268,6 +268,37 @@
         name: systemd-journald
         state: restarted
 
+    # Idle suspend for the modes without a Steam session. In Gaming Mode the Steam client
+    # suspends the host itself (Settings → Power → Sleep → When Plugged In, one hour here).
+    # gpu-mode stops that session in every other mode, which would leave nothing to suspend
+    # a woken host, so logind's IdleAction takes over there.
+    # - It stays out of Gaming Mode: the gamescope session never sets an idle hint
+    #   (IdleHint=no, IdleSinceHint=0, read 2026-12-04), so logind never counts it idle.
+    # - The sleep-inhibitor still holds it off. logind runs the idle action with inhibitors
+    #   honoured, and the inhibitor holds a block lock on sleep.
+    # The zz- prefix sorts it after Bazzite's own /etc/systemd/logind.conf.d/deck.conf.
+    #
+    # It applies from the next boot. logind (systemd 262) arms its idle timer only at startup,
+    # and a SIGHUP reload re-reads this file without arming it. A logind restart would arm it
+    # now; that is left out rather than tested under a live gamescope session.
+    # research/htpc-01-headless/README.md has the sources.
+    - name: Suspend when idle without the Steam session
+      tags: idle-suspend
+      ansible.builtin.copy:
+        dest: /etc/systemd/logind.conf.d/zz-idle-suspend.conf
+        content: |
+          [Login]
+          IdleAction=suspend
+          IdleActionSec=1h
+        mode: "0644"
+      register: __idle_suspend_conf
+
+    - name: Report that idle suspend applies from the next boot
+      tags: idle-suspend
+      when: __idle_suspend_conf is changed
+      ansible.builtin.debug:
+        msg: logind arms its idle timer only at startup, so idle suspend applies from the next boot.
+
     # The SATA disks are mounted from /etc/fstab, not by Bazzite's two automounters. These tasks
     # write the lines and mount the disks; at boot systemd's fstab generator turns each line into
     # a mount unit, as it already does for Games.
@@ -354,34 +385,31 @@
           - host: "llama-swap.htpc-01.{{ domain_name }}"
             upstream: "llama-swap:8080"
 
+    # `apply` puts the tag on the role's tasks too: tags on include_role apply only to the include
+    # itself, so `--tags comfyui` without it would run the include and then nothing.
     - name: Deploy ComfyUI quadlet
+      tags: comfyui
       ansible.builtin.include_role:
         name: podman_quadlet
+        apply:
+          tags: comfyui
       vars:
-        podman_quadlet_src: files/htpc-01/comfyui/comfyui.container
-        # Must stay ansible_user, not root. One of this container's Volume= entries is
-        # /run/media/system/nas_01_ai_images, a CIFS mount whose ownership is pinned by
-        # its uid=/gid= mount options (smb_nas_01_uid, which resolves to the same uid as
-        # ansible_user). The role chowns every bind-mount source, so anything other than
-        # that uid means chowning a CIFS mountpoint — which does not stick, and reports
-        # changed forever or fails outright.
-        #
-        # The four local comfyui dirs do report changed on every run, and that is the
-        # image's doing rather than a fault here: /root is a volume, so main.py is gone
-        # after each container recreate, which re-runs entrypoint.sh's
-        # `cp --archive --update=none` of the root-owned bundle and resets them to root.
-        # Cosmetic — nothing depends on those dirs being user-owned.
-        podman_quadlet_volume_owner: "{{ ansible_user }}"
-        podman_quadlet_volume_group: "{{ ansible_user }}"
-        podman_quadlet_config_files:
-          - src: files/htpc-01/comfyui/pre-start.sh
-            dest: "{{ htpc_data_mount_path }}/comfyui/user-scripts/pre-start.sh"
-            mode: "0755"
+        podman_quadlet_src: files/htpc-01/comfyui/comfyui.container.j2
+        # The container's PUID/PGID (the unit passes the same ids to the image). The role chowns
+        # every Volume= bind source to one owner, and one of them is
+        # /run/media/system/nas_01_ai_images, a CIFS mount whose ownership is pinned by its
+        # uid=/gid= options (smb_nas_01_uid/gid): chowning it to anything else does not stick
+        # and reports changed on every run. The image's entrypoint chowns /data's working
+        # directories to the same ids on every start, so the role and the container agree.
+        podman_quadlet_volume_owner: "{{ smb_nas_01_uid }}"
+        podman_quadlet_volume_group: "{{ smb_nas_01_gid }}"
 
-    # ComfyUI-Manager (v3, the checkout in custom_nodes) refuses a Comfy Registry version whose
-    # status is Flagged unless every --listen address is loopback or this key is true. Loopback
-    # cannot work here: the image starts `main.py --listen`, and Caddy reaches the container as
-    # comfyui:8188 over caddy.network, from its own network namespace.
+    # ComfyUI-Manager 4.5 (the package the image starts with --enable-manager) refuses a Comfy
+    # Registry version whose status is Flagged unless every --listen address is loopback, this
+    # key is true, or the pack's Registry ID is in nodepack-whitelist.list beside config.ini
+    # (comfyui_manager/common/manager_security.py, is_cnr_install_allowed). Loopback cannot work
+    # here: the entrypoint starts ComfyUI with --listen 0.0.0.0, and Caddy reaches the container
+    # as comfyui:8188 over caddy.network, from its own network namespace.
     #
     # Turned on for rgthree-comfy, whose every release since 2026-08-28 is Flagged. For that pack
     # the flag does not track the code: the 08-28 release a registry reviewer flagged for code
@@ -390,12 +418,12 @@
     # underscore-attribute block 10-30).
     #
     # The key is global: any pack's Flagged version becomes installable by whoever can reach
-    # ComfyUI. Banned versions stay blocked. A per-pack whitelist exists only in Manager v4.
+    # ComfyUI. Banned versions stay blocked. nodepack-whitelist.list would narrow that to named
+    # packs.
     #
-    # config.ini is the Manager's file, so this sets one key and never creates it. The image seeds
-    # it on ComfyUI's first start with `cp --update=none` (use_uv, security_level, and the
-    # downgrade_blacklist that keeps the ROCm torch), and a file created here first would pre-empt
-    # that seed. The Manager reads the key only at startup. try-restart leaves a unit gpu-mode
+    # config.ini is the Manager's file, so this sets one key and never creates it. The image's
+    # entrypoint creates it on ComfyUI's first start and rewrites use_uv and network_mode on
+    # every start. The Manager reads the key only at startup. try-restart leaves a unit gpu-mode
     # stopped alone; it picks the key up on its next start.
     - name: Check for ComfyUI-Manager's config.ini
       tags: comfyui-manager
@@ -425,6 +453,82 @@
     - name: Restart ComfyUI for the Manager setting
       tags: comfyui-manager
       when: __comfyui_manager_flagged is changed
+      ansible.builtin.command: systemctl try-restart comfyui.service
+
+    # Migration, 2026-12-03: one copy per custom-node pack. Five packs were installed twice, a
+    # Comfy Registry copy and a git clone, and both loaded. Kept, in each case the copy with the
+    # newest code and a superset of the other's nodes: the registry copies of Impact Pack and
+    # Subpack (their old git clones went to custom_nodes.removed/ on 2026-12-02), and the git
+    # clones of Custom-Scripts, essentials and IPAdapter_plus (each at upstream main's HEAD).
+    # tasks/2026-12-03-comfyui-local-patches.md has the comparison. Permanent no-ops once run.
+    - name: Restore the Custom-Scripts git clone
+      tags: comfyui
+      ansible.builtin.command:
+        cmd: >-
+          mv {{ htpc_data_mount_path }}/comfyui/custom_nodes.removed/ComfyUI-Custom-Scripts
+          {{ htpc_data_mount_path }}/comfyui/custom_nodes/ComfyUI-Custom-Scripts
+        creates: "{{ htpc_data_mount_path }}/comfyui/custom_nodes/ComfyUI-Custom-Scripts"
+        removes: "{{ htpc_data_mount_path }}/comfyui/custom_nodes.removed/ComfyUI-Custom-Scripts"
+      register: __comfyui_dedupe_restored
+
+    - name: Remove superseded copies of custom-node packs
+      tags: comfyui
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ htpc_data_mount_path }}/comfyui/custom_nodes/comfyui-custom-scripts"
+        - "{{ htpc_data_mount_path }}/comfyui/custom_nodes/comfyui_essentials"
+        - "{{ htpc_data_mount_path }}/comfyui/custom_nodes/comfyui_ipadapter_plus"
+        - "{{ htpc_data_mount_path }}/comfyui/custom_nodes.removed"
+      register: __comfyui_dedupe_removed
+
+    # Local patches to custom-node packs, applied by ComfyUI itself at every start. The Manager
+    # installs and updates the packs, so a patch applied once would be undone by the next update;
+    # local-patches/prestartup_script.py re-applies each patches/*.patch on every start, after the
+    # Manager's startup installs and before any pack is imported (its docstring has the rules).
+    # The playbook only ships the folder, and deletes host patches that are no longer in the repo.
+    - name: Install the ComfyUI local-patches startup hook
+      tags: comfyui
+      ansible.builtin.copy:
+        src: files/htpc-01/comfyui/local-patches/
+        dest: "{{ htpc_data_mount_path }}/comfyui/custom_nodes/local-patches/"
+        owner: "{{ smb_nas_01_uid }}"
+        group: "{{ smb_nas_01_gid }}"
+        mode: "0644"
+        directory_mode: "0755"
+      register: __comfyui_local_patches_copied
+
+    - name: Find the local patches on the host
+      tags: comfyui
+      ansible.builtin.find:
+        paths: "{{ htpc_data_mount_path }}/comfyui/custom_nodes/local-patches/patches"
+        patterns: "*.patch"
+      register: __comfyui_local_patches_found
+
+    - name: Remove local patches that are no longer in the repo
+      tags: comfyui
+      when: item.path | basename not in __comfyui_local_patches_in_repo
+      vars:
+        __comfyui_local_patches_in_repo: >-
+          {{ query('ansible.builtin.fileglob',
+                   playbook_dir ~ '/files/htpc-01/comfyui/local-patches/patches/*.patch')
+             | map('basename') | list }}
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ __comfyui_local_patches_found.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: __comfyui_local_patches_removed
+
+    # Pack and patch changes take effect at the next start. try-restart makes that now, and
+    # leaves a unit gpu-mode stopped alone.
+    - name: Restart ComfyUI for changed custom nodes or local patches
+      tags: comfyui
+      when: >-
+        __comfyui_dedupe_restored is changed or __comfyui_dedupe_removed is changed or
+        __comfyui_local_patches_copied is changed or __comfyui_local_patches_removed is changed
       ansible.builtin.command: systemctl try-restart comfyui.service
 
     # Tagging, so tuning iterations do not need a full playbook run:
@@ -539,8 +643,7 @@
     #
     # Own the directory as the Tdarr PUID, not root: podman_quadlet chowns every Volume=
     # source to that uid, so a root-owned directory reports changed on every run. On this
-    # host smb_nas_01_uid is 1000, the same as ansible_user — the equality the ComfyUI block
-    # above also depends on.
+    # host smb_nas_01_uid is 1000, the same as ansible_user.
     - name: Create jellyfin-ffmpeg directory
       tags: [tdarr, ffmpeg]
       ansible.builtin.file:
@@ -811,6 +914,8 @@
     # Manual GPU arbitration. ComfyUI, llama-server, the Tdarr node and gaming cannot share
     # the 16 GB card — measured: the same 8k prompt took >900 s with ComfyUI resident vs
     # 45 s without. There is no automatic fix here; this is a script the operator runs.
+    # Outside `game` it also stops the Steam session, whose ~1.0–1.4 GB is the rest of the card.
+    # The idle-suspend tasks above take over that session's other job.
     - name: Install gpu-mode script
       tags: gpu-mode
       ansible.builtin.copy:

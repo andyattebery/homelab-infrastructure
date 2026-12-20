@@ -1,0 +1,18 @@
+Python 3.14 removed ast.Num and the Constant.n alias, so every MathExpression|pysssss evaluation
+fails with "module 'ast' has no attribute 'Num'". This is the fix proposed in
+pythongosssss/ComfyUI-Custom-Scripts#508 (open, unfixed upstream as of 2026-12-03).
+Made against ComfyUI-Custom-Scripts 609f3af (upstream main, 2026-02-12).
+
+--- a/ComfyUI-Custom-Scripts/py/math_expression.py
++++ b/ComfyUI-Custom-Scripts/py/math_expression.py
+@@ -179,8 +179,8 @@
+             return operators[type(node.op)](l, r)
+ 
+         def eval_expr(node):
+-            if isinstance(node, ast.Constant) or isinstance(node, ast.Num):
+-                return node.n
++            if isinstance(node, ast.Constant):
++                return node.value
+             elif isinstance(node, ast.BinOp):
+                 return eval_op(node, node.left, node.right)
+             elif isinstance(node, ast.BoolOp):

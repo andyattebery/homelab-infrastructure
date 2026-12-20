@@ -1,0 +1,18 @@
+Python 3.14 removed ast.Num and the Constant.n alias, so SimpleMath+ and every other SimpleMath
+node (they share this eval_) fail with "module 'ast' has no attribute 'Num'". The same fix as
+pythongosssss/ComfyUI-Custom-Scripts#508. ComfyUI_essentials is in maintenance mode upstream.
+Made against ComfyUI_essentials 9d9f4be (upstream main, 2025-04-14).
+
+--- a/ComfyUI_essentials/misc.py
++++ b/ComfyUI_essentials/misc.py
+@@ -192,8 +192,8 @@
+         }
+ 
+         def eval_(node):
+-            if isinstance(node, ast.Num): # number
+-                return node.n
++            if isinstance(node, ast.Constant): # number
++                return node.value
+             elif isinstance(node, ast.Name): # variable
+                 if node.id == "a":
+                     return a

@@ -861,8 +861,11 @@ ComfyUI, llama-server and gaming cannot share 16 GB (measured: the same 8k promp
 > [The 1.5 GB floor is a margin, not a cliff](#the-15-gb-floor-is-a-margin-not-a-cliff).
 > Exclusivity, not headroom, is the precondition that protects a measurement run.
 [files/htpc-01/gpu-mode.sh](../../../ansible/files/htpc-01/gpu-mode.sh) installs as
-`/usr/local/bin/gpu-mode` and takes `game` / `comfy` / `llm` / `tdarr` / `status` / `card`.
-Switching is exclusive by design — `gpu-mode comfy` stops llama-swap, and vice versa.
+`/usr/local/bin/gpu-mode` and takes `game` / `comfy` / `llm` / `tdarr` / `sweep` / `status` /
+`card`. Switching is exclusive by design — `gpu-mode comfy` stops llama-swap, and vice versa.
+Every mode but `game` also stops the Steam session and boots without it. That frees another
+~1.0–1.4 GB, so a `baseline free` measured after 2026-12-04 is not comparable with earlier rows.
+See [research/htpc-01-headless](../../htpc-01-headless/README.md).
 
 It stops the llama-swap **container**, not just the loaded model, because Onyx can
 trigger a load at any moment and would otherwise pull ~10 GiB back onto the card.

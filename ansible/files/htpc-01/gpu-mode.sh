@@ -13,6 +13,12 @@
 # Onyx can trigger a load at any time and would otherwise pull ~10 GiB back onto the
 # card mid-game.
 #
+# Gaming means the Steam session: SDDM's autologin into gamescope and Steam. It holds ~1.0-1.4 GB
+# even with nothing running in it (measured 2026-12-04), so `game` starts it and every other mode
+# stops it. Outside `game` the TV shows a text console and the controller does nothing until
+# `gpu-mode game` runs. research/htpc-01-headless/README.md has the measurements, and why it is
+# the display manager that gets stopped.
+#
 # Tdarr and the sweep agent are the two consumers whose work is LOST rather than deferred
 # when they are stopped. An in-flight Tdarr transcode dies and its partial output in /temp is
 # wasted; the server re-queues the file, so nothing is corrupted, but a mode switch mid-batch
@@ -40,9 +46,18 @@ LLM_UNIT=llama-swap.service
 TDARR_UNIT=tdarr-node.service
 SWEEP_UNIT=gpu-encoder-sweep-node.service
 
-# Free-VRAM floor to reach before starting the next consumer. The desktop and
-# compositor hold ~1.3 GB at idle, so this is "the previous consumer has let go",
-# not "the card is empty".
+# The Steam session. Stop the DISPLAY MANAGER, never the session: SDDM autologs in with
+# Relogin=true and starts a fresh session the moment one ends. The session's processes are not
+# under SDDM either. gamescope-session-plus runs them as a user unit of the autologin user, and
+# that user manager outlives SDDM while the user has any session open, this script's own ssh
+# session included. bazzite-autologin picks uid 1000 as the autologin user.
+DM_UNIT=display-manager.service
+SESSION_UID=1000
+SESSION_UNITS='gamescope-session-plus@*.service'
+
+# Free-VRAM floor to reach before starting the next consumer. This is "the previous consumer
+# has let go", not "the card is empty": the kernel keeps some VRAM of its own (57 MiB, measured
+# 2026-12-04), and in `game` the wait runs before the Steam session starts.
 SETTLE_CEILING_MB=2500
 SETTLE_TIMEOUT=60
 
@@ -90,7 +105,7 @@ card_path() {
       echo "  amdgpu cards that are present:"
       printf '%s' "$found"
       echo "  If the GPU was replaced, set GPU_PCI_ID in this script to the right one — and"
-      echo "  re-check SETTLE_CEILING_MB, which assumes a 16 GB card idling at ~1.3 GB."
+      echo "  re-check SETTLE_CEILING_MB, which assumes a 16 GB card."
     else
       echo "  no amdgpu cards found at all"
     fi
@@ -178,6 +193,40 @@ start_unit() {
   fi
 }
 
+session_on() {
+  if [ "$(systemctl get-default)" != graphical.target ]; then
+    systemctl --quiet set-default graphical.target
+    echo "  boot: graphical.target (the Steam session starts at boot)"
+  fi
+  if is_active "$DM_UNIT"; then
+    echo "  Steam session already running"
+  else
+    echo "  starting $DM_UNIT (Steam session)"
+    systemctl start "$DM_UNIT"
+  fi
+}
+
+session_off() {
+  local user
+  if [ "$(systemctl get-default)" != multi-user.target ]; then
+    systemctl --quiet set-default multi-user.target
+    echo "  boot: multi-user.target (no Steam session at boot)"
+  fi
+  if is_active "$DM_UNIT"; then
+    echo "  stopping $DM_UNIT (Steam session)"
+    systemctl stop "$DM_UNIT"
+  else
+    echo "  Steam session already stopped"
+  fi
+  # gamescope-session-plus's own signal trap normally stops the user unit when SDDM ends the
+  # session. If it is still active, stop it here. SDDM is already down, so nothing logs back in.
+  user="$(getent passwd "$SESSION_UID" | cut -d: -f1)"
+  if systemctl --user --machine="$user@.host" is-active --quiet "$SESSION_UNITS" 2>/dev/null; then
+    echo "  the session outlived $DM_UNIT; stopping $SESSION_UNITS for $user"
+    systemctl --user --machine="$user@.host" stop "$SESSION_UNITS"
+  fi
+}
+
 # Starting a new consumer before the previous one's VRAM is actually released
 # reproduces the exact contention this script exists to prevent.
 wait_for_release() {
@@ -213,6 +262,7 @@ status() {
     "$(boot_enabled $TDARR_UNIT && echo yes || echo no)"
   printf 'Sweep:      %-10s boot=%s\n' "$(systemctl is-active $SWEEP_UNIT)" \
     "$(boot_enabled $SWEEP_UNIT && echo yes || echo no)"
+  printf 'Session:    %-10s boot=%s\n' "$(systemctl is-active $DM_UNIT)" "$(systemctl get-default)"
   if is_active "$LLM_UNIT"; then
     local running
     running="$(podman exec llama-swap curl -sf --max-time 5 localhost:8080/running 2>/dev/null || true)"
@@ -232,21 +282,24 @@ status() {
   elif is_active "$LLM_UNIT"; then   echo "mode:       llm"
   elif is_active "$TDARR_UNIT"; then echo "mode:       tdarr"
   elif is_active "$SWEEP_UNIT"; then echo "mode:       sweep"
-  else echo "mode:       game (no container is running)"
+  elif is_active "$DM_UNIT"; then    echo "mode:       game"
+  else echo "mode:       none (no consumer and no Steam session running)"
   fi
 }
 
 case "${1:-}" in
   game)
-    echo "gpu-mode: game — releasing the GPU entirely"
+    echo "gpu-mode: game — the card goes to the Steam session"
     stop_unit "$SWEEP_UNIT"
     stop_unit "$TDARR_UNIT"
     stop_unit "$LLM_UNIT"
     stop_unit "$COMFY_UNIT"
     wait_for_release
+    session_on
     ;;
   comfy)
     echo "gpu-mode: comfy"
+    session_off
     stop_unit "$SWEEP_UNIT"
     stop_unit "$TDARR_UNIT"
     stop_unit "$LLM_UNIT"
@@ -255,6 +308,7 @@ case "${1:-}" in
     ;;
   llm)
     echo "gpu-mode: llm"
+    session_off
     stop_unit "$SWEEP_UNIT"
     stop_unit "$TDARR_UNIT"
     stop_unit "$COMFY_UNIT"
@@ -265,6 +319,7 @@ case "${1:-}" in
     ;;
   tdarr)
     echo "gpu-mode: tdarr"
+    session_off
     stop_unit "$SWEEP_UNIT"
     stop_unit "$COMFY_UNIT"
     stop_unit "$LLM_UNIT"
@@ -275,6 +330,7 @@ case "${1:-}" in
     ;;
   sweep)
     echo "gpu-mode: sweep"
+    session_off
     stop_unit "$TDARR_UNIT"
     stop_unit "$COMFY_UNIT"
     stop_unit "$LLM_UNIT"
@@ -297,13 +353,20 @@ case "${1:-}" in
     cat >&2 <<'USAGE'
 Usage: gpu-mode {game|comfy|llm|tdarr|sweep|status|card}
 
-  game    stop all four containers, leaving the card to Steam/gamescope
-  comfy   stop llama-swap, Tdarr and the sweep agent, start ComfyUI
-  llm     stop ComfyUI, Tdarr and the sweep agent, start llama-swap
-  tdarr   stop ComfyUI, llama-swap and the sweep agent, start the Tdarr transcode node
-  sweep   stop the other three, start the gpu-encoder-sweep encode agent
-  status  show VRAM, unit states and any loaded model
+  game    stop all four containers, then start the Steam session
+  comfy   stop the Steam session, llama-swap, Tdarr and the sweep agent, start ComfyUI
+  llm     stop the Steam session, ComfyUI, Tdarr and the sweep agent, start llama-swap
+  tdarr   stop the Steam session, ComfyUI, llama-swap and the sweep agent, start the Tdarr
+          transcode node
+  sweep   stop the Steam session and the other three containers, start the gpu-encoder-sweep
+          encode agent
+  status  show VRAM, unit and Steam session states, and any loaded model
   card    print which GPU this script is driving, and nothing else
+
+Every mode but game stops the Steam session (the display manager) and makes the host boot
+without it (multi-user.target); game starts it and boots into it (graphical.target). Without the
+session the TV shows a text console, the controller does nothing until 'gpu-mode game', and
+logind, not Steam, suspends the host when it is idle.
 
 This host has two amdgpu devices — the RX 9070 XT and the Cezanne iGPU. The card is pinned
 by PCI ID rather than discovered, so 'card' should always name the 16 GB one. If it names
@@ -322,7 +385,8 @@ the 90 s heartbeat TTL and the queue entry waits for the agent to return, so not
 re-planning. But a sweep measures timings, so switch between campaigns, not inside one.
 
 The selected mode survives reboots: it is stored as a Quadlet [Install] drop-in per
-container, which is what decides whether that container starts at boot.
+container, which is what decides whether that container starts at boot, and as the default
+target for the Steam session.
 
 None of the four GPU containers has an [Install] of its own, so on a freshly
 provisioned host none starts at boot until gpu-mode has been run once.
