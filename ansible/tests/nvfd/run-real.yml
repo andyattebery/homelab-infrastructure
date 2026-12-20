@@ -1,0 +1,47 @@
+---
+# Included by the verify playbooks, on localhost. Runs the REAL playbook-media-01.yaml --tags nvfd against the stand-in, as a
+# command: the same entry point as on media-01, with run.sh's environment. Takes:
+#   real_name       a name for this run, for its saved output (out/<real_name>.log)
+#   real_vars       extra vars on top of media-01's, as a dict. Absent: none.
+#   real_host_vars  false leaves media-01's own vars out. Absent: they are passed, from host_vars/media-01/vars.yaml. Its
+#                   vaulted values are only read by tasks that use them, and none of nvfd's do.
+# With NVFD_PLAYBOOK in the environment, it runs that file instead: a copy broken on purpose, to see a scenario fail.
+# It never fails on the run's own result. It sets, for the verify playbook's asserts:
+#   real         the run (rc, stdout)
+#   real_changed the tasks that changed something, in order
+#   real_stops   the tasks that failed, in order
+- name: "Run the real playbook ({{ real_name }})"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['.venv/bin/ansible-playbook', '-i', 'tests/nvfd/inventory.ini',
+          lookup('ansible.builtin.env', 'NVFD_PLAYBOOK') | default('playbook-media-01.yaml', true), '--tags', 'nvfd']
+         + (['-e', '@host_vars/media-01/vars.yaml'] if real_host_vars | default(true) else [])
+         + ['-e', real_vars | default({}) | to_json] }}
+    chdir: "{{ (playbook_dir ~ '/../..') | realpath }}"
+  register: real
+  failed_when: false
+  changed_when: true
+
+- name: "Create the output directory ({{ real_name }})"
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/out"
+    state: directory
+    mode: "0755"
+
+- name: "Save its output ({{ real_name }})"
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/out/{{ real_name }}.log"
+    content: "{{ real.stdout }}\n{{ real.stderr }}\n"
+    mode: "0644"
+
+# A task's name, for each time such a line follows its header before the next header does.
+- name: "Work out what it did ({{ real_name }})"
+  vars:
+    after_header: 'TASK \[([^\]]+)\][^\n]*\n(?:(?!TASK \[)[^\n]*\n)*?'
+  ansible.builtin.set_fact:
+    real_changed: "{{ real.stdout | regex_findall(after_header ~ 'changed: ') }}"
+    real_stops: "{{ real.stdout | regex_findall(after_header ~ '(?:fatal|failed): ') }}"
+
+- name: "Show what it did ({{ real_name }})"
+  ansible.builtin.debug:
+    msg: "exit {{ real.rc }}; changed: {{ real_changed | join(', ') or 'nothing' }}; failed: {{ real_stops | join(', ') or 'nothing' }}"

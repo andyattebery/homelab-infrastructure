@@ -1,0 +1,16 @@
+---
+# Removes the stand-in container. Its image stays, and setup.yml rebuilds it when the Dockerfile changes.
+#
+#   cd ansible
+#   tests/nvfd/run.sh teardown.yml
+- name: Remove the stand-in container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Remove the container
+      community.docker.docker_container:
+        name: "{{ hostvars['media-01'].ansible_host }}"
+        state: absent
+        force_kill: true

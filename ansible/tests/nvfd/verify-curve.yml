@@ -1,0 +1,56 @@
+---
+# Scenario: media-01's own curve, on a machine that has never had NVFD, and then the same run again.
+#
+#   cd ansible
+#   tests/nvfd/run.sh setup.yml verify-curve.yml
+- name: The curve
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # What host_vars/media-01's curve has to do, worked out by hand: 30% up to 50 °C, then a straight line to 100% at 75 °C.
+    # The last four are the goal, 100% well before the card's 90 °C target. A new curve needs new numbers here.
+    fan_points:
+      - {temp: 45, fan: 30}
+      - {temp: 50, fan: 30}
+      - {temp: 60, fan: 58}
+      - {temp: 70, fan: 86}
+      - {temp: 75, fan: 100}
+      - {temp: 85, fan: 100}
+      - {temp: 89, fan: 100}
+      - {temp: 95, fan: 100}
+
+  tasks:
+    - name: Deploy it
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: curve-first
+
+    - name: It worked
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_stops == []
+          - "real_changed | reject('match', 'github_release_install : ') | list == curve_own_changes"
+        fail_msg: "changed {{ real_changed }}; {{ real.stdout_lines[-45:] }}"
+      vars:
+        curve_own_changes:
+          - "nvfd : Write the fan curve"
+          - "nvfd : Put the GPU on the curve"
+          - "nvfd : Enable and start NVFD"
+
+    - name: Deploy it again
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: curve-again
+
+    - name: That changed nothing
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_changed == []
+          - "real.stdout is search('media-01 +: ok=[0-9]+ +changed=0 ')"
+        fail_msg: "changed {{ real_changed }}; {{ real.stdout_lines[-45:] }}"
+
+    - name: The fan follows the curve
+      ansible.builtin.include_tasks: fan-at.yml

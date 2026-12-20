@@ -1,0 +1,23 @@
+---
+# Included by the verify playbooks, on localhost. Sets the stand-in GPU's temperature and checks what NVFD did with the fan.
+# Takes fan_points, a list of {temp: °C, fan: %}. Fails at the first point where the fan isn't there, or where nobody has
+# taken the fan from the card.
+- name: "The fan at {{ fan_points | map(attribute='temp') | join(', ') }} °C"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.shell:
+    executable: /bin/bash
+    # NVFD looks at the GPU every 5 s. The wait is there even when the speed shouldn't change, because a check that came
+    # before NVFD looked would pass on the old one.
+    cmd: |
+      mkdir -p /dev/shm/nvml-stub && cd /dev/shm/nvml-stub
+      echo {{ item.temp }} >temperature
+      sleep 6
+      policy=$(cat fan-policy 2>/dev/null || echo none) speed=$(cat fan-speed 2>/dev/null || echo none)
+      echo "at {{ item.temp }} °C: fan $speed%, policy $policy"
+      [ "$policy" = 1 ] && [ "$speed" = {{ item.fan }} ]
+  register: fan_at
+  changed_when: false
+  loop: "{{ fan_points }}"
+  loop_control:
+    label: "{{ item.temp }} °C, {{ item.fan }}%"

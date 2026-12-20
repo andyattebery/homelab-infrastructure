@@ -1,0 +1,19 @@
+---
+# Included by verify-lifecycle.yml, on localhost. Makes the driver refuse the fan until NVFD has failed so often that systemd
+# stops restarting it, and then mends the driver. NVFD stays off after that, and the card has its fan back.
+#
+# After five starts in a minute, systemd refuses any other until that minute is over. What repairs an NVFD comes later than
+# that, so this waits for it: 70 s, because the first start of the five comes up to 10 s after the driver breaks.
+- name: "Let NVFD give up ({{ give_up_name }})"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      echo 4 >/dev/shm/nvml-stub/set-error
+      sleep 70
+      rm /dev/shm/nvml-stub/set-error
+      echo "$(systemctl is-active nvfd.service), policy $(cat /dev/shm/nvml-stub/fan-policy)"
+  register: give_up
+  changed_when: true
+  failed_when: give_up.stdout != 'failed, policy 0'

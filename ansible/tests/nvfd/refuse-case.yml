@@ -1,0 +1,32 @@
+---
+# One case of verify-refuse.yml. refuse_case: name, task (where the run must stop), vars, and optionally host_vars (false
+# leaves media-01's own out) and fault (the stub's file to set, and its value). The run must fail at that task and no other.
+- name: "Break the GPU ({{ refuse_case.name }})"
+  when: refuse_case.fault is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.shell:
+    cmd: "mkdir -p /dev/shm/nvml-stub && echo {{ refuse_case.fault.value }} >/dev/shm/nvml-stub/{{ refuse_case.fault.file }}"
+  changed_when: true
+
+- name: "Run the real playbook ({{ refuse_case.name }})"
+  ansible.builtin.include_tasks: run-real.yml
+  vars:
+    real_name: "refuse-{{ refuse_case.name }}"
+    real_vars: "{{ refuse_case.vars | default({}) }}"
+    real_host_vars: "{{ refuse_case.host_vars | default(true) }}"
+
+- name: "Refused at its own task ({{ refuse_case.name }})"
+  ansible.builtin.assert:
+    that:
+      - real.rc != 0
+      - real_stops == [refuse_case.task]
+    fail_msg: "stopped at {{ real_stops }}; {{ real.stdout_lines[-30:] }}"
+
+- name: "Mend the GPU ({{ refuse_case.name }})"
+  when: refuse_case.fault is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.file:
+    path: "/dev/shm/nvml-stub/{{ refuse_case.fault.file }}"
+    state: absent

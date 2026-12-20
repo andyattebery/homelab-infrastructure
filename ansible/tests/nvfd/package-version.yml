@@ -1,0 +1,30 @@
+---
+# Installs the newest release's package under another version, package_version, and with one file changed, so that it's another
+# package too: the binary, or with package_changes: unit only NVFD's systemd unit. NVFD's releases do either, and also
+# neither. dpkg installs it as the upgrade or downgrade it looks like.
+- name: "Install the package as version {{ package_version }}"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      cd "$(mktemp -d)"
+      url="https://github.com/{{ package_repo }}/releases/latest/download/nvfd_$(dpkg --print-architecture).deb"
+      python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], "newest.deb")' "$url"
+      dpkg-deb --raw-extract newest.deb changed
+      sed -i 's/^Version: .*/Version: {{ package_version }}/' changed/DEBIAN/control
+      {% if package_changes | default('binary') == 'unit' %}
+      echo '# Another unit.' >>changed/usr/lib/systemd/system/nvfd.service
+      {% else %}
+      printf x >>changed/usr/local/bin/nvfd
+      {% endif %}
+      dpkg-deb --root-owner-group --build changed changed.deb >/dev/null
+      dpkg --install --force-downgrade changed.deb >/dev/null 2>&1
+      dpkg-query --show --showformat='${Version}' nvfd
+  vars:
+    package_repo: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../roles/nvfd/defaults/main.yaml') | from_yaml).nvfd_repo }}
+  register: package_installed
+  changed_when: true
+  failed_when: package_installed.rc != 0 or package_installed.stdout != package_version

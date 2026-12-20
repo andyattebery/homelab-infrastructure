@@ -1,0 +1,9 @@
+---
+# owner/repo whose releases carry nvfd_amd64.deb and nvfd_arm64.deb. It builds each NVFD release by itself (README, "Where
+# the package comes from").
+nvfd_repo: andyattebery/nvfd-deb
+
+# A release tag of that repo to stay on, like v1.1-20261205-114756. Empty is the newest.
+nvfd_release_tag: ""
+
+# nvfd_gpu_index and nvfd_curve have no defaults. The role refuses to run without them.

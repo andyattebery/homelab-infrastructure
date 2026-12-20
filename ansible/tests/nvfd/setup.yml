@@ -1,0 +1,73 @@
+---
+# Creates the container that stands in for media-01: Ubuntu 26.04 with systemd, and nvml-stub.c from the repo that builds
+# nvfd's packages in place of NVIDIA's library. The stub is one GPU with one fan, kept as files in /dev/shm/nvml-stub
+# (its header lists them). Recreated from scratch on every run, so each scenario starts with nothing installed.
+#
+#   cd ansible
+#   tests/nvfd/run.sh setup.yml verify-curve.yml
+- name: Create the stand-in container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Build its image
+      community.docker.docker_image_build:
+        name: "{{ hostvars['media-01'].nvfd_image }}"
+        path: "{{ playbook_dir }}"
+        rebuild: always
+
+    - name: Create the container
+      community.docker.docker_container:
+        name: "{{ hostvars['media-01'].ansible_host }}"
+        image: "{{ hostvars['media-01'].nvfd_image }}"
+        privileged: true
+        cgroupns_mode: private
+        tmpfs: [/run, /run/lock]
+        state: started
+        recreate: true
+
+- name: Lay out media-01 in the container
+  hosts: nvfd
+  gather_facts: false
+  vars:
+    ansible_user: root
+    # The repo the role installs from, from the role itself.
+    setup_repo: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../roles/nvfd/defaults/main.yaml') | from_yaml).nvfd_repo }}
+
+  tasks:
+    - name: Wait for systemd
+      ansible.builtin.command:
+        cmd: systemctl is-system-running --wait
+      register: setup_systemd
+      changed_when: false
+      failed_when: setup_systemd.stdout not in ['running', 'degraded']
+
+    # The role's package brings its libraries through apt, which needs the package lists, as media-01 has.
+    - name: Fetch the package lists
+      ansible.builtin.apt:
+        update_cache: true
+
+    - name: Create the plain user
+      ansible.builtin.user:
+        name: deploy
+        create_home: true
+
+    - name: Let it sudo without a password
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/deploy
+        content: "deploy ALL=(ALL) NOPASSWD: ALL\n"
+        mode: "0440"
+
+    - name: Fetch the stand-in library's source
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/{{ setup_repo }}/main/test/nvml-stub.c"
+        dest: /root/nvml-stub.c
+        mode: "0644"
+
+    - name: Build it as libnvidia-ml.so.1
+      ansible.builtin.shell:
+        cmd: >-
+          cc -shared -fPIC -Wl,-soname,libnvidia-ml.so.1 -o /usr/local/lib/libnvidia-ml.so.1 /root/nvml-stub.c && ldconfig
+      changed_when: true

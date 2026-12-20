@@ -1,0 +1,125 @@
+---
+# Scenario: everything the role has to refuse. First the inputs and the releases it can't install, which must stop it before
+# anything is installed. Then a GPU that isn't there, has no fan, can't be reached or won't take a speed, which NVFD would
+# mostly keep quiet about. Then the same run with nothing wrong, which must recover from all of that. Last, an NVFD that runs
+# well until the role changes its config.
+#
+#   cd ansible
+#   tests/nvfd/run.sh setup.yml verify-refuse.yml
+- name: Refusals
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    refuse_input_task: "nvfd : Check the GPU index and the curve"
+    refuse_inputs:
+      - {name: no-index, vars: {nvfd_curve: {"50": 30, "75": 100}}, host_vars: false}
+      - {name: no-curve, vars: {nvfd_gpu_index: 0}, host_vars: false}
+      - {name: index-below-0, vars: {nvfd_gpu_index: -1}}
+      - {name: index-a-word, vars: {nvfd_gpu_index: "all"}}
+      - {name: curve-empty, vars: {nvfd_curve: {}}}
+      - {name: curve-not-a-dict, vars: {nvfd_curve: [30, 100]}}
+      - {name: curve-falls, vars: {nvfd_curve: {"50": 60, "75": 40, "90": 100}}}
+      - {name: curve-over-100-percent, vars: {nvfd_curve: {"50": 30, "75": 101}}}
+      - {name: curve-under-30-percent, vars: {nvfd_curve: {"50": 20, "75": 100}}}
+      - {name: curve-half-percent, vars: {nvfd_curve: {"50": 30.5, "75": 100}}}
+      - {name: curve-over-100-degrees, vars: {nvfd_curve: {"50": 30, "101": 100}}}
+      - {name: curve-temperature-a-word, vars: {nvfd_curve: {"50": 30, "hot": 100}}}
+      - {name: curve-21-points, vars: {nvfd_curve: "{{ dict(range(50, 71) | zip([100] * 21)) }}"}}
+    refuse_releases:
+      - name: release-not-there
+        task: "github_release_install : Fail if GitHub did not return the release"
+        vars: {nvfd_release_tag: v0-no-such-release}
+      # NVFD's own repo has releases, but none with a package.
+      - name: repo-without-packages
+        task: "github_release_install : Pick asset name for this architecture"
+        vars: {nvfd_repo: Infinirc/nvfd}
+    refuse_gpus:
+      - name: index-not-there
+        task: "nvfd : Check that the GPU is there and has a fan"
+        vars: {nvfd_gpu_index: 1}
+      - name: no-fan
+        task: "nvfd : Check that the GPU is there and has a fan"
+        fault: {file: fans, value: 0}
+      # What a driver upgrade leaves until the reboot: "Driver/library version mismatch".
+      - name: driver-mismatch
+        task: "nvfd : Ask NVFD which GPUs it sees"
+        fault: {file: init-error, value: 18}
+      - name: speed-refused
+        task: "nvfd : Check that NVFD stays up"
+        fault: {file: set-error, value: 4}
+
+  tasks:
+    - name: The inputs
+      ansible.builtin.include_tasks: refuse-case.yml
+      loop: "{{ refuse_inputs | map('combine', {'task': refuse_input_task}) | list }}"
+      loop_control:
+        loop_var: refuse_case
+        label: "{{ refuse_case.name }}"
+
+    - name: The releases
+      ansible.builtin.include_tasks: refuse-case.yml
+      loop: "{{ refuse_releases }}"
+      loop_control:
+        loop_var: refuse_case
+        label: "{{ refuse_case.name }}"
+
+    - name: Look for what they left behind
+      delegate_to: media-01
+      become: true
+      ansible.builtin.shell:
+        cmd: ls -d /usr/local/bin/nvfd /etc/nvfd /etc/github-release-install 2>/dev/null || true
+      register: refuse_left
+      changed_when: false
+
+    - name: None of them installed anything
+      ansible.builtin.assert:
+        that: refuse_left.stdout == ''
+        fail_msg: "{{ refuse_left.stdout_lines }}"
+
+    - name: The GPU
+      ansible.builtin.include_tasks: refuse-case.yml
+      loop: "{{ refuse_gpus }}"
+      loop_control:
+        loop_var: refuse_case
+        label: "{{ refuse_case.name }}"
+
+    - name: Deploy it with nothing wrong
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: refuse-recovered
+
+    - name: It worked
+      ansible.builtin.assert:
+        that: real.rc == 0
+        fail_msg: "{{ real.stdout_lines[-45:] }}"
+
+    - name: The fan follows the curve
+      ansible.builtin.include_tasks: fan-at.yml
+      vars:
+        fan_points:
+          - {temp: 60, fan: 58}
+
+    # With the GPU on auto, NVFD leaves the fan alone, so a driver that refuses it doesn't show until the curve is back.
+    - name: Give the fan back to the card
+      delegate_to: media-01
+      become: true
+      ansible.builtin.shell:
+        cmd: nvfd 0 auto && sleep 6 && cat /dev/shm/nvml-stub/fan-policy && systemctl is-active nvfd.service
+      register: refuse_auto
+      changed_when: true
+      failed_when: refuse_auto.stdout_lines[-2:] != ['0', 'active']
+
+    - name: The curve, on a driver that refuses the fan by now
+      ansible.builtin.include_tasks: refuse-case.yml
+      vars:
+        refuse_case:
+          name: speed-refused-later
+          task: "nvfd : Check that NVFD stays up"
+          fault: {file: set-error, value: 4}
+
+    # Without the wait, the role's last check would race NVFD, which reads the new config up to 5 s later, and sometimes win.
+    - name: The role waited for NVFD to read the config
+      ansible.builtin.assert:
+        that: real.stdout is search('Pausing for 12 seconds')
+        fail_msg: "{{ real.stdout_lines[-30:] }}"

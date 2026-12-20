@@ -1,0 +1,243 @@
+---
+# Scenario: what happens to a running NVFD between playbook runs: a reboot, a speed set by hand, and package updates through
+# github-release-update, the way topgrade makes them, good ones and bad ones. Then the README's way back to an older release.
+#
+#   cd ansible
+#   tests/nvfd/run.sh setup.yml verify-lifecycle.yml
+- name: Between playbook runs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Deploy it
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: lifecycle-first
+
+    - name: It worked
+      ansible.builtin.assert:
+        that: real.rc == 0
+        fail_msg: "{{ real.stdout_lines[-45:] }}"
+
+    # The stub's GPU is in /dev/shm, so it starts over with the container, like a real one: nobody has taken its fan.
+    - name: Reboot
+      ansible.builtin.command:
+        cmd: "docker restart {{ hostvars['media-01'].ansible_host }}"
+      changed_when: true
+
+    - name: Wait for systemd
+      delegate_to: media-01
+      become: true
+      ansible.builtin.command:
+        cmd: systemctl is-system-running --wait
+      register: lifecycle_systemd
+      changed_when: false
+      failed_when: lifecycle_systemd.stdout | default('') not in ['running', 'degraded']
+      until: lifecycle_systemd.stdout | default('') in ['running', 'degraded']
+      retries: 10
+      delay: 2
+
+    # This is also what would show an ordering cycle: NVFD's unit is both wanted by multi-user.target and ordered after it. To
+    # break a cycle, systemd drops NVFD's start, and in a container it doesn't log that anywhere.
+    - name: NVFD started by itself
+      ansible.builtin.include_tasks: fan-at.yml
+      vars:
+        fan_points:
+          - {temp: 45, fan: 30}
+          - {temp: 60, fan: 58}
+
+    - name: Set the fan by hand
+      delegate_to: media-01
+      become: true
+      ansible.builtin.command:
+        cmd: nvfd 0 100
+      changed_when: true
+
+    - name: It stays there
+      ansible.builtin.include_tasks: fan-at.yml
+      vars:
+        fan_points:
+          - {temp: 45, fan: 100}
+
+    - name: Run the playbook again
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: lifecycle-by-hand
+
+    - name: It put the curve back, and did nothing else
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - "real_changed == ['nvfd : Put the GPU on the curve']"
+        fail_msg: "changed {{ real_changed }}; {{ real.stdout_lines[-45:] }}"
+
+    - name: The fan is on the curve again
+      ansible.builtin.include_tasks: fan-at.yml
+      vars:
+        fan_points:
+          - {temp: 45, fan: 30}
+
+    # A crash before the update, so that a restart counted then doesn't look like a failed update.
+    - name: Let NVFD crash once
+      delegate_to: media-01
+      become: true
+      ansible.builtin.shell:
+        cmd: systemctl kill --signal KILL nvfd.service && sleep 8 && systemctl show --property NRestarts --value nvfd.service
+      register: lifecycle_crash
+      changed_when: true
+      failed_when: lifecycle_crash.stdout != '1'
+
+    - name: An update
+      ansible.builtin.include_tasks: update-case.yml
+      vars:
+        update_name: running
+
+    - name: It installed the newest release and NVFD is up
+      ansible.builtin.assert:
+        that:
+          - update.rc == 0
+          - update.stdout is match('CHANGED nvfd ')
+          - update_after.stdout_lines == [update_before.stdout, 'active']
+        fail_msg: "{{ update.stdout }}; {{ update_after.stdout_lines }}"
+
+    - name: The fan follows the curve
+      ansible.builtin.include_tasks: fan-at.yml
+      vars:
+        fan_points:
+          - {temp: 60, fan: 58}
+
+    # Only the unit differs, as in some of NVFD's releases. The updater has to look at NVFD then too.
+    - name: An update after which the driver refuses the fan
+      ansible.builtin.include_tasks: update-case.yml
+      vars:
+        update_name: broken
+        update_changes: unit
+        update_fault: {file: set-error, value: 4}
+
+    - name: The updater says so
+      ansible.builtin.assert:
+        that:
+          - update.rc == 1
+          - update.stdout is match('FAILED +nvfd ')
+          - "'stay up after the update' in update.stdout"
+        fail_msg: "{{ update.stdout }}; {{ update_after.stdout_lines }}"
+
+    # The release that repairs it. The package doesn't start an NVFD that isn't running, so this is the updater's job.
+    - name: NVFD gives up
+      ansible.builtin.include_tasks: give-up.yml
+      vars:
+        give_up_name: before an update
+
+    - name: An update that repairs it
+      ansible.builtin.include_tasks: update-case.yml
+      vars:
+        update_name: repaired
+
+    - name: It installed the newest release and NVFD is up again
+      ansible.builtin.assert:
+        that:
+          - update.rc == 0
+          - update.stdout is match('CHANGED nvfd ')
+          - update_after.stdout_lines == [update_before.stdout, 'active']
+        fail_msg: "{{ update.stdout }}; {{ update_after.stdout_lines }}"
+
+    - name: NVFD gives up again
+      ansible.builtin.include_tasks: give-up.yml
+      vars:
+        give_up_name: before a playbook run
+
+    - name: Run the playbook
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: lifecycle-gave-up
+
+    - name: It started NVFD, and did nothing else
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - "real_changed == ['nvfd : Enable and start NVFD']"
+        fail_msg: "changed {{ real_changed }}; {{ real.stdout_lines[-45:] }}"
+
+    - name: The fan follows the curve again
+      ansible.builtin.include_tasks: fan-at.yml
+      vars:
+        fan_points:
+          - {temp: 60, fan: 58}
+
+    - name: Stop NVFD on purpose
+      delegate_to: media-01
+      become: true
+      ansible.builtin.shell:
+        cmd: systemctl stop nvfd.service && cat /dev/shm/nvml-stub/fan-policy
+      register: lifecycle_stop
+      changed_when: true
+
+    - name: It handed the fan back
+      ansible.builtin.assert:
+        that: lifecycle_stop.stdout == '0'
+
+    - name: An update while it is stopped
+      ansible.builtin.include_tasks: update-case.yml
+      vars:
+        update_name: stopped
+
+    - name: It installed the newest release and left NVFD stopped
+      ansible.builtin.assert:
+        that:
+          - update.rc == 0
+          - update.stdout is match('CHANGED nvfd ')
+          - update_after.stdout_lines == [update_before.stdout, 'inactive']
+        fail_msg: "{{ update.stdout }}; {{ update_after.stdout_lines }}"
+
+    # The README's way back. What is installed is newer than the release the role is asked for.
+    - name: Make the installed package newer than the release
+      ansible.builtin.include_tasks: package-version.yml
+      vars:
+        package_version: "99"
+
+    - name: Run the playbook
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: lifecycle-going-back
+        real_vars: {nvfd_release_tag: "v{{ update_before.stdout }}"}
+
+    - name: It refused to go back by itself
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - "real_stops == ['github_release_install : Install deb']"
+        fail_msg: "stopped at {{ real_stops }}; {{ real.stdout_lines[-30:] }}"
+
+    - name: Remove the package
+      delegate_to: media-01
+      become: true
+      ansible.builtin.command:
+        cmd: apt-get remove --yes nvfd
+      changed_when: true
+
+    - name: The updater leaves a removed NVFD alone
+      delegate_to: media-01
+      become: true
+      ansible.builtin.command:
+        cmd: /usr/local/bin/github-release-update --name nvfd
+      register: lifecycle_removed
+      changed_when: false
+      failed_when: lifecycle_removed.rc != 0 or lifecycle_removed.stdout is not match('SKIP +nvfd ')
+
+    - name: Run the playbook again
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: lifecycle-gone-back
+        real_vars: {nvfd_release_tag: "v{{ update_before.stdout }}"}
+
+    - name: It worked
+      ansible.builtin.assert:
+        that: real.rc == 0
+        fail_msg: "{{ real.stdout_lines[-45:] }}"
+
+    - name: The fan follows the curve
+      ansible.builtin.include_tasks: fan-at.yml
+      vars:
+        fan_points:
+          - {temp: 60, fan: 58}

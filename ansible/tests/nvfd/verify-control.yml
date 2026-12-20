@@ -1,0 +1,46 @@
+---
+# Scenario: the positive control for fan-at.yml. A curve like the card's own, which only reaches 100% at 95 °C, deploys fine
+# and must then fail the check that verify-curve.yml passes.
+#
+#   cd ansible
+#   tests/nvfd/run.sh setup.yml verify-control.yml
+- name: A curve that comes too late
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Deploy it
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: control
+        real_vars: {nvfd_curve: {"30": 30, "95": 100}}
+
+    - name: It deployed
+      ansible.builtin.assert:
+        that: real.rc == 0
+        fail_msg: "{{ real.stdout_lines[-45:] }}"
+
+    - name: Ask for what media-01's curve does at 85 °C
+      block:
+        - name: The check
+          ansible.builtin.include_tasks: fan-at.yml
+          vars:
+            fan_points:
+              - {temp: 85, fan: 100}
+
+        - name: It passed
+          ansible.builtin.set_fact:
+            control_passed: true
+      rescue:
+        - name: It failed
+          ansible.builtin.set_fact:
+            control_passed: false
+
+    # 30 + 55 * 70 / 65, rounded down.
+    - name: It failed, because the fan was at that curve's 89%
+      ansible.builtin.assert:
+        that:
+          - not control_passed
+          - "fan_at.results[0].stdout == 'at 85 °C: fan 89%, policy 1'"
+        fail_msg: "passed: {{ control_passed }}; {{ fan_at.results[0].stdout }}"

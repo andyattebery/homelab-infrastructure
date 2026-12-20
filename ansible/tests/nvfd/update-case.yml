@@ -1,0 +1,54 @@
+---
+# One update of verify-lifecycle.yml. Puts an older package on the stand-in and then runs github-release-update, as topgrade
+# does. The newest release has to be installed when this starts. Takes update_name, and optionally:
+#   update_changes  unit when the update changes only NVFD's unit. Absent: its binary.
+#   update_fault    the stub's file to set, and its value. It starts with the update and ends with it.
+# It sets update_before (stdout is the newest release's version), update (the updater's run) and update_after (what is
+# installed then, and whether NVFD is running).
+- name: "Read the newest release's version ({{ update_name }})"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.command:
+    cmd: dpkg-query --show --showformat='${Version}' nvfd
+  register: update_before
+  changed_when: false
+
+- name: "Install an older package ({{ update_name }})"
+  ansible.builtin.include_tasks: package-version.yml
+  vars:
+    package_version: "0.1"
+    package_changes: "{{ update_changes | default('binary') }}"
+
+- name: "Break the GPU ({{ update_name }})"
+  when: update_fault is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.shell:
+    cmd: "echo {{ update_fault.value }} >/dev/shm/nvml-stub/{{ update_fault.file }}"
+  changed_when: true
+
+- name: "Run the updater ({{ update_name }})"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.command:
+    cmd: /usr/local/bin/github-release-update --name nvfd
+  register: update
+  changed_when: true
+  failed_when: false
+
+- name: "Look at the result ({{ update_name }})"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.shell:
+    cmd: dpkg-query --show --showformat='${Version}\n' nvfd; systemctl is-active nvfd.service
+  register: update_after
+  changed_when: false
+  failed_when: false
+
+- name: "Mend the GPU ({{ update_name }})"
+  when: update_fault is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.file:
+    path: "/dev/shm/nvml-stub/{{ update_fault.file }}"
+    state: absent

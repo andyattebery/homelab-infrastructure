@@ -1,0 +1,131 @@
+---
+# NVFD runs with some of these. It ignores an index it doesn't know, loads a curve that falls as the GPU gets hotter with one
+# warning in its log, and raises anything under 30% to 30% without one. A curve it refuses makes it exit, five times, and
+# then stay off.
+- name: Check the GPU index and the curve
+  vars:
+    temperatures: "{{ nvfd_curve.keys() | map('string') | list }}"
+    # In order of temperature. The keys are numbers when they come from YAML and strings from JSON.
+    speeds: "{{ nvfd_curve.keys() | map('int') | zip(nvfd_curve.values()) | sort | map(attribute=1) | list }}"
+  ansible.builtin.assert:
+    that:
+      - nvfd_gpu_index is defined
+      - nvfd_gpu_index is integer
+      - nvfd_gpu_index >= 0
+      - nvfd_curve is defined
+      - nvfd_curve is mapping
+      - nvfd_curve | length >= 1
+      - nvfd_curve | length <= 20
+      - temperatures | reject('match', '^(0|[1-9][0-9]?|100)$') | list | length == 0
+      - nvfd_curve.values() | reject('integer') | list | length == 0
+      - speeds | min >= 30
+      - speeds | max <= 100
+      - speeds == speeds | sort
+    fail_msg: >-
+      nvfd needs nvfd_gpu_index, a number from `nvfd list`, and nvfd_curve, a dictionary of 1 to 20 points: a temperature,
+      0 to 100 °C, to a fan speed, 30 to 100%, both whole numbers. The speed must never fall as the temperature rises.
+    quiet: true
+
+# NVFD has no --version, so dpkg says which release is installed.
+#
+# The last two are for the updater that github_release_install leaves on the host. It runs the command after an update that
+# changed binary_path. That is dpkg's list of checksums of the whole package here, and not the binary, because a release of
+# NVFD can change only its unit.
+#
+# The package restarts a running NVFD itself, and a package script can't report that NVFD then fails. NVFD looks at the GPU
+# every 5 s and systemd restarts it 5 s after it fails, so by 12 s one that can't set the fan has been restarted. "inactive"
+# is an NVFD somebody stopped on purpose. The package doesn't start one that had failed for good, so the command does, in case
+# this is the release that repairs it.
+- name: Install NVFD
+  ansible.builtin.include_role:
+    name: github_release_install
+  vars:
+    github_release_install_name: nvfd
+    github_release_install_repo: "{{ nvfd_repo }}"
+    github_release_install_release_tag: "{{ nvfd_release_tag }}"
+    github_release_install_asset_patterns:
+      x86_64: '^nvfd_amd64[.]deb$'
+      aarch64: '^nvfd_arm64[.]deb$'
+    github_release_install_archive_type: deb
+    github_release_install_version_command: "dpkg-query --show --showformat='${Version}' nvfd"
+    github_release_install_version_regex: '(.+)'
+    github_release_install_binary_path: /var/lib/dpkg/info/nvfd.md5sums
+    github_release_install_post_update_command: >-
+      systemctl is-failed --quiet nvfd.service && systemctl start nvfd.service;
+      sleep 12;
+      case "$(systemctl is-active nvfd.service)-$(systemctl show --property=NRestarts --value nvfd.service)" in
+      active-0 | inactive-*) ;;
+      *) echo "NVFD doesn't stay up after the update: see journalctl -u nvfd" >&2; exit 1 ;;
+      esac
+
+# NVFD says nothing about an index that isn't there. It runs, and the GPU stays on its own curve.
+- name: Ask NVFD which GPUs it sees
+  ansible.builtin.command:
+    cmd: /usr/local/bin/nvfd list
+  register: nvfd_list
+  changed_when: false
+
+- name: Check that the GPU is there and has a fan
+  vars:
+    gpu_line: "(?m)^ *GPU {{ nvfd_gpu_index }}: .* [(][1-9][0-9]* fans?[)]$"
+  ansible.builtin.assert:
+    that: nvfd_list.stdout is search(gpu_line)
+    fail_msg: >-
+      NVFD sees no GPU {{ nvfd_gpu_index }} with a fan. It sees:
+      {{ nvfd_list.stdout_lines | select('search', 'GPU [0-9]+:') | map('trim') | join('; ') or 'none' }}.
+    quiet: true
+
+# For the last task. If there was an update, the package has already restarted NVFD by now.
+- name: Read NVFD's state before the config
+  ansible.builtin.command:
+    cmd: systemctl show nvfd.service --property=ActiveState --property=NRestarts
+  register: nvfd_state_before
+  changed_when: false
+
+# NVFD rereads both files every 5 s, so neither needs a restart.
+- name: Write the fan curve
+  ansible.builtin.copy:
+    dest: /etc/nvfd/curve.json
+    content: "{{ nvfd_curve | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: nvfd_curve_file
+
+- name: Put the GPU on the curve
+  ansible.builtin.copy:
+    dest: /etc/nvfd/config.json
+    content: "{{ {'gpu' ~ nvfd_gpu_index: {'mode': 'curve'}} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: nvfd_config_file
+
+# The package restarts a running NVFD when it's upgraded, so started is enough.
+- name: Enable and start NVFD
+  ansible.builtin.systemd_service:
+    name: nvfd.service
+    enabled: true
+    state: started
+  register: nvfd_service
+
+# Nothing so far would show an NVFD that can't go on. systemd calls it started before it has first tried to set the fan, and a
+# running one takes up to 5 s to read a new config. It exits then, and systemd starts it again 5 s later.
+- name: Give NVFD time to set the fan
+  when: >-
+    nvfd_service is changed or github_release_install_needs_install
+    or nvfd_curve_file is changed or nvfd_config_file is changed
+  ansible.builtin.pause:
+    seconds: 12
+
+- name: Check that NVFD stays up
+  vars:
+    # An NVFD that was running is still the same one. For any other, the start began the count of restarts again.
+    expected: >-
+      {{ nvfd_state_before.stdout_lines if 'ActiveState=active' in nvfd_state_before.stdout_lines
+         else ['ActiveState=active', 'NRestarts=0'] }}
+  ansible.builtin.command:
+    cmd: systemctl show nvfd.service --property=ActiveState --property=NRestarts
+  register: nvfd_state
+  changed_when: false
+  failed_when: nvfd_state.stdout_lines | sort != expected | sort
