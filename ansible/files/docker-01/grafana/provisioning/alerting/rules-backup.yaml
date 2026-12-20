@@ -12,12 +12,17 @@
 #   per live guest. PBS prune keeps last-N snapshots regardless of age, so a
 #   deleted VM's group survives forever with a frozen timestamp and alerts
 #   permanently. Hence the join below.
+#   The namespace is the PVE node the guest was on when it was backed up
+#   (pve_storage_add_backup_01_pbs sets it to the node hostname), so a guest
+#   that moves node leaves a frozen group in the old namespace while its vm_id
+#   stays live, and the join alone lets it through. Hence the rule first keeps
+#   only each vm_id's newest group across namespaces.
 # - pve_guest_info (prometheus-pve-exporter): liveness source for that join.
 #   Emitted for lxc/qemu only, from the cluster/resources API, so all three
 #   pve targets return the same cluster-wide list — max by (vm_id) collapses
 #   them. Label id is "{type}/{vmid}", e.g. "qemu/103".
 #   Assumption: every backup group in this datastore is a PVE guest, so every
-#   vm_id is numeric. True as of 2026-08-14 (10 groups, all numeric). If
+#   vm_id is numeric. True as of 2026-10-20 (13 groups, all numeric). If
 #   host-type `proxmox-backup-client` backups are ever added here, their
 #   non-numeric backup-id will match no guest and the join will silence them;
 #   the fix is a third `or` branch selecting {vm_id!~"[0-9]+"}.
@@ -111,17 +116,27 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
+              # `== on (vm_id) group_left () max by (vm_id) (...)` keeps each
+              # vm_id's newest group with its labels intact. A group frozen in a
+              # moved guest's old namespace drops out once the new node backs the
+              # guest up, and still alerts if the new node never does.
               # Second branch is the fail-safe: absent() yields a label-less 1
               # only when pve_guest_info is entirely gone, and `and on ()` then
               # matches every series, so a pve-exporter outage restores the
               # unfiltered behaviour instead of silently disabling this alert.
               # Nothing else here alerts on a dead scrape. The branches are
               # mutually exclusive, so `or` cannot duplicate a series.
-              # The 36h threshold appears in both branches — change both, or the
-              # two paths will disagree about what counts as stale.
+              # The newest-group selector and the 36h threshold appear in both
+              # branches — change both, or the two paths will disagree about
+              # what counts as stale.
               expr: |
                 (
-                  (time() - pbs_snapshot_vm_last_timestamp) > (36 * 3600)
+                  (
+                    time() - (
+                      pbs_snapshot_vm_last_timestamp
+                        == on (vm_id) group_left () max by (vm_id) (pbs_snapshot_vm_last_timestamp)
+                    )
+                  ) > (36 * 3600)
                   and on (vm_id)
                     max by (vm_id) (
                       label_replace(pve_guest_info, "vm_id", "$1", "id", ".*/([0-9]+)$")
@@ -129,7 +144,12 @@ groups:
                 )
                 or
                 (
-                  (time() - pbs_snapshot_vm_last_timestamp) > (36 * 3600)
+                  (
+                    time() - (
+                      pbs_snapshot_vm_last_timestamp
+                        == on (vm_id) group_left () max by (vm_id) (pbs_snapshot_vm_last_timestamp)
+                    )
+                  ) > (36 * 3600)
                   and on () absent(pve_guest_info)
                 )
               instant: true
@@ -144,12 +164,14 @@ groups:
         annotations:
           summary: 'PBS: no recent backup for {{ $labels.vm_name }} ({{ $labels.namespace }})'
           description: |
-            Last snapshot of {{ $labels.vm_name }} (vm_id={{ $labels.vm_id }},
-            datastore={{ $labels.datastore }}, namespace={{ $labels.namespace }})
-            is {{ $value | humanizeDuration }} old. Guests deleted from PVE are
-            filtered out of this alert, so normally this is a live guest whose
-            backup job is failing or was never scheduled — check the PVE backup
-            job for vm_id={{ $labels.vm_id }} on {{ $labels.namespace }}.
+            Newest snapshot of {{ $labels.vm_name }} in any namespace
+            (vm_id={{ $labels.vm_id }}, datastore={{ $labels.datastore }},
+            namespace={{ $labels.namespace }}) is {{ $value | humanizeDuration }}
+            old. Guests deleted from PVE are filtered out of this alert, so
+            normally this is a live guest whose backup job is failing or was
+            never scheduled — check the PVE backup job for vm_id={{ $labels.vm_id }}
+            on the node that hosts it now, which is not {{ $labels.namespace }}
+            if the guest has moved node since this snapshot.
             Exception: if pve-exporter is down the filter fails open and a
             retired guest can appear here, so confirm pve_guest_info has data
             before chasing the backup job.

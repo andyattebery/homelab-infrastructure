@@ -1,0 +1,135 @@
+---
+# Renders docker_compose_podsync's config.toml.j2 into a throwaway directory and parses the result
+# with Python's tomllib. Runs entirely on localhost: no Docker, no host, no vault.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/docker_compose_podsync/tests/inventory \
+#     roles/docker_compose_podsync/tests/test.yml
+#
+# What it is for: the template writes YAML lists and dicts (`filters`, `youtube_dl_args`) into TOML
+# through Jinja. A wrong quote or escape does not fail the deploy -- the file lands, podsync refuses
+# to parse it at start, and every feed goes quiet. Only a real TOML parse settles it.
+#
+# It templates the file directly rather than through import_role: the role is one include_role of
+# docker_compose, whose config-file step restarts the container with `docker ps` and
+# `docker restart`, which need a daemon. The template is the only logic this role adds.
+- name: Test docker_compose_podsync config.toml
+  hosts: localhost
+  gather_facts: false
+
+  # The role's real defaults. Each render sets the REQUIRED ones in its own task vars, which outrank
+  # these: "Play vars_files" sits below "Task vars (for the task only)" in the variable precedence
+  # list.
+  vars_files:
+    - ../defaults/main.yaml
+
+  vars:
+    # One feed per case. The escaped feed's regex carries a double quote, a backslash and an emoji:
+    # each needs escaping in a TOML basic string, and the emoji is the one ASCII-only JSON escaping
+    # gets wrong (a surrogate pair, which TOML rejects).
+    _channel_feed:
+      id: channel-feed
+      url: "https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx"
+      title: "Channel (via Podsync)"
+      filters:
+        min_duration: 2400
+      youtube_dl_args: ["--match-filters", "!was_live"]
+    _escaped_feed:
+      id: escaped-feed
+      url: "https://www.youtube.com/playlist?list=PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      filters:
+        min_duration: 600
+        not_title: '(?i)"live"|\b🔴'
+    _plain_feed:
+      id: plain-feed
+      url: "https://www.youtube.com/playlist?list=PLyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      title: "Plain (via Podsync)"
+    _feeds: "{{ [_channel_feed, _escaped_feed, _plain_feed] }}"
+    _cookie_args: ["--cookies", "/app/cookies.txt"]
+    _parse: >-
+      {{ ansible_playbook_python }} -I -c
+      'import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))))'
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: podsync-tests
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        # ---------- 1. cookies off, the role default ----------
+        - name: Render case 1 -- cookies off
+          vars:
+            podsync_public_url: https://podsync.example.test
+            podsync_youtube_api_key: test-key
+            podsync_feed_id_suffix: testsuffix
+            podsync_feeds: "{{ _feeds }}"
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/../templates/config.toml.j2"
+            dest: "{{ _tmp.path }}/config-1.toml"
+            mode: "0600"
+
+        - name: Parse case 1
+          ansible.builtin.command:
+            cmd: "{{ _parse }} {{ _tmp.path }}/config-1.toml"
+          register: _toml_1
+          changed_when: false
+
+        # Compared against the fixture itself, so "round-trips exactly" is the claim being checked.
+        - name: Case 1 -- filters and yt-dlp args land on the right feeds, intact
+          vars:
+            _f: "{{ (_toml_1.stdout | from_json).feeds }}"
+          ansible.builtin.assert:
+            that:
+              # The case set first: three feeds in, three tables out.
+              - _f | length == 3
+              - _f['channel-feed-testsuffix'].filters == _channel_feed.filters
+              - _f['channel-feed-testsuffix'].youtube_dl_args == _channel_feed.youtube_dl_args
+              # The sub-table after the new lines still belongs to its own feed.
+              - _f['channel-feed-testsuffix'].custom.title == _channel_feed.title
+              - _f['escaped-feed-testsuffix'].filters == _escaped_feed.filters
+              - "'youtube_dl_args' not in _f['escaped-feed-testsuffix']"
+              - "'filters' not in _f['plain-feed-testsuffix']"
+              - "'youtube_dl_args' not in _f['plain-feed-testsuffix']"
+              - _f['plain-feed-testsuffix'].custom.title == _plain_feed.title
+            success_msg: "{{ _f | to_json }}"
+
+        # ---------- 2. cookies on ----------
+        - name: Render case 2 -- cookies on
+          vars:
+            podsync_public_url: https://podsync.example.test
+            podsync_youtube_api_key: test-key
+            podsync_feed_id_suffix: testsuffix
+            podsync_feeds: "{{ _feeds }}"
+            podsync_cookies_file_path: cookies.txt
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/../templates/config.toml.j2"
+            dest: "{{ _tmp.path }}/config-2.toml"
+            mode: "0600"
+
+        - name: Parse case 2
+          ansible.builtin.command:
+            cmd: "{{ _parse }} {{ _tmp.path }}/config-2.toml"
+          register: _toml_2
+          changed_when: false
+
+        - name: Case 2 -- the cookies argument comes first, then the feed's own
+          vars:
+            _f: "{{ (_toml_2.stdout | from_json).feeds }}"
+          ansible.builtin.assert:
+            that:
+              - _f | length == 3
+              - _f['channel-feed-testsuffix'].youtube_dl_args
+                == _cookie_args + _channel_feed.youtube_dl_args
+              - _f['escaped-feed-testsuffix'].youtube_dl_args == _cookie_args
+              - _f['plain-feed-testsuffix'].youtube_dl_args == _cookie_args
+            success_msg: "{{ _f | to_json }}"
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

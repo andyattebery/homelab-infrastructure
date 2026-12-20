@@ -29,7 +29,17 @@ Required:
   already-subscribed URL 404s.
 - `podsync_feeds` — list of feeds. Per item: `id` (required, `[a-z0-9-]`), `url` (required), and
   optionally `title`, `page_size`, `update_period`, `keep_last` to override the role defaults for
-  that one feed. An empty list makes podsync refuse to start — it rejects a config with no feeds.
+  that one feed, plus `filters` and `youtube_dl_args`. An empty list makes podsync refuse to
+  start — it rejects a config with no feeds.
+  - `filters` — podsync's episode filters for that feed, as a dict: `min_duration` /
+    `max_duration` in seconds, `min_age` / `max_age` in days, `title` / `not_title` /
+    `description` / `not_description` as Go regexes. Rendered as one inline TOML table, each
+    value through `to_json`. Absent means nothing is filtered. Podsync parses its config
+    non-strictly, so a misspelled key is dropped without an error and that filter silently stops
+    applying — on a channel feed, every upload then downloads.
+  - `youtube_dl_args` — extra yt-dlp arguments for that feed's downloads, as a list. Rendered
+    after `--cookies /app/cookies.txt` when cookies are on; podsync places them before
+    `--output` and the video URL. A bad option fails every download for that feed.
 
 Optional, all with defaults in `defaults/main.yaml`:
 
@@ -44,9 +54,10 @@ Optional, all with defaults in `defaults/main.yaml`:
 - `podsync_update_period` — default `"6h"`. Weekly shows do not need faster; lowering it spends
   API quota for nothing, and raising it past a week risks missing an episode if `page_size` is
   small.
-- `podsync_page_size` — default `10`. Episodes queried per update. Set below the show's release
-  rate over one `update_period` and episodes are missed entirely. Set well above `keep_last` and
-  podsync downloads episodes only to prune them.
+- `podsync_page_size` — default `10`. Items queried per update: playlist entries, or for a
+  channel feed its uploads of every kind, counted before `filters` apply. Set below the source's
+  posting rate over one `update_period` and items are missed entirely. Set well above
+  `keep_last` and podsync downloads episodes only to prune them.
 - `podsync_keep_last` — default `10`. Episodes retained on disk per feed, newest first. Budget
   roughly 58 MB per hour of audio at YouTube's AAC bitrate.
 - `podsync_youtube_dl_format` / `podsync_extension` — default `bestaudio[ext=m4a]` / `m4a`. See
@@ -74,6 +85,12 @@ podsync_feeds:
   - id: full-nerd
     url: "https://www.youtube.com/playlist?list=PLiZwoK8DQiwyP-kiDdsO3PD2_dmEkVKeT"
     title: "The Full Nerd (via Podsync)"
+  - id: nerd-nest
+    url: "https://www.youtube.com/channel/UCiC38Llz5e3qR6EaQAGlWvw"
+    title: "The Nerd Nest (via Podsync)"
+    filters:
+      min_duration: 2400
+    youtube_dl_args: ["--match-filters", "!was_live"]
 ```
 
 ## Downloads must not originate from a datacenter
@@ -93,7 +110,8 @@ ffmpeg were all current.
 
 Hence the residential-host requirement. `podsync_cookies_file_path` exists as a fallback if the
 home IP is ever flagged too: put a Netscape-format `cookies.txt` on the host and point the
-variable at it, and every feed gains `youtube_dl_args = ["--cookies", "/app/cookies.txt"]`.
+variable at it, and every feed's `youtube_dl_args` starts with `--cookies /app/cookies.txt`,
+ahead of any arguments the feed sets itself.
 Use a secondary Google account if you ever need it — yt-dlp's own docs warn the account can be
 banned — and expect to refresh it.
 
@@ -174,12 +192,39 @@ alternative, `format = "audio"`, makes podsync pass `--extract-audio --audio-for
 re-encodes every episode with ffmpeg on the deploying host. For multi-hour talk shows that is a
 lot of CPU for a quality loss.
 
-## Playlists, not channels
+## Channel or playlist
 
-Prefer a playlist URL over a channel URL when a channel carries more than one show, or posts
-clips and shorts alongside full episodes — a channel URL resolves to its uploads playlist and
-takes everything. The cost is that a playlist is maintained by hand: if a show stops adding new
-uploads to it, the feed goes quiet with no error.
+A channel URL reads the channel's uploads playlist: everything it posts, including Shorts and
+live streams once they have ended. A playlist URL reads only what the publisher puts in that
+playlist, by hand, one upload at a time. When they forget one, the feed never sees it, and
+nothing reports it.
+
+Use a channel URL with `filters` when length alone separates the show from everything else on
+the channel. Use a playlist when it does not — a channel that carries several long shows, say.
+
+- Give the channel by ID, `https://www.youtube.com/channel/<UC… id>`. A `/@handle` URL works,
+  but podsync resolves it on every update with a YouTube search for the handle text and takes
+  the first channel result: 105 quota units instead of 5, and the first result is not guaranteed
+  to be the right channel.
+- Podsync skips a video while it is upcoming or live, then takes it as an ordinary upload once
+  it ends, so a finished stream long enough to pass `min_duration` downloads like an episode.
+  Podsync's own `filters` cannot tell the two apart: it fetches only each video's `snippet` and
+  `contentDetails`, and `liveBroadcastContent` reads `none` once a broadcast is over. yt-dlp can
+  — its `was_live` comes from YouTube's own live flag — so a feed that should skip streams sets
+  `youtube_dl_args: ["--match-filters", "!was_live"]`. The filter fails open: a video whose flag
+  yt-dlp cannot read still downloads.
+- That skip is not free. yt-dlp rejects the stream without an error and without a file, so
+  podsync records a failed download and retries it on every update until the stream drops out of
+  the newest `page_size` uploads. Each try takes one of that update's download slots and logs one
+  info line, `! downloading episode …`. And if a show starts publishing its episodes as streams,
+  the filter skips every one of them, silently.
+- An upload that podsync's `filters` reject stays in its database, undownloaded, until it drops
+  out of the newest `page_size` uploads, and is then removed. It takes neither a download slot
+  nor a `keep_last` place.
+- Moving an existing feed between a playlist and a channel under the same `id` keeps every
+  subscriber URL. Episodes are keyed by video ID and existing records are never rewritten, so
+  nothing already downloaded is fetched again. The artwork does change: a playlist feed uses the
+  playlist's thumbnail, a channel feed the channel's avatar.
 
 Podsync's `playlist_sort` defaults to `asc`, which reads from the start of the playlist. Verify
 which end a given playlist appends to before trusting it — fetch
@@ -199,3 +244,12 @@ It is deployed mode `0600`. The container runs as root — the image sets no `US
 still read a file owned by the deploying user. Do not add a `user:` to the compose file without
 also fixing the mode and pre-creating the data and db directories, which Docker otherwise creates
 as root.
+
+## Tests
+
+`tests/test.yml` renders this role's `config.toml.j2` into a throwaway directory and parses it with
+Python's `tomllib` — localhost only, no Docker, no host. It covers what the template's loops write
+into TOML: `filters` with an integer and with a regex that needs escaping, `youtube_dl_args` with
+and without cookies, and a feed with neither. It templates the file directly rather than through
+`import_role`, because the role's config-file step restarts the container with `docker ps` and
+`docker restart`, which need a daemon. See `ansible/tests/README.md` for the invocation.

@@ -395,18 +395,25 @@ podsync_feed_id_suffix: "{{ vault_podsync_feed_id_suffix }}"
 # name, not the host's. Must match podsync_tsdproxy_name or every enclosure link 404s.
 podsync_public_url: "https://podsync.{{ tailscale_tailnet }}"
 podsync_feeds:
-  # Playlists, not channels: The Full Nerd Network channel carries three shows plus clips, and
-  # NerdNest keeps its clips on a separate channel. Both playlists are newest-first, which is
-  # what podsync's default playlist_sort = "asc" expects.
+  # Playlists for these two: the Full Nerd Network channel carries three shows plus clips. Both
+  # playlists are newest-first, which is what podsync's default playlist_sort = "asc" expects.
   - id: full-nerd
     url: "https://www.youtube.com/playlist?list=PLiZwoK8DQiwyP-kiDdsO3PD2_dmEkVKeT"
     title: "The Full Nerd (via Podsync)"
   - id: expedition-handheld
     url: "https://www.youtube.com/playlist?list=PLiZwoK8DQiwxlyjIfjtwxxPwmhrLyTDXT"
     title: "Expedition: Handheld (via Podsync)"
+  # The NerdNest channel's uploads, not its podcast playlist: the publisher adds episodes to that
+  # by hand and has missed one. In the newest 100 of each, non-episode uploads ran at most 32:44
+  # and episodes at least 51:13; 40 minutes sits nearer the short end because a dropped episode
+  # costs more than an extra video. Finished live streams run as long as episodes, so yt-dlp
+  # skips them by YouTube's own live flag.
   - id: nerd-nest
-    url: "https://www.youtube.com/playlist?list=PLly4JWEWaZCpkvpv3BLgOpqJ-Xki455HU"
+    url: "https://www.youtube.com/channel/UCiC38Llz5e3qR6EaQAGlWvw"
     title: "The Nerd Nest (via Podsync)"
+    filters:
+      min_duration: 2400
+    youtube_dl_args: ["--match-filters", "!was_live"]
   # The WVFRM Podcast channel posts Shorts alongside episodes; this is its "Waveform Podcast"
   # playlist, newest-first.
   - id: waveform
@@ -428,6 +435,12 @@ storage_media_data_disks:
   - data01
   - data02
   - data03
+  - data04
+  - data05
+  - data06
+  - data07
   - data08
+  - data09
+  - data10
   - data11
   - data12

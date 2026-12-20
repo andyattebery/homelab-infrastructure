@@ -30,8 +30,14 @@ timeout = {{ podsync_downloader_timeout }}
   custom_format = { youtube_dl_format = "{{ podsync_youtube_dl_format }}", extension = "{{ podsync_extension }}" }
   clean = { keep_last = {{ feed.keep_last | default(podsync_keep_last) }} }
   private_feed = true
-{% if podsync_cookies_file_path %}
-  youtube_dl_args = ["--cookies", "/app/cookies.txt"]
+{# to_json writes TOML-valid ints, strings and string arrays. ensure_ascii=False because ASCII
+   escaping turns an emoji into a surrogate pair, which TOML rejects. #}
+{% set ytdl_args = (['--cookies', '/app/cookies.txt'] if podsync_cookies_file_path else []) + (feed.youtube_dl_args | default([])) %}
+{% if ytdl_args %}
+  youtube_dl_args = {{ ytdl_args | to_json(ensure_ascii=False) }}
+{% endif %}
+{% if feed.filters is defined %}
+  filters = { {% for key, value in feed.filters | dictsort %}{{ key }} = {{ value | to_json(ensure_ascii=False) }}{% if not loop.last %}, {% endif %}{% endfor %} }
 {% endif %}
 {% if feed.title is defined %}
 
