@@ -106,10 +106,12 @@
     # On this VM that would be an ARC larger than every container's peak combined, with no swap
     # to absorb the collision.
     #
-    # Sized against 104 GiB of RAM (2026-11-15). Strata took 59 GiB once loaded (measured), and its conversation cache can
-    # add up to 8 GiB more. Everything else, the ARC included, peaked at 22.8 GiB, the lowest MemAvailable Prometheus
-    # held over ~15 days. That leaves ~14 GiB. cgroup memory.peak does not size anything here: it counts page cache, and
-    # Plex alone reached 45 GiB of it.
+    # Sized against the 102 GiB this VM sees of its 104 (2026-12-11). Strata takes ~62 GiB once loaded: 59 measured with
+    # Qwen3.8 at 128K, 1.6 more at 256K, and ~1 for its picture reader. Its conversation cache can add 13 GiB, a size
+    # Strata 0.2.29 takes from the free RAM. Everything else, the ARC included, peaked at 22.8 GiB, the lowest
+    # MemAvailable Prometheus held over ~15 days of November. That leaves ~5 GiB, and Strata caches no conversation that
+    # would leave less than 2.5 GiB free.
+    # cgroup memory.peak does not size anything here: it counts page cache, and Plex alone reached 45 GiB of it.
     - role: zfs_conf
       tags: zfs
       vars:
@@ -125,15 +127,51 @@
       vars:
         nvidia_driver_branch: "595"
     - role: nvidia_container_toolkit
+    # Runs the A4000's fan on the curve in host_vars/media-01. The card's own curve stays at 85-86% at 93 °C, while the driver
+    # slows the clocks to get back to its 90 °C target (hardware/nas-host-01.md).
+    - role: nvfd
+      tags: nvfd
     - role: power_saving
       vars:
         power_saving_configure_cpu: false
+    # The Arc B580 (8086:e20b) keeps its display probed, xe's default. That loads the display microcontroller firmware
+    # (DMC) and lets the unused display engine reach its low-power states. probe_display=0 skipped all of it and cost
+    # ~30 W at the wall, asleep or awake (hardware/nas-host-01.md, PCIE3). This entry now only keeps the option out: an
+    # empty kernel_module_params leaves /etc/modprobe.d/xe.conf without it.
+    - role: kernel_module
+      vars:
+        kernel_module_name: xe
+        kernel_module_params: ""
+      tags: b580-display
+    # The B580 stays out of run-time suspend. In this VM the sleeping card sits in D3hot (the host reads it so), which
+    # measured no saving at the wall with the display probed, and each suspend or resume freezes QEMU for ~380 ms
+    # (hardware/nas-host-01.md, PCIE3). xe allows run-time PM while it probes (xe_pm.c, xe_pm_runtime_init), after
+    # the device's add event, so the rule is not limited to add: it applies again on bind. The trigger applies it to
+    # the card already present.
+    - role: udev_rule
+      vars:
+        udev_rule_name: 90-b580-runtime-pm-on
+        udev_rule_content: >-
+          ACTION!="remove", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0xe20b", ATTR{power/control}="on"
+        udev_rule_trigger: true
+        udev_rule_trigger_subsystem: pci
+      tags: b580-pm
     - role: beszel_agent
+      tags: beszel_agent
+    # Also included by configure_server above. Listed here so `--tags node_exporter` reaches it on its own.
+    - role: prometheus.prometheus.node_exporter
+      tags: node_exporter
     - role: docker_compose_traefik
       vars:
         docker_compose_traefik_enable_dashboard: true
         docker_compose_traefik_enable_host_network: true
       tags: traefik
+    # Gives each container labelled tsdproxy.enable its own Tailscale device at
+    # <tsdproxy.name>.<tailnet>.ts.net — jellyfin, in files/media-01/docker-compose-media.yml.
+    # Must precede the `media` docker_compose entry: that stack joins the `tsdproxy` network this
+    # one creates, as external, and `up` fails if it does not exist yet.
+    - role: docker_compose_tsdproxy
+      tags: tsdproxy
     - docker_compose_dashboard_services_manager_provider
     - docker_compose_diun
     - role: docker_compose_immich
@@ -141,18 +179,18 @@
         immich_only_machine_learning: true
         immich_machine_learning_hwaccel: cuda
         immich_machine_learning_model_cache_directory: "{{ (docker_compose_dst_data_directory_path, 'immich/model_cache') | path_join }}"
-    # - role: docker_compose_obico
-    #   vars:
-    #     obico_only_machine_learning: true
-    #     obico_machine_learning_cuda: true
-    #     docker_compose_envs:
-    #       OBICO_ML_API_TOKEN: "{{ obico_ml_api_token }}"
+    - role: docker_compose_obico
+      vars:
+        obico_only_machine_learning: true
+        obico_machine_learning_cuda: true
+        docker_compose_envs:
+          OBICO_ML_API_TOKEN: "{{ obico_ml_api_token }}"
+      tags: obico
     - role: docker_compose
       vars:
         docker_compose_src_file_path: files/media-01/docker-compose-ai.yml
     # Speech-to-text for Home Assistant's Assist pipeline, over the Wyoming TCP protocol
-    # on 10300. Here rather than jetson-01, whose own Wyoming stack is untouched: that one
-    # runs a locally-built aarch64 Tegra image, and this one is published linux/amd64 only.
+    # on 10300.
     - role: docker_compose_wyoming_faster_whisper
       vars:
         wyoming_faster_whisper_model: turbo
@@ -163,23 +201,70 @@
         wyoming_faster_whisper_extra_params: >-
           --compute-type int8_float16 --language en --beam-size 5 --vad-filter
       tags: whisper
-    # Strata, the model server behind Hermes Agent: Qwen3.8-Flash-Next IQ3_S at 128K context, at strata.<domain_name>
-    # through Traefik. The host choice, sizing and context length are argued in research/strata-host/README.md.
+    # Strata, the model server behind Hermes Agent, at strata.<domain_name> through Traefik. The host choice, sizing and
+    # context length are argued in research/strata-host/README.md, and Qwen4 in research/strata-host/qwen4.md.
+    #
+    # The model is chosen on this host with strata-model, not here (role README, "Changing the model"): `strata-model
+    # qwen3.8` or `strata-model qwen4`. The figures below and the settings in vars are for Qwen3.8-Flash-Next IQ3_S, the
+    # model it ran when they were measured. Every same-layout IQ3_S variant has the same footprint
+    # (research/strata-host/iq3_s-variants.md). Qwen4 UD-Q4_K_XL takes less RAM, ~33 GB with its 1M window, and ~64 GB
+    # of disk. Two limits for others:
+    # - RAM: Flash-Next's Unsloth UD-Q5_K_XL and larger need ~108-136 GB to keep every expert in RAM, more than this
+    #   VM's ~104 GiB, so they would read experts from the SSD, which upstream calls "much slower".
+    # - Disk: downloads land on the data pool, a zvol on nas-host-01's local-zfs_pve-optane-01 with autotrim off. An
+    #   IQ3_S variant is ~84 GB, Unsloth's Q8_0 188 GB. Deleting one frees the pool but not the host until a trim.
     #
     # It takes the whole A4000: ~5 GB for dense weights and buffers, ~1 GB for the MTP draft layer, and an expert cache in
     # the rest. The card's other workloads are stopped while it runs, and nothing here reserves VRAM for them.
     #
-    # RAM: 50.3 GB of experts page-locked, 1.55 GiB of KV at 128K and a conversation cache of up to 8 GiB. That measured
-    # 59 GiB once loaded, and can reach ~66 GB when the cache fills. The ARC note above has the VM's budget.
+    # RAM: 50.3 GB of experts page-locked, 3.1 GiB of KV at 256K, ~1 GiB for the picture reader and a conversation cache
+    # of up to 13 GiB. That is ~62 GiB once loaded, and ~75 GiB when the cache is full. The ARC note above has the VM's
+    # budget.
     #
     # ple-io=direct pins the 28.8 GB n-gram table on the SSD. Unpinned, setup moves it into RAM once MemTotal reaches
     # ~107 GiB, and the engine has its own rule for the same. The image tag floats, so either rule can change in a release.
     - role: docker_compose_strata
       vars:
-        strata_model: IQ3_S
+        # The window of a model picked by size or path. The two named below have their own.
         strata_context: 128k
+        # The models `strata-model <name>` switches between on this host (role README, "Names"), each with the longest
+        # window it was trained for: 256K and 1M (research/strata-host/). qwen3.8 keeps Strata's first preset, docker,
+        # which playbook-media-01-strata-bench.yaml reads. qwen4 names its draft layer, so that Strata fetches it if the
+        # first start didn't (role README, "Drafters").
+        strata_models:
+          qwen3.8: "--preset docker --family qwen --context 256k IQ3_S"
+          qwen4: "--family qwen4-35b-a3b --context 1048576 --drafting mtp UD-Q4_K_XL"
         strata_set: "ple-io=direct"
+        # Pictures, for every model, read on the CPU: ~1 GiB of RAM and nothing on the card, a few seconds and up to 300
+        # tokens a picture. The GPU reader would slow text ~2% for good (role README). Hermes sends pictures on the
+        # strength of this: hermes_agent_model_supports_vision below.
+        strata_vision: cpu
+        # 12 CPU expert-pool workers on guest CPUs 1-12 instead of the engine's 22. The faster pool lets PcieAuto copy
+        # fewer missed experts over the A4000's x8 link: decode windows measured 10-14% shorter at about half the CPU.
+        # That needs PcieAuto on: no --pcie-frac, no strata_parallel above 1 (role README, "The CPU pool and the PCIe share").
+        strata_pool_cores: "1-12"
+        # Every model also answers to "strata", which Hermes sends below, so a strata-model switch doesn't break it.
+        strata_aliases: [strata]
       tags: strata
+    # Hermes Agent, a personal assistant on Strata above, at hermes.<domain_name> behind a username and password. Fenced
+    # from the LAN: it sits on a Docker network with no route out, and its only exit is a Squid proxy that refuses
+    # private addresses except Strata and SearXNG. The SearXNG exception reaches everything docker-01's Traefik serves,
+    # accepted to keep search self-hosted. The role's 4 GB / 2 CPU limit matters here: Strata's 59 GB is the largest
+    # process on this VM, so the kernel's OOM killer would otherwise pick it, and its decode uses the same 24 vCPUs.
+    # Design and decisions: research/hermes-agent/README.md.
+    - role: docker_compose_hermes_agent
+      vars:
+        # Strata's alias (strata_aliases above). It answers for whichever model strata-model loads, where a model's own
+        # id gets 404 model_not_found once another model is loaded.
+        hermes_agent_model: strata
+        hermes_agent_model_base_url: http://strata:8080/v1
+        hermes_agent_model_api_key: "{{ strata_api_key }}"
+        # No window here: Hermes takes it from Strata at each new chat, so it follows strata-model.
+        # Pictures go to Strata as they are, which needs strata_vision above: without it, every message with a picture
+        # fails.
+        hermes_agent_model_supports_vision: true
+        hermes_agent_searxng_url: "https://searxng.{{ domain_name }}"
+      tags: hermes
     # Retrieval layer in front of llama-swap on htpc-01. Lives here rather than
     # docker-01 for the A4000: a GPU turns on multipass indexing, which indexes at two
     # chunk granularities and is the retrieval-quality lever this deployment is about.

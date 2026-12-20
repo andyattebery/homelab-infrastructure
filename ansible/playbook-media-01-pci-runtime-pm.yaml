@@ -1,0 +1,50 @@
+---
+# A runtime switch for the run-time power management of one kind of PCI function in media-01, for a timed test
+# (tasks/2026-12-08-strata-speed.md): power/control of every function with this vendor:device ID is set to `on` or `auto`.
+# The kernel's ABI (Documentation/ABI/testing/sysfs-devices-power, v7.0): "on" prevents the driver "from power managing the
+# device at run time. Doing that while the device is suspended causes it to be woken up"; "auto" is the default, where the
+# device "may be subject to automatic power management, depending on their drivers".
+# Nothing persists: a reboot, or the driver binding again, gives back the default.
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-media-01-pci-runtime-pm.yaml -e pci_id=8086:e20b -e pci_pm_control=on
+#   .venv/bin/ansible-playbook playbook-media-01-pci-runtime-pm.yaml -e pci_id=8086:e20b -e pci_pm_control=auto
+# 8086:e20b is the Arc B580's GPU function (hardware/nas-host-01.md, PCIE3). It prints how many functions have the ID and how
+# many it changed; an ID no function has fails without changing anything.
+- name: PCI runtime PM switch
+  hosts: media-01
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Assert the switch
+      ansible.builtin.assert:
+        that:
+          - pci_id | default('') is match('^[0-9a-f]{4}:[0-9a-f]{4}$')
+          - pci_pm_control | default('') in ['on', 'auto']
+        fail_msg: Pass -e pci_id=8086:e20b (vendor:device, lowercase hex) and -e pci_pm_control=on or auto.
+        quiet: true
+
+    - name: Set power/control on every function with the ID
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          vendor=0x{{ pci_id.split(':')[0] }}
+          device=0x{{ pci_id.split(':')[1] }}
+          n=0
+          changed=0
+          for d in /sys/bus/pci/devices/*; do
+            [ "$(cat "$d/vendor")" = "$vendor" ] && [ "$(cat "$d/device")" = "$device" ] || continue
+            n=$((n + 1))
+            if [ "$(cat "$d/power/control")" != {{ pci_pm_control | quote }} ]; then
+              echo {{ pci_pm_control | quote }} > "$d/power/control"
+              changed=$((changed + 1))
+            fi
+          done
+          [ "$n" -gt 0 ] || { echo "no PCI function {{ pci_id }}"; exit 1; }
+          echo "functions $n changed $changed control {{ pci_pm_control }}"
+      register: pci_pm_set
+      changed_when: pci_pm_set.stdout is not search('changed 0 ')
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ pci_pm_set.stdout }}"

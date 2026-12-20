@@ -53,3 +53,25 @@ docker_compose_tdarr_hardlink_disks: "{{ storage_media_data_disks }}"
 # fills it from 1Password into the encrypted vault.yaml next to this file. Letters and digits only: the role writes it
 # into the shared .env unquoted, and asserts the character set before anything is written.
 strata_api_key: "{{ vault_strata_api_key }}"
+
+# Hermes Agent's Webapp sign-in. scripts/vault-populate-from-op.sh fills them from 1Password into the encrypted vault.yaml
+# next to this file. Letters and digits only: docker_compose_hermes_agent writes them into the shared .env unquoted, and
+# asserts the character sets and lengths before anything is written.
+hermes_agent_sign_in_username: "{{ vault_hermes_agent_sign_in_username }}"
+hermes_agent_sign_in_password: "{{ vault_hermes_agent_sign_in_password }}"
+hermes_agent_sign_in_secret: "{{ vault_hermes_agent_sign_in_secret }}"
+
+# This system's own hub token, not the universal one in group_vars/all. Its hub entry was added for SSH, and its own
+# token lets the agent take that entry over, with its history, rather than register a second system
+# (roles/beszel_agent/README.md). scripts/vault-populate-from-op.sh fills it from 1Password into the encrypted
+# vault.yaml next to this file.
+beszel_token: "{{ vault_beszel_media_01_token }}"
+
+# The RTX A4000's fan, in °C and %: straight lines between the points. It's the only NVIDIA GPU in this VM, so its index is 0.
+# 100% has to come well before the driver's 90 °C target. On the card's own curve a Strata load took it from 75 to 90 °C in
+# about 30 s, and the fan needs up to 15 s to follow. With these points Strata's benches, under three minutes each, peak at
+# 80-86 °C (hardware/nas-host-01.md). tests/nvfd checks this curve, so a change here needs new numbers there.
+nvfd_gpu_index: 0
+nvfd_curve:
+  50: 30
+  75: 100

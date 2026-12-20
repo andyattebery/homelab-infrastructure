@@ -1,0 +1,112 @@
+---
+# Who wakes a PCI function in media-01 (tasks/2026-12-08-strata-speed.md, "find the waker"): the run-time PM trace events
+# of that one function, for trace_seconds, in a trace instance of their own, then a summary of who resumed it.
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-media-01-pci-rpm-trace.yaml -e pci_id=8086:e20b -e trace_seconds=15
+# 8086:e20b is the Arc B580's GPU function (hardware/nas-host-01.md, PCIE3).
+# The kernel (v7.0): include/trace/events/rpm.h defines rpm_status (each status change, RPM_RESUMING among them) and
+# rpm_resume / rpm_suspend (each call, with its flags), all with the device's name. An asynchronous request is an
+# rpm_resume call with RPM_ASYNC in the requester's own context before a kworker does the work, so the task on the
+# rpm_resume calls names the waker. An instance has its own buffer and events but shares trace_options with every other
+# buffer (Documentation/trace/ftrace.rst), so no option is set. The instance is removed at the end, whatever happens.
+# Nothing persists.
+#   -e '{"trace_workqueue": true}' also records workqueue/workqueue_execute_start (every work item, unfiltered), so a
+#   resume made by a kworker is named by the work function that kworker ran just before it.
+- name: PCI run-time PM trace
+  hosts: media-01
+  become: true
+  gather_facts: false
+  vars:
+    trace_instance: strata-pci-rpm
+  tasks:
+    - name: Assert the switch
+      ansible.builtin.assert:
+        that:
+          - pci_id | default('') is match('^[0-9a-f]{4}:[0-9a-f]{4}$')
+          - trace_seconds | default('') | string is match('^[0-9]+$')
+          - trace_seconds | int >= 1 and trace_seconds | int <= 120
+          - trace_workqueue | default(false) is boolean
+        fail_msg: >-
+          Pass -e pci_id=8086:e20b (vendor:device, lowercase hex) and -e trace_seconds=1..120; trace_workqueue is a
+          JSON boolean.
+        quiet: true
+
+    - name: Trace the function's run-time PM events
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          T=/sys/kernel/tracing
+          [ -d "$T/events/rpm" ] || { echo "no rpm trace events under $T"; exit 1; }
+          I="$T/instances/{{ trace_instance }}"
+          dev=""
+          n=0
+          for d in /sys/bus/pci/devices/*; do
+            [ "$(cat "$d/vendor")" = 0x{{ pci_id.split(':')[0] }} ] && [ "$(cat "$d/device")" = 0x{{ pci_id.split(':')[1] }} ] || continue
+            dev=$(basename "$d")
+            n=$((n + 1))
+          done
+          [ "$n" = 1 ] || { echo "expected one PCI function {{ pci_id }}, found $n"; exit 1; }
+          [ ! -e "$I" ] || { echo "$I exists: another trace is running, or one was left behind"; exit 1; }
+          cleanup() { rmdir "$I" 2>/dev/null || true; }
+          trap cleanup EXIT
+          mkdir "$I"
+          for e in rpm_status rpm_resume rpm_suspend; do
+            echo "name == \"$dev\"" > "$I/events/rpm/$e/filter"
+            echo 1 > "$I/events/rpm/$e/enable"
+          done
+          {% if trace_workqueue | default(false) %}
+          echo 1 > "$I/events/workqueue/workqueue_execute_start/enable"
+          {% endif %}
+          echo "traced $dev for {{ trace_seconds }} s, control $(cat "/sys/bus/pci/devices/$dev/power/control")"
+          sleep {{ trace_seconds }}
+          echo 0 > "$I/tracing_on"
+          for e in rpm_status rpm_resume rpm_suspend; do echo 0 > "$I/events/rpm/$e/enable"; done
+          echo 0 > "$I/events/workqueue/workqueue_execute_start/enable"
+          { grep -v '^#' "$I/trace" || true; } | awk '
+            {
+              # "<task>-<pid> [cpu] <flags> <seconds>: <event>: ...": a task name may hold spaces and colons
+              if (!match($0, / +\[[0-9]+\] /)) next
+              task = substr($0, 1, RSTART - 1); sub(/^ +/, "", task)
+              t = -1
+              for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+:$/) { t = substr($i, 1, length($i) - 1) + 0; break }
+              if (t < 0) next
+              if (t0 == 0) t0 = t
+              if ($0 ~ / workqueue_execute_start: /) {
+                fn = $0; sub(/.*function /, "", fn); lastfn[task] = fn
+                next
+              }
+              if ($0 ~ / rpm_status: /) {
+                st = $0; sub(/.*status=/, "", st); status[st]++
+                if (st == "RPM_RESUMING") {
+                  nres++
+                  wf = (lastcall in lastfn) ? lastfn[lastcall] : "-"
+                  if (nres <= 12) printf "  resume %2d at %.3f s: status by %s; the last rpm_resume call before it by %s (%s); the last async request by %s; the work function that caller ran last %s\n", nres, t - t0, task, lastcall, lastflags, (lastasync == "" ? "none" : lastasync), wf
+                  workfn[wf]++
+                  waker[lastcall]++
+                  if (lastasync != "") asker[lastasync]++
+                  lastasync = ""
+                }
+              } else if ($0 ~ / rpm_resume: /) {
+                fl = $0; sub(/.* flags-/, "", fl); sub(/ .*/, "", fl)
+                calls[task]++; lastcall = task; lastflags = "flags-" fl
+                if (fl ~ /[13579bdf]$/) lastasync = task   # RPM_ASYNC (0x01): a request another context carries out
+              } else if ($0 ~ / rpm_suspend: /) {
+                scalls[task]++
+              }
+            }
+            END {
+              if (NR == 0) print "no run-time PM events for this function"
+              for (s in status) printf "status %s: %d\n", s, status[s]
+              for (w in waker) printf "resumes whose last rpm_resume call came from %s: %d\n", w, waker[w]
+              for (w in asker) printf "resumes whose last async request came from %s: %d\n", w, asker[w]
+              for (w in workfn) printf "resumes whose caller last ran work function %s: %d\n", w, workfn[w]
+              for (c in calls) printf "rpm_resume calls by %s: %d\n", c, calls[c]
+              for (c in scalls) printf "rpm_suspend calls by %s: %d\n", c, scalls[c]
+            }'
+      register: rpm_trace
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ rpm_trace.stdout_lines }}"

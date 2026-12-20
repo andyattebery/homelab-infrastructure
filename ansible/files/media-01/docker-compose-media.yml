@@ -22,6 +22,7 @@ services:
     restart: unless-stopped
     networks:
       - traefik
+      - tsdproxy
     ports:
       - "7359:7359/udp"
       - "1900:1900/udp"
@@ -75,6 +76,11 @@ services:
       - traefik.enable=true
       - traefik.http.routers.jellyfin.rule=Host(`jellyfin.$DOMAIN_NAME`)
       - traefik.http.services.jellyfin.loadbalancer.server.port=8096
+      # Its own Tailscale device, jellyfin.<tailnet>.ts.net, reachable from the tailnet only.
+      # Adding `, tailscale_funnel` to the port would publish it to the internet.
+      - tsdproxy.enable=true
+      - tsdproxy.name=jellyfin
+      - "tsdproxy.port.1=443/https:8096/http"
   plex:
     image: ghcr.io/linuxserver/plex:latest
     container_name: plex
@@ -122,6 +128,9 @@ services:
 networks:
   traefik:
     name: traefik
+    external: true
+  tsdproxy:
+    name: tsdproxy
     external: true
 
 volumes:

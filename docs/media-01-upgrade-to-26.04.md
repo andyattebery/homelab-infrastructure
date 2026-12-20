@@ -14,8 +14,8 @@
 > - **`dkms` (step 3a) was fixed after the upgrade, not during it.** resolute's `3.2.2-1ubuntu1`
 >   loses to the installed epoch `1:3.4.1`, so the upgrade left it in place.
 > - **The rollback held was `qm snapshot 201 pre-26-04` of both disks, not a PBS restore.** A
->   rollback to it reverts the `data` pool on `scsi1` as well as root, so used now it would discard
->   every pool write since 2026-08-29.
+>   rollback to it would have reverted the `data` pool on `scsi1` as well as root, discarding every
+>   pool write since 2026-08-29. It was deleted on 2026-12-10, so there is no rollback any more.
 >
 > Written as research on 2026-08-22. Corrections since are marked **UPDATE 2026-08-23** in place
 > rather than rewritten away, because what was found on 2026-08-22 is the reason the apt-source
