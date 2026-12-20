@@ -21,6 +21,8 @@ the hosts whose playbooks call it directly.
   token (hub `/settings/tokens`), which lets an agent the hub doesn't know register itself.
   - With a wrong token the WebSocket registration fails, and the host shows in the hub only if the hub
     reaches it over SSH.
+  - Set in `host_vars` to a system's own token, it keeps that system's hub entry when the host moves
+    from SSH to WebSocket (see Traps).
 - **`beszel_key`**: the hub's public key, which the agent authenticates the hub with.
   - With a wrong key the agent rejects the hub.
 
@@ -39,8 +41,17 @@ the hosts whose playbooks call it directly.
   - A mount point works whatever the device is called on each host.
   - Empty, the agent shows only the root disk it finds itself. Btrfs filesystems and ZFS pools show
     regardless, as storage pools (agent 0.21.1: `agent/storage_pool.go`, `agent/btrfs/`), so a host
-    whose disks are all btrfs or ZFS needs no entry here. Any other filesystem, ext4 or XFS for
-    example, shows only when listed.
+    whose disks are all btrfs or ZFS needs no entry here. ZFS also needs the agent to be able to open
+    `/dev/zfs` (see Traps). Any other filesystem, ext4 or XFS for example, shows only when listed.
+- **`beszel_agent_extra_env`** (default `{}`): more agent settings, as environment variables
+  (beszel.dev/guide/environment-variables). Each entry becomes an `Environment=` line in the unit.
+  - The unit is world-readable, so nothing secret goes here.
+  - Quote every value. An unquoted `true` renders as `True`, and the agent's switches compare against the
+    string `true`, so `SKIP_GPU: true` does nothing.
+  - systemd expands `%` specifiers in `Environment=`, so a literal `%` must be written `%%`.
+  - The agent reads only the names it knows, so a misspelled name does nothing. An unknown collector in
+    `GPU_COLLECTOR` is logged as `Ignoring unknown GPU collector`; with no valid one left the agent
+    reports no GPU.
 
 ## Example
 
@@ -66,6 +77,16 @@ beszel_hub_url: "https://beszel.{{ domain_name }}"
     - topgrade
 ```
 
+A VM with an NVIDIA card and an Intel Xe card, monitoring only the NVIDIA one, sets in its `host_vars`
+(each line is explained in Traps, "A `SENSORS` blacklist still reads the sensors it hides"):
+
+```yaml
+beszel_agent_extra_env:
+  GPU_COLLECTOR: nvidia-smi
+  SENSORS: ""
+  FAN_SENSORS: "-xe_*"
+```
+
 ## What it does
 
 1. Installs or updates the binary from `henrygd/beszel`'s latest release (`github_release_install`).
@@ -74,31 +95,63 @@ beszel_hub_url: "https://beszel.{{ domain_name }}"
 3. Creates the agent's system user.
 4. Writes:
    - the root-only env file (`KEY`, `TOKEN`);
-   - the unit (`LISTEN`, `HUB_URL`, `EnvironmentFile`, `EXTRA_FILESYSTEMS` when set, and the group
-     and capabilities smartctl needs);
+   - the unit (`LISTEN`, `HUB_URL`, `EnvironmentFile`, `EXTRA_FILESYSTEMS` when set, one line per
+     `beszel_agent_extra_env` entry, and the group and capabilities smartctl needs);
    - a daily `beszel-agent update` timer.
 5. Enables and starts the agent and the timer. A changed env file or unit restarts the agent.
 
 ## Traps
 
 - **Moving a host from SSH to WebSocket can leave a second system in the hub.**
-  - With the universal token the agent registers itself. The entry the hub had for its SSH
-    connection then goes stale, as it did for hosts that moved to NixOS.
-  - Those moves were reinstalls. How the hub matches an agent switching in place is not documented.
+  - With the universal token, the hub looks for the agent's fingerprint only among systems registered
+    under that token (hub 0.21.1: `internal/hub/agent_connect.go`). A system added for SSH has its own
+    token, so the agent gets a new system.
+  - Once connected, the agent stops its SSH server, so the old entry goes down.
+  - To keep the entry, set `beszel_token` in `host_vars` to that system's own token (hub
+    `/settings/tokens`). If its fingerprint is empty, the hub sets it on first connect and keeps the
+    system and its history. A different fingerprint there fails with `fingerprint mismatch`.
+  - That still works after the agent has registered a second system. A fingerprint may sit on two
+    systems; the only unique index on `fingerprints` is on `system` (hub 0.21.2:
+    `internal/migrations/0_collections_snapshot_0_20_0.go:470-471`). So the old entry takes the agent
+    back, and the second one can then be deleted.
   - Delete a stale entry in the hub; its history goes with it.
 - **The hub still falls back to SSH.** "By default, the hub tries to reach an agent over SSH whenever
   that agent has no active WebSocket connection" (beszel.dev, hub `DISABLE_SSH`). So a host whose
   WebSocket fails still reports if the hub can reach its port.
+- **Two hosts with one machine-id are one system to the hub.**
+  - The agent's fingerprint comes from `/etc/machine-id` and is kept in
+    `/var/lib/beszel-agent/fingerprint` (agent 0.21.1: `agent/fingerprint.go`). With the universal
+    token the hub tells systems apart by fingerprint alone, and a new connection evicts the old one.
+  - The agents then evict each other about every 5 seconds, with `Connection closed … code=1000,
+    reason=` in the journal: one host's sessions last 5 seconds, the other's under one. One of them
+    can drop to SSH and go quiet until that SSH connection dies, so it looks like a host that won't
+    use WebSocket.
+  - Compare `sha256sum /etc/machine-id` across the hosts. After changing the ID, delete the
+    fingerprint file too, or the agent keeps the old one.
 - **`KEY` and `TOKEN` are not in the unit.** The unit is world-readable, and `systemctl show` prints
   its `Environment=` lines to any user. They are in the env file instead, which systemd reads as root
   before starting the agent as its user. The task that writes it has `diff: false`, so `--diff`
   doesn't print them.
+- **`ProtectClock=yes` denies every device below systemd 252, so the unit doesn't set it.**
+  - It implies `DeviceAllow=char-rtc r`, and under `DevicePolicy=auto` any `DeviceAllow=` blocks every
+    device not listed, apart from the standard pseudo devices. systemd 252 adds it only when a device
+    policy is already set (commit `63857bf4f7`). Ubuntu 22.04 has systemd 249.
+  - It looks like two unrelated faults:
+    - `zpool` fails with `Failed to initialize the libzfs library`, which the agent logs only at
+      Debug, so ZFS pools vanish while btrfs pools, read from sysfs, stay;
+    - smartctl fails on every disk, whatever groups the agent has.
+  - `systemctl show beszel-agent -p DeviceAllow` prints `char-rtc r` on an affected unit.
+  - Beszel's own unit still sets it (`supplemental/scripts/install-agent.sh`), and its guide suggests
+    `DeviceAllow=/dev/zfs rw` (beszel.dev/guide/storage-pools). Here that line would leave the disks
+    blocked, and on systemd 252 or later it would turn the allow-list on where there is none.
 - **S.M.A.R.T. needs more than smartctl.**
   - The agent runs as its own user, and smartctl inherits its permissions. The unit adds:
     - the `disk` group, which opens the block devices (`/dev/sdX`, `/dev/nvmeXnY`);
     - `CAP_SYS_RAWIO`, which SATA needs for ATA passthrough;
     - `CAP_SYS_ADMIN`, which NVMe needs for admin commands (beszel.dev/guide/smart-data).
   - Without them, smartctl can't open the disks, and the agent logs `smartctl failed` for each one.
+  - A VM's virtual disks have no S.M.A.R.T. data, so they log `smartctl failed … no serial number
+    (exit status 2)` on every collection whatever the agent can open.
   - The cost: CAP_SYS_ADMIN is close to root, and `disk` can read every disk raw.
   - `NoNewPrivileges=yes` doesn't block the capabilities. It stops privileges being gained from
     setuid or file-capability binaries, and neither the agent nor smartctl is one.
@@ -113,3 +166,17 @@ beszel_hub_url: "https://beszel.{{ domain_name }}"
   (`/etc/smartmontools/run.d/10mail`) says so and exits 1.
 - **PiKVM's root is read-only.** With `pikvm_os` true, the update service remounts it read-write
   around the update and read-only after.
+- **A `SENSORS` blacklist still reads the sensors it hides.**
+  - gopsutil reads every `temp*_input` before the agent filters them (agent 0.21.2:
+    `agent/sensors.go:96-97`). On an Intel Xe card each read resumes the card (Linux v7.0
+    `drivers/gpu/drm/xe/xe_hwmon.c:1376`), so a hidden sensor still keeps an idle card awake.
+  - `SKIP_GPU=true` reads no GPU chip at all, but it also stops every GPU collector
+    (`agent/gpu.go:855-857`).
+  - To leave one card alone and keep the other, as in the Example:
+    - `GPU_COLLECTOR` lists only the kept card's collector. Unset, the agent also starts `intel_sysfs`,
+      which reads an Intel card's hwmon every 3 s (`agent/gpu_intel_sysfs_linux.go:51`).
+    - `SENSORS=""` turns off temperatures, all of them. nvidia-smi still reports the NVIDIA card's
+      temperature with its GPU data.
+    - `FAN_SENSORS=-<chip>_*` drops that chip's fans before they are read (`agent/fans.go:74-77`).
+  - The agent still reads the Intel card's `energy1_input` once at each start, while it looks for
+    collectors (`agent/gpu.go:860`, `agent/gpu_intel_sysfs_linux.go:119`).

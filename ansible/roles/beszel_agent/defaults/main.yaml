@@ -7,3 +7,6 @@ beszel_agent_env_path: /etc/beszel-agent.env
 # followed by __<name> for the hub's charts. Empty means the root disk only, plus the btrfs
 # filesystems and ZFS pools the agent finds by itself.
 beszel_agent_extra_filesystems: []
+# More agent settings, as environment variables (beszel.dev/guide/environment-variables). Each
+# becomes an Environment= line in the unit, which any local user can read: nothing secret here.
+beszel_agent_extra_env: {}

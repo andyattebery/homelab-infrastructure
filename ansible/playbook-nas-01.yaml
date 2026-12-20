@@ -233,11 +233,11 @@
         # measured on turingpi-rk1-02.
         haproxy_timeout_client: 15m
         haproxy_timeout_server: 15m
-    # - role: docker_compose_manyfold
-    # - role: docker_compose_nextcloud
-    #   vars:
-    #     docker_compose_nextcloud_data_directory: "/mnt/tank/nextcloud/app/"
-    #     nextcloud_trusted_domains: "nextcloud.{{ domain_name }}"
+    - role: docker_compose_manyfold
+    - role: docker_compose_nextcloud
+      vars:
+        docker_compose_nextcloud_data_directory: "/mnt/tank/nextcloud/app/"
+        nextcloud_trusted_domains: "nextcloud.{{ domain_name }}"
     # Karakeep, the bookmark manager, at karakeep.<domain_name>. Strata on media-01 writes the tags. Strata doesn't serve
     # embeddings, so AI search uses the embedding server on turingpi-rk1-02 (role README, "AI search").
     - role: docker_compose_karakeep
@@ -307,7 +307,8 @@
     #     rtsp_stream_name: pi-camera-cam1
     #     rtsp_stream_url: rtsp://pi-camera.{{ domain_name }}:8554/cam1
     #     rtsp_stream_recording_directory: /mnt/data/data05/temp/recording
-    # - role: beszel_agent
+    - role: beszel_agent
+      tags: beszel_agent
     - role: zfs_exporter
     - role: textfile_collector_zpool_scrub
   tasks:
