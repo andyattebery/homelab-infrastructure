@@ -39,8 +39,8 @@
     # well when the globs match nothing and the guard cheerfully reports zero callers -- the
     # vacuous pass tests/README.md warns about.
     #
-    # The lower bound is 8 rather than 1 deliberately. Eight is what the repo has today, and a
-    # guard that accepted one would stay green if a refactor hid seven of them from the parser.
+    # The lower bound is 9 rather than 1 deliberately. Nine is what the repo has today, and a
+    # guard that accepted one would stay green if a refactor hid eight of them from the parser.
     - name: G0 - the guard ran and found the expected case set
       ansible.builtin.assert:
         that:
@@ -52,14 +52,14 @@
           - >-
             (_guard.stdout
              | regex_search('found [0-9]+ github_release_install call sites')
-             | regex_replace('[^0-9]', '') | int) >= 8
+             | regex_replace('[^0-9]', '') | int) >= 9
         fail_msg: >-
           check-github-release-callers.py did not report the expected case set.
           rc={{ _guard.rc | default("<none>") }},
           stdout={{ _guard.stdout | default("") | truncate(400) }},
           stderr={{ _guard.stderr | default("") | truncate(400) }}. Either the script failed to
           run, or its globs stopped matching -- in which case a green run says nothing about any
-          caller. If a caller was deliberately removed, lower the 8 here and say why.
+          caller. If a caller was deliberately removed, lower the 9 here and say why.
         quiet: true
 
     - name: G1 - no caller compares a literal against itself

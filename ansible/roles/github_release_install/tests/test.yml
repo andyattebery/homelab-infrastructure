@@ -11,8 +11,9 @@
 #
 # What is under test is the rendering the SCRIPT depends on: that each env file names the right
 # install, resolves the architecture to this host's single pattern, passes ${VERSION} through
-# without expanding it, and carries GITHUB_TOKEN in a file only its owner can read. The script's
-# own behaviour is pinned by the pytest suite beside this file.
+# without expanding it, and carries GITHUB_TOKEN in a file only its owner can read -- plus that the
+# topgrade drop-in is valid TOML registering exactly the updater deployed. The script's own
+# behaviour is pinned by the pytest suite beside this file.
 - name: github_release_install env file rendering
   hosts: localhost
   gather_facts: true
@@ -135,6 +136,9 @@
         github_release_install_config_dir: "{{ scratch.path }}/etc"
         github_release_install_updater_path: "{{ scratch.path }}/bin/github-release-update"
         github_release_install_updater_all_path: "{{ scratch.path }}/bin/github-release-update-all"
+        # Without this the drop-in goes to the controller user's real ~/.config/topgrade.d, where a
+        # topgrade on the controller would read it and run a command pointing into this scratch root.
+        github_release_install_topgrade_dropin_dir: "{{ scratch.path }}/topgrade.d"
         github_release_install_name: "{{ case.name }}"
         github_release_install_repo: "{{ case.vars.github_release_install_repo }}"
         github_release_install_asset_patterns: "{{ case.vars.github_release_install_asset_patterns }}"
@@ -280,6 +284,28 @@
           - env_modes.results | map(attribute='stat.mode') | unique | list == ['0600']
         fail_msg: "modes: {{ env_modes.results | map(attribute='stat.mode') | list }}"
         success_msg: "all {{ cases | length }} env files 0600"
+
+    # A drop-in that fails to parse stops topgrade at startup on every host. tomllib is not topgrade's
+    # parser (the `toml` crate), but the exact match below leaves nothing the two could read differently.
+    # Also the guard for the override above: without it the file is not in scratch, and this goes red.
+    - name: C8 -- the topgrade drop-in parses as TOML
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -c
+          - "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))"
+          - "{{ scratch.path }}/topgrade.d/github-release-update-all.toml"
+      register: dropin
+      changed_when: false
+
+    - name: C8 -- assert it registers exactly the updater this include deployed
+      ansible.builtin.assert:
+        that:
+          - >-
+            dropin.stdout | from_json
+            == {'commands': {'github-release-update-all': 'sudo ' ~ scratch.path ~ '/bin/github-release-update-all'}}
+        fail_msg: "got {{ dropin.stdout }}"
+        success_msg: "{{ dropin.stdout }}"
 
     - name: Remove the scratch root
       ansible.builtin.file:

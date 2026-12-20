@@ -74,7 +74,7 @@ github_release_install_github_token: ""
 # nothing structural prevents it -- see the README. It is not generated from these tasks.
 
 # Names the env file: <config_dir>/<name>.env. The basename is unique per host across every
-# current caller: the nine call sites in this repo never use one basename twice on a host, so no
+# current caller: the ten call sites in this repo never use one basename twice on a host, so no
 # two can collide. Override if you add a caller whose basename another one on its host already uses.
 #
 # Wrong value: two installs share an env file and the second overwrites the first, so one binary
@@ -88,9 +88,17 @@ github_release_install_name: "{{ github_release_install_binary_path | basename }
 github_release_install_config_dir: /etc/github-release-install
 
 # /usr/local/bin, not /usr/local/sbin: every CLI in this repo that a human types lives in bin
-# (gpu-mode, sleep-inhibit, pqup), and this is one. Nothing drives it on a timer.
+# (gpu-mode, sleep-inhibit, pqup), and this is one. Nothing drives it on a timer; a topgrade run
+# does, through the drop-in below.
 github_release_install_updater_path: /usr/local/bin/github-release-update
 github_release_install_updater_all_path: /usr/local/bin/github-release-update-all
+
+# topgrade's drop-in directory. deploy_updater.yaml writes github-release-update-all.toml here, so a
+# topgrade run also runs github-release-update-all. topgrade reads $XDG_CONFIG_HOME/topgrade.d, or
+# ~/.config/topgrade.d when that is unset. Written as the connecting user, so `~` is that user's home.
+#
+# Wrong value: topgrade never reads the file, and nothing reports it -- the step is simply absent.
+github_release_install_topgrade_dropin_dir: "~/.config/topgrade.d"
 
 # What the script looks for inside the extracted tarball. Defaults to _binary_in_archive, which is
 # right whenever that path does not move between releases.

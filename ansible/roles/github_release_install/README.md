@@ -3,11 +3,12 @@
 Idempotently installs an executable from a GitHub release. Stat's the
 installed binary, runs its version command, compares to the latest
 release tag, and only downloads + installs when missing or outdated.
-Does not handle services, users, configs — caller's responsibility.
+Does not handle the installed program's services, users or configs — caller's
+responsibility.
 
 ## Status: Production
 
-Nine callers across the fleet. Also deploys `github-release-update` and
+Ten callers across the fleet. Also deploys `github-release-update` and
 `github-release-update-all` to every host it runs on, so a binary can be
 updated between playbook runs — see "The on-host updater" below.
 
@@ -172,7 +173,7 @@ Optional:
   `{{ github_release_install_binary_path | basename }}`. Names the env file the
   updater reads: `<config_dir>/<name>.env`.
 
-  The nine callers in this repo never use one basename twice on a host, so no two
+  The ten callers in this repo never use one basename twice on a host, so no two
   can collide there. **Wrong value:** two installs share an env file, the
   second overwrites the first, and one binary silently stops being updated.
 
@@ -183,6 +184,10 @@ Optional:
   `/usr/local/bin/github-release-update`.
 - `github_release_install_updater_all_path` — default
   `/usr/local/bin/github-release-update-all`.
+- `github_release_install_topgrade_dropin_dir` — default `~/.config/topgrade.d`.
+  Where the topgrade drop-in is written, as the connecting user — see "topgrade
+  runs it" below. **Wrong value:** topgrade never reads the file, and nothing
+  reports it; the step is simply absent from a topgrade run.
 
 - `github_release_install_binary_in_archive_pattern` — default
   `{{ github_release_install_binary_in_archive }}`. What the updater looks for
@@ -309,13 +314,14 @@ A template error is not hidden: an undefined
 
 The tasks above converge a binary *while `ansible-playbook` is running*. Between
 runs the host has no way to pick up a new release. The role therefore also
-deploys two scripts and one env file per install:
+deploys two scripts, one env file per install, and a topgrade drop-in:
 
 | path | what it is |
 |---|---|
 | `/usr/local/bin/github-release-update` | updates one install |
 | `/usr/local/bin/github-release-update-all` | walks every env file on the host |
 | `/etc/github-release-install/<name>.env` | one per install, written by this role; `0600`, because it holds the token |
+| `~/.config/topgrade.d/github-release-update-all.toml` | makes a `topgrade` run also run `github-release-update-all`; the connecting user's |
 
 ```
 github-release-update-all --dry-run
@@ -328,6 +334,62 @@ Both need root — they read `0600` env files, write to `/usr/local/bin` and
 `/opt`, and run `apt-get`. They do **not** self-elevate the way `gpu-mode` does:
 the meta script loops over every install, and a self-elevating child would raise
 a sudo prompt per iteration, hanging an unattended run.
+
+### topgrade runs it
+
+`deploy_updater.yaml` writes one more file, for the user Ansible connects as:
+`<github_release_install_topgrade_dropin_dir>/github-release-update-all.toml`,
+holding a single custom command:
+
+```toml
+[commands]
+"github-release-update-all" = "sudo /usr/local/bin/github-release-update-all"
+```
+
+The command is rendered from `github_release_install_updater_all_path`, the same
+variable that places the script, so the two cannot disagree. A `topgrade` run
+then updates every install on the host, not only what topgrade itself knows
+about. What topgrade does with the file, from its 17.17.0 source:
+
+- **It is read before `topgrade.toml`, and the two `[commands]` tables are
+  combined** (`src/config.rs` `read`, `src/utils.rs` `indexmap_merge_opt`). The
+  dotfiles' own commands still run. A command of the same name in
+  `topgrade.toml` would replace this one, because the main file is merged last.
+- **A drop-in that fails to parse stops topgrade at startup**, on every run —
+  bad syntax and unknown keys alike, since topgrade's config struct denies
+  unknown fields. The fixture test parses the rendered file for that reason
+  (C8).
+- **Every file in the directory is parsed**, whatever its name (`.DS_Store`
+  aside; `find_topgrade_d_configs`). That is why the template task sets no
+  `backup:` — a backup copy would be read as a second config.
+- **topgrade no longer creates the directory** (PR #2132, July 2026), so the
+  role does.
+- **It runs as `$SHELL -c <command>`** (`src/steps/generic.rs`,
+  `src/terminal.rs`) — fish, where that is the login shell — late in the run,
+  after the system step (`default_steps()` in `src/step.rs`). The updater needs
+  root and does not self-elevate (above), hence `sudo`.
+- **A failed install fails the step.** `github-release-update-all` exits 1 when
+  any install reports `FAILED`, and topgrade asks what to do, as after any failed
+  step (`ask_retry`, default true).
+- **`topgrade --dry-run --only custom_commands` prints the command without
+  running it** — the way to see that a host's topgrade picked the drop-in up.
+
+Where it does not apply:
+
+- It lives in one user's config. topgrade run as any other user reads a
+  different directory, and with `--config <file>` topgrade skips `topgrade.d`
+  altogether.
+- On a host without topgrade the file is inert. It is written wherever this role
+  runs, which is more hosts than the `topgrade` role reaches.
+- It is not removed when a host stops calling the role, the same as the env
+  files.
+- The two tasks run with `become: false`, as `configure_dotfiles` does: under
+  `become`, `~` would be root's home. They are the only tasks in the role that
+  do.
+
+The fixture test overrides the directory. Without the override it would write
+into the controller user's real `~/.config/topgrade.d`, where a topgrade on the
+controller would pick up a command pointing into the test's scratch root.
 
 ### It is a second implementation, and it can drift
 
@@ -422,14 +484,17 @@ the next run is a no-op, and `POST_UPDATE_COMMAND` does **not** run.
 
 ### Why `deploy_updater.yaml` is a separate task file
 
-So a fixture test can render the env file without executing everything above it —
-the earlier tasks call the GitHub API and write to real paths, and a test must do
-neither. Same split, for the same reason, as `systemd_unit_watchdog`.
+So a fixture test can render the env file and the topgrade drop-in without
+executing everything above it — the earlier tasks call the GitHub API and write
+to real paths, and a test must do neither. Same split, for the same reason, as
+`systemd_unit_watchdog`.
 
-Those three tasks also set no `owner`/`group`. Every caller runs under
+Its first three tasks also set no `owner`/`group`. Every caller runs under
 `become: true` (the one exception connects as a root-equivalent inventory user),
 so the files land root-owned anyway, and hardcoding `owner: root` would make the
-role impossible to run in a fixture test on a controller that is not root.
+role impossible to run in a fixture test on a controller that is not root. The
+two topgrade tasks run with `become: false`, so their files land owned by the
+connecting user.
 
 ## Tests
 
@@ -439,7 +504,7 @@ cd ansible
 # the two scripts
 .venv/bin/pytest roles/github_release_install/tests/ -q
 
-# the env file this role renders
+# the env file and topgrade drop-in this role renders
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/github_release_install/tests/inventory \
   roles/github_release_install/tests/test.yml

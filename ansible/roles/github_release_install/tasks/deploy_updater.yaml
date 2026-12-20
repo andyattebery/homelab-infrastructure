@@ -1,16 +1,17 @@
 ---
-# No owner/group on any of these three, deliberately. Every caller runs under `become: true`
+# No owner/group on the first three, deliberately. Every caller runs under `become: true`
 # (the one exception connects as a root-equivalent inventory user), so these land root-owned
 # anyway — and hardcoding `owner: root` makes the role impossible to run in a fixture test on a
 # controller that is not root, which is the same reason its paths live in defaults/. The same
-# call systemd_unit_watchdog makes for its deployed script.
+# call systemd_unit_watchdog makes for its deployed script. The last two, topgrade's drop-in, run
+# with `become: false` and land owned by the connecting user.
 #
-# The on-host updater. Everything above converges the binary during a playbook run; these three
-# tasks are what lets the host do it afterwards, without an ssh session full of ad-hoc commands.
+# The on-host updater. Everything above converges the binary during a playbook run; these tasks
+# are what lets the host do it afterwards, without an ssh session full of ad-hoc commands.
 #
 # Deployed unconditionally rather than behind a toggle. A toggle here would be a setting whose
 # only effect is whether the host can update itself, which is not a decision worth offering per
-# caller — and the scripts are inert until someone runs them.
+# caller — and the scripts are inert until someone runs them, directly or through topgrade.
 - name: Create the updater config directory
   ansible.builtin.file:
     path: "{{ github_release_install_config_dir }}"
@@ -44,3 +45,22 @@
     dest: "{{ github_release_install_config_dir }}/{{ github_release_install_name }}.env"
     mode: "0600"
   diff: false
+
+# topgrade's drop-in directory: a topgrade run then also runs github-release-update-all, after its
+# system step. become: false, as configure_dotfiles does: topgrade reads the config of the user
+# running it, the connecting user here, and under become `~` would be root's. Inert on a host
+# without topgrade. topgrade has not created this directory itself since mid-2026.
+- name: Create topgrade's drop-in directory
+  become: false
+  ansible.builtin.file:
+    path: "{{ github_release_install_topgrade_dropin_dir }}"
+    state: directory
+    mode: "0755"
+
+# No `backup:` -- topgrade parses every file in the directory, a backup copy included.
+- name: Register github-release-update-all with topgrade
+  become: false
+  ansible.builtin.template:
+    src: topgrade-dropin.toml.j2
+    dest: "{{ github_release_install_topgrade_dropin_dir }}/github-release-update-all.toml"
+    mode: "0644"

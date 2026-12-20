@@ -1,0 +1,7 @@
+# Written by Ansible: ansible/roles/github_release_install/templates/topgrade-dropin.toml.j2
+# Do not edit -- the next playbook run overwrites this file.
+#
+# topgrade reads every file in this directory before topgrade.toml and adds their [commands] to that
+# file's. A file here that fails to parse stops topgrade at startup, on every run.
+[commands]
+"github-release-update-all" = "sudo {{ github_release_install_updater_all_path }}"
