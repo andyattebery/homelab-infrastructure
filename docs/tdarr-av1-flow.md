@@ -1,14 +1,15 @@
 # Tdarr AV1 NVENC Flow
 
-Three flows transcode the media library to AV1 using NVENC on the RTX 5060 Ti (wsl-01). They share identical encode parameters, integrity guard, and hardlink handling — differing only in input gates.
+Three flows transcode the media library to AV1 using NVENC on the RTX 5060 Ti (wsl-01). They share identical encode parameters, integrity guard, and hardlink handling — differing only in input gates. A fourth, Main no-hardlinks, is Main without hardlink handling or an FPS gate.
 
 | Flow | Codec gate | Width gate | FPS gate | Extra |
 |------|-----------|-----------|---------|-------|
 | Main | h264 | [0, 3000) | < 50 | — |
 | 4K | h264 | [3000, 4000) | < 50 | — |
 | Legacy | mpeg4 | none | < 50 | bwdif deinterlace for interlaced content |
+| Main no-hardlinks | h264 | [0, 3000) | none | no hardlink handling |
 
-Files outside all three gates (hevc, blank codec, width >= 4000, fps >= 50) get no flow.
+Files outside the first three gates (hevc, blank codec, width >= 4000, fps >= 50) get no flow, except h264 under 3000px at fps >= 50, which Main no-hardlinks covers.
 
 ## Flow steps
 
@@ -298,6 +299,7 @@ Samba share config uses `veto files = /.snapshots/` on all per-disk shares to hi
 | `ansible/files/media-01/tdarr/tdarr-flow-av1-main.json` | Main flow definition |
 | `ansible/files/media-01/tdarr/tdarr-flow-av1-4k.json` | 4K flow definition |
 | `ansible/files/media-01/tdarr/tdarr-flow-av1-legacy.json` | Legacy flow definition |
+| `ansible/files/media-01/tdarr/tdarr-flow-av1-main-no-hardlinks.json` | Main no-hardlinks flow definition |
 | `ansible/files/media-01/tdarr/tdarr-plugins/.../detectHardlinks/` | Detect plugin |
 | `ansible/files/media-01/tdarr/tdarr-plugins/.../replaceHardlinks/` | Replace plugin |
 | `ansible/files/media-01/tdarr/tdarr-plugins/.../checkVideoProperties/` | Width+FPS gate plugin |
