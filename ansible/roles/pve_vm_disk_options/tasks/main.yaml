@@ -1,0 +1,51 @@
+---
+- name: Require a non-empty VM declaration
+  ansible.builtin.assert:
+    that:
+      - pve_vm_disk_options_vms is defined
+      - pve_vm_disk_options_vms | length > 0
+    fail_msg: pve_vm_disk_options_vms is undefined or empty; call this role only from a host that declares VMs.
+
+- name: Validate pve_vm_disk_options_vms entries
+  vars:
+    _disks: "{{ item.disks | default({}) }}"
+    _opts: "{{ _disks.values() | select('mapping') | map('dict2items') | flatten }}"
+  ansible.builtin.assert:
+    that:
+      - item.vmid is defined
+      - item.scsihw is defined or _disks | length > 0
+      - item.scsihw | default(_pve_vm_disk_options_scsihw_default) in _pve_vm_disk_options_scsihw_values
+      - _disks is mapping
+      - _disks.keys() | reject('match', _pve_vm_disk_options_drive_re) | list | length == 0
+      - _disks.values() | reject('mapping') | list | length == 0
+      - _disks.values() | map('length') | select('eq', 0) | list | length == 0
+      - _opts | map(attribute='key') | reject('match', _pve_vm_disk_options_key_re) | list | length == 0
+      - _opts | map(attribute='value') | map('string') | reject('match', _pve_vm_disk_options_value_re) | list | length == 0
+      - _opts | map(attribute='key') | select('in', ['file', 'volume']) | list | length == 0
+    fail_msg: >-
+      Bad pve_vm_disk_options_vms entry for vmid {{ item.vmid | default('<none>') }}: {{ item }}.
+      It needs a vmid and scsihw ({{ _pve_vm_disk_options_scsihw_values | join(', ') }}) or disks: drive keys like
+      scsi1 ({{ _pve_vm_disk_options_drive_re }}), each with at least one option ({{ _pve_vm_disk_options_key_re }})
+      whose value matches {{ _pve_vm_disk_options_value_re }}. The volume is not an option this role sets.
+  loop: "{{ pve_vm_disk_options_vms }}"
+  loop_control:
+    label: "{{ item.vmid | default('<none>') }}"
+
+- name: Start with no VM needing a restart
+  ansible.builtin.set_fact:
+    pve_vm_disk_options_restart_required: []
+
+- name: Reconcile each VM
+  ansible.builtin.include_tasks:
+    file: vm.yaml
+  loop: "{{ pve_vm_disk_options_vms }}"
+  loop_control:
+    loop_var: _vm
+    label: "{{ _vm.vmid }}"
+
+- name: Report VMs whose disk change lands at the next stop/start
+  when: pve_vm_disk_options_restart_required | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      Disk changes are pending on VM(s) {{ pve_vm_disk_options_restart_required }}. They apply at the next stop/start;
+      this role never restarts a VM.

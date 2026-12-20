@@ -1,0 +1,11 @@
+---
+# Required, deliberately NOT defaulted here (as pve_vm_hostpci, for the reason in pve_pci_mapping/README.md):
+#   pve_vm_disk_options_vms — list of { vmid, scsihw, disks }.
+#       vmid    the VM, on this node.
+#       scsihw  optional: the VM's SCSI controller model, one of qm.conf's lsi, lsi53c810, megasas, pvscsi,
+#               virtio-scsi-pci, virtio-scsi-single.
+#       disks   optional: { <drive key that exists on the VM, e.g. scsi1>: { <option>: <value> } }. Only the options named
+#               are set on that drive's line; the volume and every other option on it are kept as they are.
+#   At least one of scsihw and disks.
+
+pve_vm_disk_options_qm_command: /usr/sbin/qm

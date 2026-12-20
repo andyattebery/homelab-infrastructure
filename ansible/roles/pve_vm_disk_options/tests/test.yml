@@ -1,0 +1,309 @@
+---
+# Exercises pve_vm_disk_options against pve_vm_hostpci's stub qm (roles/pve_vm_hostpci/tests/stub-qm.py), which applies a
+# `qm set` to a per-VM config file, or queues it as pending when the VM is marked running, and prints `qm config` and
+# `qm pending` the way PVE does. Runs entirely on localhost; nothing left behind.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/pve_vm_disk_options/tests/inventory roles/pve_vm_disk_options/tests/test.yml
+#
+# Guest names and storage ids are invented.
+- name: Test pve_vm_disk_options
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    _stub: "{{ playbook_dir }}/../../pve_vm_hostpci/tests/stub-qm.py"
+    _role_vars: &role_vars
+      pve_vm_disk_options_qm_command: "{{ _tmp.path }}/stub-qm"
+    _iothreads:
+      vmid: 300
+      scsihw: virtio-scsi-single
+      disks:
+        scsi0: { iothread: 1 }
+        scsi1: { iothread: 1 }
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pve-vm-disk-options-tests
+      register: _tmp
+
+    - name: Run the suite
+      environment:
+        STUB_QM_DIR: "{{ _tmp.path }}/qm"
+        STUB_QM_LOG: "{{ _tmp.path }}/calls.log"
+      block:
+        - name: Install the stub
+          ansible.builtin.copy:
+            src: "{{ _stub }}"
+            dest: "{{ _tmp.path }}/stub-qm"
+            mode: "0755"
+
+        - name: Create the qm state directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}/qm"
+            state: directory
+            mode: "0755"
+
+        # guest-a is the shape of the VM this role was written for: two SCSI disks on virtio-scsi-pci, no iothread.
+        # guest-b has no scsihw line (qm.conf's default, lsi) and runs. guest-c has no scsihw either.
+        - name: Seed the VM configs
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/qm/{{ item.vmid }}.conf"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - vmid: 300
+              content: |
+                name: guest-a
+                scsi0: local-store:vm-300-disk-2,discard=on,size=192G,ssd=1
+                scsi1: local-store:vm-300-disk-1,discard=on,size=740G,ssd=1
+                scsihw: virtio-scsi-pci
+            - vmid: 301
+              content: |
+                name: guest-b
+                scsi0: local-store:vm-301-disk-0,size=32G
+            - vmid: 302
+              content: |
+                name: guest-c
+                scsi0: local-store:vm-302-disk-0,size=8G
+          loop_control:
+            label: "{{ item.vmid }}"
+
+        - name: Mark guest-b running
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/qm/301.running"
+            content: ""
+            mode: "0644"
+
+        - name: Start with an empty call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        # ---------- 1. a stopped VM to virtio-scsi-single with iothreads ----------
+        - name: Run against guest-a
+          vars:
+            <<: *role_vars
+            pve_vm_disk_options_vms: ["{{ _iothreads }}"]
+          ansible.builtin.import_role:
+            name: pve_vm_disk_options
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls1
+
+        - name: scsihw first, then each disk line with iothread appended and every other option kept
+          vars:
+            _lines: "{{ (_calls1.content | b64decode) | trim | split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines | length == 3
+              - _lines[0] == 'set 300 --scsihw virtio-scsi-single'
+              - _lines[1] == 'set 300 --scsi0 local-store:vm-300-disk-2,discard=on,size=192G,ssd=1,iothread=1'
+              - _lines[2] == 'set 300 --scsi1 local-store:vm-300-disk-1,discard=on,size=740G,ssd=1,iothread=1'
+              - pve_vm_disk_options_restart_required == []
+            success_msg: "{{ _lines }}"
+
+        # ---------- 2. idempotency ----------
+        - name: Reset the call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        - name: Run again
+          vars:
+            <<: *role_vars
+            pve_vm_disk_options_vms: ["{{ _iothreads }}"]
+          ansible.builtin.import_role:
+            name: pve_vm_disk_options
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls2
+
+        - name: Second run is a no-op
+          ansible.builtin.assert:
+            that:
+              - (_calls2.content | b64decode) | trim | length == 0
+            success_msg: "no qm writes"
+
+        # ---------- 3. a declared option that is already on the line is replaced where it is ----------
+        - name: Run with a different discard for scsi1
+          vars:
+            <<: *role_vars
+            pve_vm_disk_options_vms:
+              - vmid: 300
+                disks:
+                  scsi1: { discard: ignore }
+          ansible.builtin.import_role:
+            name: pve_vm_disk_options
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls3
+
+        - name: The value changed in place, nothing else moved
+          vars:
+            _lines: "{{ (_calls3.content | b64decode) | trim | split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines == ['set 300 --scsi1 local-store:vm-300-disk-1,discard=ignore,size=740G,ssd=1,iothread=1']
+            success_msg: "{{ _lines }}"
+
+        # ---------- 4. a running VM: the change is pending, and the role says so ----------
+        - name: Reset the call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        - name: Run against the running guest-b
+          vars:
+            <<: *role_vars
+            pve_vm_disk_options_vms:
+              - vmid: 301
+                scsihw: virtio-scsi-single
+                disks:
+                  scsi0: { iothread: 1 }
+          ansible.builtin.import_role:
+            name: pve_vm_disk_options
+
+        - name: Both changes were issued and are reported as pending for that VM only
+          ansible.builtin.assert:
+            that:
+              - pve_vm_disk_options_restart_required == [301]
+            success_msg: "restart required: {{ pve_vm_disk_options_restart_required }}"
+
+        - name: A re-run sees the pending values as current and stays quiet, but still reports the restart
+          vars:
+            <<: *role_vars
+            pve_vm_disk_options_vms:
+              - vmid: 301
+                scsihw: virtio-scsi-single
+                disks:
+                  scsi0: { iothread: 1 }
+          ansible.builtin.import_role:
+            name: pve_vm_disk_options
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls4
+
+        - name: Two writes in total, restart still flagged
+          vars:
+            _lines: "{{ (_calls4.content | b64decode) | trim | split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines == ['set 301 --scsihw virtio-scsi-single', 'set 301 --scsi0 local-store:vm-301-disk-0,size=32G,iothread=1']
+              - pve_vm_disk_options_restart_required == [301]
+            success_msg: "{{ _lines }}"
+
+        # ---------- 5-7. refusals, none of which may write ----------
+        - name: Reset the call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        - name: A declared drive the VM does not have
+          block:
+            - name: Should fail
+              vars:
+                <<: *role_vars
+                pve_vm_disk_options_vms:
+                  - vmid: 300
+                    disks:
+                      scsi5: { iothread: 1 }
+              ansible.builtin.import_role:
+                name: pve_vm_disk_options
+            - name: A missing drive should not have been accepted
+              ansible.builtin.fail:
+                msg: "role accepted a drive the VM does not have"
+          rescue:
+            - name: Failed naming the VM and the drive
+              vars:
+                _msgs: >-
+                  {{ (ansible_failed_result.msg | default('')) ~ ' ' ~
+                     ((ansible_failed_result.results | default([])) | selectattr('msg', 'defined') | map(attribute='msg') | join(' ')) }}
+              ansible.builtin.assert:
+                that:
+                  - "'300' in _msgs"
+                  - "'scsi5' in _msgs"
+                success_msg: "failed: {{ _msgs | trim }}"
+
+        - name: iothread on a SCSI drive of a VM left on its default controller
+          block:
+            - name: Should fail
+              vars:
+                <<: *role_vars
+                pve_vm_disk_options_vms:
+                  - vmid: 302
+                    disks:
+                      scsi0: { iothread: 1 }
+              ansible.builtin.import_role:
+                name: pve_vm_disk_options
+            - name: iothread without virtio-scsi-single should not have been accepted
+              ansible.builtin.fail:
+                msg: "role set iothread on a SCSI drive whose controller is not virtio-scsi-single"
+          rescue:
+            - name: Failed naming the controller the VM would have
+              vars:
+                _msgs: >-
+                  {{ (ansible_failed_result.msg | default('')) ~ ' ' ~
+                     ((ansible_failed_result.results | default([])) | selectattr('msg', 'defined') | map(attribute='msg') | join(' ')) }}
+              ansible.builtin.assert:
+                that:
+                  - "'302' in _msgs"
+                  - "'lsi' in _msgs"
+                success_msg: "failed: {{ _msgs | trim }}"
+
+        - name: An option value with a comma in it
+          block:
+            - name: Should fail
+              vars:
+                <<: *role_vars
+                pve_vm_disk_options_vms:
+                  - vmid: 300
+                    disks:
+                      scsi0: { discard: "on,ssd=0" }
+              ansible.builtin.import_role:
+                name: pve_vm_disk_options
+            - name: A value that splits the line should not have been accepted
+              ansible.builtin.fail:
+                msg: "role accepted an option value containing a comma"
+          rescue:
+            - name: Failed in validation, naming the VM
+              vars:
+                _msgs: >-
+                  {{ (ansible_failed_result.msg | default('')) ~ ' ' ~
+                     ((ansible_failed_result.results | default([])) | selectattr('msg', 'defined') | map(attribute='msg') | join(' ')) }}
+              ansible.builtin.assert:
+                that:
+                  - "'300' in _msgs"
+                  - "'Bad pve_vm_disk_options_vms entry' in _msgs"
+                success_msg: "failed: {{ _msgs | trim }}"
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls5
+
+        - name: None of the failing cases wrote anything
+          ansible.builtin.assert:
+            that:
+              - (_calls5.content | b64decode) | trim | length == 0
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

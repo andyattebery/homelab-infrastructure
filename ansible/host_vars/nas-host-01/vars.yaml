@@ -83,11 +83,11 @@ pve_pci_mapping_mappings:
   # name. Kept declared absent so a stray recreation is removed rather than failing the run as
   # unlisted; drop the line once the old name is gone from every backup and snapshot.
   - { id: broadcom_9305_24e,    topology: "0000:80/03.1/00.0",           pci_id: "1000:00c4", subsystem_id: "1000:31a0", state: absent }
-  - { id: skhynix_pe6011,       topology: "0000:80/01.4/00.0",           pci_id: "1c5c:2429", subsystem_id: "1590:02d0" }
-  - { id: solidigm_p44_pro_1,   topology: "0000:c0/03.1/00.0",           pci_id: "025e:f1ac", subsystem_id: "025e:f1ac" }
-  - { id: solidigm_p44_pro_2,   topology: "0000:c0/03.2/00.0",           pci_id: "025e:f1ac", subsystem_id: "025e:f1ac" }
-  - { id: samsung_980_pro_1,    topology: "0000:c0/03.3/00.0",           pci_id: "144d:a80a", subsystem_id: "144d:a801" }
-  - { id: samsung_980_pro_2,    topology: "0000:c0/03.4/00.0",           pci_id: "144d:a80a", subsystem_id: "144d:a801" }
+  - { id: skhynix_pe6011,       topology: "0000:c0/03.4/00.0",           pci_id: "1c5c:2429", subsystem_id: "1590:02d0" }
+  - { id: solidigm_p44_pro_1,   topology: "0000:80/01.1/00.0",           pci_id: "025e:f1ac", subsystem_id: "025e:f1ac" }
+  - { id: solidigm_p44_pro_2,   topology: "0000:80/01.2/00.0",           pci_id: "025e:f1ac", subsystem_id: "025e:f1ac" }
+  - { id: samsung_980_pro_1,    topology: "0000:80/01.3/00.0",           pci_id: "144d:a80a", subsystem_id: "144d:a801" }
+  - { id: samsung_980_pro_2,    topology: "0000:80/01.4/00.0",           pci_id: "144d:a80a", subsystem_id: "144d:a801" }
   - { id: intel_p1600x_1,       topology: "0000:00/01.3/00.0",           pci_id: "8086:2525", subsystem_id: "8086:380a" }
   - { id: intel_p1600x_2,       topology: "0000:00/01.4/00.0",           pci_id: "8086:2525", subsystem_id: "8086:380a" }
 
@@ -110,6 +110,16 @@ pve_vm_hostpci_vms:
       - { index: 1, mapping: intel_arc_b580, pcie: 1 }
       - { index: 2, mapping: intel_arc_b580_audio, pcie: 1 }
 
+# media-01's disks on iothreads. Its disk I/O ran on QEMU's main loop, where each run-time suspend or resume of the
+# passed-through B580 froze it for ~380 ms (hardware/nas-host-01.md, PCIE3). Only these options are set; the rest of each
+# drive line stays. A change on the running VM lands at the next stop/start (pve_vm_disk_options reports it).
+pve_vm_disk_options_vms:
+  - vmid: 201   # media-01
+    scsihw: virtio-scsi-single
+    disks:
+      scsi0: { iothread: 1 }
+      scsi1: { iothread: 1 }
+
 # vfio-pci claims both B580 functions at boot, so the host's xe and snd_hda_intel never own the
 # card. Host-owned, the card is runtime-suspended together with its root port (c0:01.1) and its
 # own PCIe switch until VM 201 starts, and it does not always come back from that: VM 201's start
@@ -127,8 +137,8 @@ vfio_pci_early_bind_disable_idle_d3: true
 # cluster nodes, which have no such traffic. See ansible/roles/rasdaemon/README.md.
 rasdaemon_block_ipmitool_sel: true
 
-# Mask corrected Receiver Errors on PCIE6's fourth x4 lane group: the Hyper M.2 card's fourth
-# position, root port 0000:c0:03.4.
+# Mask corrected Receiver Errors on PCIE6's fourth x4 lane group, root port 0000:c0:03.4. Since
+# 2026-12-12 that is the U.2 adapter's fourth port, the PE6011; before, the Hyper M.2's fourth position.
 # - That link logs RxErr whatever sits there. The drive and the card were both swapped on
 #   2026-09-10, and the errors stayed with the position.
 # - The BIOS writes a SEL "PCI PERR" entry for each one. That was 74 % of the BMC event log's
@@ -152,15 +162,15 @@ textfile_collector_pcie_aer_masked_ports: "{{ pcie_aer_cor_mask_ports }}"
 journald_config_settings:
   SyncIntervalSec: "30s"
 
-# ROMED8-2T fan headers, wired as of 2026-12-07 (hardware/nas-host-01.md, "Header to fan
+# ROMED8-2T fan headers, wired as of 2026-12-19 (hardware/nas-host-01.md, "Header to fan
 # mapping"). The labels are display-only, a LABEL column in the script's tables; the role sets
 # no fan mode or duty.
 install_ipmitool_asrock_fan_control: true
 ipmitool_asrock_fan_control_labels:
   1: CPU fan
   2: Rear 80mm fans (dual fan adapter)
-  3: HBA 40mm fan
-  4: PCIe 120mm fan
+  3: Rear PCIe 60mm and 80mm fans
+  4: Top PCIe 120mm and HBA 40mm fans
   # 5 is empty
   6: Front 120mm fan 3
   7: Front 120mm fans 1 and 2 (dual fan adapter)

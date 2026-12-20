@@ -91,18 +91,18 @@ the BMC's `No Reading`.
 |---|---|---|---|
 | FAN1 | 3700 | — | CPU fan |
 | FAN2 | 2400 | 2300 | 2x rear 80mm, Noctua NF-A8 PWM, on a dual fan adapter |
-| FAN3 | 4900 | — | HBA fan, Noctua NF-A4x20 |
-| FAN4 | 3000 | — | 120mm PCIe fan, Arctic P12 Pro, blowing on the PCIe cards |
+| FAN3 | 3100 at 90% duty (2026-12-19) | — | rear PCIe fans on the back of the PCIe slots, on a splitter (since 2026-12-19): a Noctua NF-A6x25 PWM (60mm, rated 3000 RPM ±10%) and a Noctua NF-A8 PWM (80mm, rated 2200 RPM ±10%). The splitter passes one fan's tach, the 60mm's |
+| FAN4 | 2200 (2026-12-19, below 100% since 2026-12-14) | — | top PCIe 120mm fan (Arctic P12 Pro, blowing on the PCIe cards) and the HBA fan (Noctua NF-A4x20), on a splitter (since 2026-12-19) |
 | FAN5 | — | — | *empty* |
 | FAN6 | 1800 | — | front 120mm fan 3, EK-Vardar F4-120ER |
 | FAN7 | 1700 | 1800 | front 120mm fans 1 and 2, EK-Vardar F4-120ER, on a dual fan adapter |
 
-Eight fans on six headers. The labels in the fan-control script's `LABEL` column come from
+Ten fans on six headers. FAN3 and FAN4 were rewired on 2026-12-19. Their RPMs come from the IPMI exporter that day. Each one's splitter passes one tach, so its `FANn_2` reads nothing. The labels in the fan-control script's `LABEL` column come from
 `ansible/host_vars/nas-host-01/vars.yaml`.
 
 ### Known issues
 
-- **FAN3 did not respond to PWM on 2026-09-04:** 4900 RPM at both 35% and 100% duty. That
+- **The HBA fan did not respond to PWM on 2026-09-04,** on FAN3 then; it is on FAN4's splitter since 2026-12-19: 4900 RPM at both 35% and 100% duty. That
   usually means a 3-pin fan on a PWM header, seeing a constant 12 V. Not re-tested since the
   rewiring.
 
@@ -217,8 +217,8 @@ Bifurcated x8+x4+x4. Uses PCIe X16 To X8+X4+X4 Splitter Card Adaptor with X8 PCI
 
 Port 1 is `vmbr0`'s uplink, port 2 is the Ceph cluster network. Both are pinned by
 MAC to `cx4p0` and `cx4p1` so a slot change can't rename them — see
-[host-inventory.md](host-inventory.md#network-interface-names). That pinning is what let this
-card move slots without renaming the interfaces.
+`pve_pin_network_interface_pins` in [its host_vars](../ansible/host_vars/nas-host-01/vars.yaml).
+That pinning is what let this card move slots without renaming the interfaces.
 
 ##### 2x Intel Optane P1600X - 118 GB
 
@@ -232,6 +232,46 @@ x16 (max 16.0 GT/s x16). At idle the NVIDIA driver drops it to 2.5 GT/s, and the
 It moved here from PCIE2 on 2026-12-07 for the bandwidth: Strata on media-01 streams MoE experts
 to it over this link (`research/strata-host/README.md`). In PCIE2 the selection jumpers held it at
 x8.
+
+**Under Strata's load it trains at Gen4 x16, and on its own fan curve it runs at its 90 °C thermal
+target.** Measured on 2026-12-07/08 over seven Strata benches
+(`tasks/2026-12-07-strata-x16-perf.md`), sampled every 2 s:
+- The link read gen 4, x16 in all 678 samples at ≥ 10% utilization.
+- The card averaged 87.9-90.0 °C per bench and peaked at 95 °C. The driver's thresholds: target
+  90 °C, max operating 98, slowdown 100, shutdown 103.
+- SW thermal slowdown was active in 52-69% of the load samples, 784 s by its counter over ~56 min.
+  SW power capping ran for 800 s.
+- HW slowdown never fired.
+- Nothing was measured in PCIE2 to compare.
+
+This is the media-01 half of the A4000 plan's R3. Its corrected-error half waits for 24 h of uptime
+(`tasks/backlog.md`).
+
+**Since 2026-12-17 NVFD runs its fan, and Strata's benches no longer make it throttle.** The card's
+own curve stops short: at 93 °C it asked for 85-86%, while the driver slowed the clocks to get back
+to 90 °C. The `nvfd` role on media-01 (`ansible/playbook-media-01.yaml --tags nvfd`, the points in
+`ansible/host_vars/media-01/vars.yaml`) holds 30% up to 50 °C and then goes in a straight line to
+100% at 75 °C. The card sat in PCIE5 from 2026-12-12 to 2026-12-19. Strata's benches, at ≥ 10%
+utilization:
+
+| | own curve, PCIE4, 2026-12-07/08 | own curve, PCIE5, 2026-12-12 | NVFD, PCIE5, 2026-12-17 | NVFD, PCIE4, 2026-12-19 |
+|---|---|---|---|---|
+| benches | 7 | 3 | 3 | 3 |
+| SW thermal slowdown | 52-69% of samples | 45-70% | none | none |
+| mean | 87.9-90.0 °C | 88.6-90.5 °C | 74.5-76.1 °C | 79.4-80.6 °C |
+| peak | 94-95 °C | 94 °C | 80 °C | 86 °C |
+| air at the cards (Card Side Temp) | 40.3 °C | 38.7 °C | 34.7 °C | 38.7 °C |
+
+- **Each set differs from the one before in more than one way,** so the table doesn't say what any
+  one change is worth. From 2026-12-17 to 2026-12-19: the slot, the fans at the back of the PCIe
+  slots (FAN3), Strata's build, and air at the cards 4 °C warmer. In both NVFD sets the card spent
+  ~97% of its load at its 140 W power cap.
+- **These loads are short,** under three minutes each, with the fan at 100% for most of them. They
+  ended at 78-79 °C in PCIE5 and 84-85 °C in PCIE4, still warming by about 1 °C a minute. A long
+  load hasn't been measured, and in PCIE4 it may reach the 90 °C target.
+- **It follows with a delay.** NVFD looks every 5 s and the fan takes 6-10 s to reach a new speed.
+- **At idle** in PCIE5 it sat at 50-51 °C with the fan at 30-32%.
+- **If NVFD stops,** the card is back on its own curve.
 
 #### PCIE3
 
@@ -271,6 +311,31 @@ invalidations when VM 201 starts (`AMD-Vi: Event logged [IOTLB_INV_TIMEOUT devic
 fails to probe: `GT1: Force wake domain 0: wake. MMIO unreliable (forcewake register returns
 0xFFFFFFFF)!`, error -110. With ATS off the IOMMU sends the card no invalidations. The card is the
 only device here with the capability, so nothing else changes.
+
+**Inside media-01 the card is kept awake, with its display probed.**
+- **Sleep saves nothing here.** The guest's `xe` powers a card fully off (D3cold) only when the root port above it can
+  cut power (Linux v7.0 `xe_pm_pci_d3cold_capable()`). Behind QEMU's root port the sleeping card sits in D3hot: the host
+  reads it as `power_state` `D3hot`. Measured at nas-host-01's metered outlet (Home Assistant,
+  `sensor.nas_host_01_outlet_power`), with the display probed, the host drew ~225 W whether the card slept between wakes
+  or was held awake. Awake and idle, the card reports ~5 W (`energy1`, card) and ~0.6 W (`energy2`, pkg). Its energy
+  counters overstate across sleep, so they don't measure D3hot.
+- **Sleep costs a freeze.** Each run-time suspend or resume of the card in the guest froze QEMU for ~380 ms: reads of
+  the raw virtual disk in the guest stalled, and reads of its zvol on the host did not. With VM 201's disks on
+  iothreads, a card waking every few seconds still cost Strata's decode ~5.5%.
+- **The rule:** `ansible/playbook-media-01.yaml` installs `90-b580-runtime-pm-on` (tag `b580-pm`), which sets the
+  card's `power/control` to `on`. `xe` sets `auto` while it probes, after the device's add event, so the rule applies
+  again on `bind`.
+- **The display stays probed.** `xe.probe_display=0` was tried to stop DRM's connector polling, which woke a sleeping
+  card every 10.24 s. It skips all of `xe`'s display init and power management (v7.0
+  `drivers/gpu/drm/xe/display/xe_display.c`): no DMC firmware (`i915/bmg_dmc.bin`), so the display engine never
+  reaches its low-power states. The host drew ~30 W more at the wall, asleep or awake. Tag `b580-display` now only
+  keeps that option out of `/etc/modprobe.d/xe.conf`. With the card always awake, the polling wakes nothing.
+- **Monitoring reads it.** Beszel and node_exporter read the card's sensors again. An `xe` hwmon read resumes a sleeping
+  card (v7.0 `xe_hwmon_read()`), which doesn't matter while it stays awake.
+- **Audio:** `snd_hda_intel` binds the card's HDA function through `xe`'s display audio component. With nothing plugged
+  in, it finds no codecs.
+- **Nothing is plugged into the card:** QSV uses its render node, and media-01's console is QEMU's emulated display
+  (`bochs-drm`).
 
 With the 8-pin unplugged the card does not enumerate at all.
 
@@ -312,8 +377,6 @@ The vCPU figure is **overcommitted on purpose and temporarily** — media-01 was
 and a healthy `ceph-mon`, but not for a monitor that has grown during a cluster rebuild — one
 reached 46 GB on 2026-09-09 and the OOM killer took both guests. Watch monitor memory whenever
 the cluster is degraded, and do not raise guest memory further.
-
-media-01 holds one snapshot, `pre-26-04`, from before the Ubuntu 26.04 upgrade (2026-08-29).
 
 ## BIOS settings
 
@@ -396,22 +459,11 @@ Console (§3.3.7), Server Mgmt (§3.4) and Boot (§3.6). The AMD CBS paths, IOMM
 Primary Graphic Adapter are not in it; their places come from the setting names. Slot OpROM's
 comes from the registry, which lists the slot OpROMs right after CSM.
 
-### BIOS updates
+### Firmware updates
 
-**Plan a CMOS clear with every BIOS flash.** Earlier BIOS updates on this board needed one, and in
-December every flash left POST hung until one was done:
-- On 2026-12-06 five flashes all hung at POST: 4.30 from the BMC web UI with "Preserve BIOS
-  configuration" on, then off twice; 3.90 with it off; and 4.30 over Redfish with `"Config": 4`
-  ("Overwrite BIOS settings"). A BMC cold reset and an AC cycle changed nothing.
-- The physical CMOS clear on 12-07 fixed it. The pad is CLRMOS1, with the CMOS battery out
-  (manual p.40). Reaching it means pulling the server and most of the PCIe cards.
-- After it, setup is at defaults: the console is on a PCIe GPU (Primary Graphic Adapter = PCI
-  Express), and the boot tries legacy and PXE first. Enter setup with a physical keyboard,
-  pressing Del early, and set the tables above.
-- Boot the first time with start-at-boot off for 200 and 201: see "Resource mappings".
-
-`scripts/asrock-bmc-bios-flash.sh` flashes over Redfish with ASRock's documented request, which
-avoids the web UI's short session timeout.
+[docs/nas-host-01-firmware-update.md](../docs/nas-host-01-firmware-update.md) is the procedure,
+with what went wrong in 2026-12 and what fixed it. In short: update the BMC with Redfish left out
+of its preserved configuration, and plan a physical CMOS clear with every BIOS update.
 
 ### The BMC's copy of the BIOS
 
@@ -428,7 +480,7 @@ and Redfish `Systems/Self/Bios` show what the last completed sync uploaded.
   following checked configurations will be preserved through the restore operation"). The next
   boot uploaded everything once and reached the boot loader in under 2 minutes.
 - Those ticks come from the Preserve Configuration page, which BMC firmware flashes also use.
-  Redfish is unticked there since.
+  Redfish stays unticked there, so a BMC flash starts the Redfish data clean.
 - The BMC's event log no longer records the syncs. Its audit log (`Managers/Self/LogServices/AuditLog`)
   does, as `in-band-user` from 169.254.0.18.
 - The BMC's BIOS page stages a change for the next POST (not tried since the fix). Before rebooting

@@ -272,6 +272,12 @@
       ansible.builtin.import_role:
         name: pve_vm_hostpci
 
+    - name: Configure VM disk options
+      when: pve_vm_disk_options_vms | default([]) | length > 0
+      tags: vm_disk_options
+      ansible.builtin.import_role:
+        name: pve_vm_disk_options
+
     - name: Export PCI mapping check state for Prometheus
       when: pve_pci_mapping_mappings | default([]) | length > 0
       tags: pci_passthrough

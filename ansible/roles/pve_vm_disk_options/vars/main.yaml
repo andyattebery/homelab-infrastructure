@@ -1,0 +1,8 @@
+---
+# qm.conf(5): "scsihw: <lsi | lsi53c810 | megasas | pvscsi | virtio-scsi-pci | virtio-scsi-single> (default = lsi)".
+_pve_vm_disk_options_scsihw_values: [lsi, lsi53c810, megasas, pvscsi, virtio-scsi-pci, virtio-scsi-single]
+_pve_vm_disk_options_scsihw_default: lsi
+_pve_vm_disk_options_drive_re: '^(scsi|virtio|sata|ide)[0-9]+$'
+_pve_vm_disk_options_key_re: '^[a-z][a-z_]*$'
+# No comma or equals sign: either would split the drive line differently from what was declared.
+_pve_vm_disk_options_value_re: '^[A-Za-z0-9._-]+$'

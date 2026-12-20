@@ -1,0 +1,129 @@
+---
+# One VM. `_vm` is { vmid, scsihw, disks }.
+- name: "VM {{ _vm.vmid }}: read the config (pending changes applied)"
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_disk_options_qm_command }}", config, "{{ _vm.vmid }}"]
+  register: _pve_vm_disk_options_config
+  changed_when: false
+
+# "key: value" lines -> {key: value}. qm config's default output has pending changes applied, so a change an earlier run
+# queued on a running VM compares as current and is not issued again.
+- name: "VM {{ _vm.vmid }}: parse the config"
+  ansible.builtin.set_fact:
+    _pve_vm_disk_options_current: >-
+      {%- set lines = {} -%}
+      {%- for line in _pve_vm_disk_options_config.stdout_lines if line is match('^[a-z0-9_-]+: ') -%}
+        {%- set _ = lines.update({line.split(':', 1)[0]: line.split(':', 1)[1].strip()}) -%}
+      {%- endfor -%}
+      {{ lines }}
+
+- name: "VM {{ _vm.vmid }}: fail on a declared drive the VM does not have"
+  vars:
+    _missing: "{{ _vm.disks | default({}) | list | difference(_pve_vm_disk_options_current.keys() | list) }}"
+  ansible.builtin.assert:
+    that:
+      - _missing | length == 0
+    fail_msg: >-
+      VM {{ _vm.vmid }} has no {{ _missing | join(', ') }}. This role sets options on drives that exist; it does not
+      create one. Nothing was written.
+
+# A drive line is "<volume>,<key>=<value>,...": anything else (a second bare part, an '=' in the first) is not a shape this
+# role can rewrite without guessing.
+- name: "VM {{ _vm.vmid }}: fail on a declared drive whose line is not <volume>,<key>=<value>,..."
+  vars:
+    _bad: >-
+      {%- set bad = [] -%}
+      {%- for d in _vm.disks | default({}) -%}
+        {%- set parts = _pve_vm_disk_options_current[d].split(',') -%}
+        {%- if '=' in parts[0] or (parts[1:] | reject('search', '=') | list | length > 0) -%}
+          {%- set _ = bad.append(d ~ ': ' ~ _pve_vm_disk_options_current[d]) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ bad }}
+  ansible.builtin.assert:
+    that:
+      - _bad | length == 0
+    fail_msg: "VM {{ _vm.vmid }}: drive lines this role does not rewrite: {{ _bad }}. Nothing was written."
+
+# Proxmox (chapter-qm, "IO Thread"): "The IO thread option can only be used when using a disk with one of the following
+# bus/device controllers: SCSI, if the emulated SCSI controller type is VirtIO SCSI single, or VirtIO Block". A VM with no
+# scsihw line has qm.conf's default, lsi.
+- name: "VM {{ _vm.vmid }}: fail on iothread for a SCSI drive without virtio-scsi-single"
+  vars:
+    _scsihw: "{{ _vm.scsihw | default(_pve_vm_disk_options_current.scsihw | default(_pve_vm_disk_options_scsihw_default)) }}"
+    _scsi_iothread: >-
+      {{ _vm.disks | default({}) | dict2items | selectattr('key', 'match', '^scsi[0-9]+$')
+         | selectattr('value.iothread', 'defined') | map(attribute='value.iothread') | map('string') | map('lower')
+         | reject('in', ['0', 'off', 'no', 'false']) | list }}
+  ansible.builtin.assert:
+    that:
+      - _scsi_iothread | length == 0 or _scsihw == 'virtio-scsi-single'
+    fail_msg: >-
+      VM {{ _vm.vmid }}: iothread on a SCSI drive needs scsihw virtio-scsi-single, and the VM would have {{ _scsihw }}.
+      Declare scsihw: virtio-scsi-single with it. Nothing was written.
+
+# Each declared drive: its current options, the declared ones as strings, and the line to write. The volume and every
+# option not declared stay as they are and where they are; a declared option replaces its value in place, or is appended.
+- name: "VM {{ _vm.vmid }}: work out each declared drive's line"
+  ansible.builtin.set_fact:
+    _pve_vm_disk_options_lines: >-
+      {%- set out = [] -%}
+      {%- for drive, opts in (_vm.disks | default({})).items() -%}
+        {%- set parts = _pve_vm_disk_options_current[drive].split(',') -%}
+        {%- set cur = {} -%}
+        {%- for p in parts[1:] -%}
+          {%- set _ = cur.update({p.split('=', 1)[0]: p.split('=', 1)[1]}) -%}
+        {%- endfor -%}
+        {%- set want = {} -%}
+        {%- for k, v in opts.items() -%}
+          {%- set _ = want.update({k: v | string}) -%}
+        {%- endfor -%}
+        {%- set line = [parts[0]] -%}
+        {%- set seen = [] -%}
+        {%- for p in parts[1:] -%}
+          {%- set k = p.split('=', 1)[0] -%}
+          {%- if k in want -%}
+            {%- set _ = line.append(k ~ '=' ~ want[k]) -%}
+            {%- set _ = seen.append(k) -%}
+          {%- else -%}
+            {%- set _ = line.append(p) -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- for k in want if k not in seen -%}
+          {%- set _ = line.append(k ~ '=' ~ want[k]) -%}
+        {%- endfor -%}
+        {%- set _ = out.append({'drive': drive, 'value': line | join(','), 'differs': (cur | combine(want)) != cur}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# First, so the drive lines are written onto the controller they were declared for.
+- name: "VM {{ _vm.vmid }}: set scsihw where it differs"
+  when:
+    - _vm.scsihw is defined
+    - (_pve_vm_disk_options_current.scsihw | default(_pve_vm_disk_options_scsihw_default)) != _vm.scsihw
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_disk_options_qm_command }}", set, "{{ _vm.vmid }}", --scsihw, "{{ _vm.scsihw }}"]
+  changed_when: true
+
+- name: "VM {{ _vm.vmid }}: set drive lines whose declared options differ"
+  when: item.differs
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_disk_options_qm_command }}", set, "{{ _vm.vmid }}", "--{{ item.drive }}", "{{ item.value }}"]
+  changed_when: true
+  loop: "{{ _pve_vm_disk_options_lines }}"
+  loop_control:
+    label: "{{ item.drive }}"
+
+# On a running VM `qm set` queues the change; qm pending shows it as `new`.
+- name: "VM {{ _vm.vmid }}: read pending changes"
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_disk_options_qm_command }}", pending, "{{ _vm.vmid }}"]
+  register: _pve_vm_disk_options_pending
+  changed_when: false
+
+- name: "VM {{ _vm.vmid }}: record whether a change to a declared key is pending"
+  vars:
+    _keys: "{{ (['scsihw'] if _vm.scsihw is defined else []) + (_vm.disks | default({}) | list) }}"
+  when: _pve_vm_disk_options_pending.stdout_lines | select('match', '^new (' ~ (_keys | join('|')) ~ '):') | list | length > 0
+  ansible.builtin.set_fact:
+    pve_vm_disk_options_restart_required: "{{ pve_vm_disk_options_restart_required + [_vm.vmid] }}"

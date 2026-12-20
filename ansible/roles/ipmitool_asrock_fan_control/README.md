@@ -81,8 +81,8 @@ install_ipmitool_asrock_fan_control: true
 ipmitool_asrock_fan_control_labels:
   1: CPU fan
   2: Rear 80mm fans (dual fan adapter)
-  3: HBA 40mm fan
-  4: PCIe 120mm fan
+  3: Rear PCIe 60mm and 80mm fans
+  4: Top PCIe 120mm and HBA 40mm fans
   # 5 is empty
   6: Front 120mm fan 3
   7: Front 120mm fans 1 and 2 (dual fan adapter)
