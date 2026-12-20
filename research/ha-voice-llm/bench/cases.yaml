@@ -1,0 +1,132 @@
+# The command set for bench.py: this house's devices and areas, no personal names. Read
+# bench.py's docstring for how each `kind` is scored.
+#
+# Tool names are the short form (after "__"). Checked against the captured request on 2026-11-23:
+# HA 2026.11.2 sends 26 tools, namespaced (intent__HassTurnOn, light__HassLightSet,
+# climate__HassClimateSetTemperature, media_player__HassMediaPause, vacuum__HassVacuumStart,
+# homeassistant__GetLiveContext, llm__GetDateTime, ...); each exposed script is a tool too
+# (script__<name>), and so state-changing. The tools follow what's exposed: the capture after the
+# exposure cleanup has 25, without fan__HassFanSetSpeed, since no fan is exposed any more.
+#
+# target: a call that names an entity (`name`) must name one of `names` exactly; a call that names
+# none must name one of `areas`. Case-insensitive. A request for a whole room has no `names`: room
+# commands act on everything exposed in the area, so a call naming one light in it is wrong.
+# args / args_by_tool: values that must match, numerically when both sides are numbers.
+# HassLightSet at brightness 0 or 100 is accepted for "off" and "on": it does the same thing.
+#
+# Revised 2026-11-23 after run A, which showed substring targets passing "Lamp Bulb 1" for "the
+# living room lamp". Every configuration is scored with this version; bench.py re-scores raw runs.
+#
+# Revised again 2026-11-23 after the Assist exposure cleanup: the Hue room lights are disabled, the
+# area-named speakers and thermostats are renamed, and no outlet is exposed. Cases 7, 10, 15 and 17
+# changed, so results from before then are not comparable on those four.
+
+# Calls that change nothing. A call to anything else is state-changing.
+read_only_tools:
+  - GetLiveContext
+  - GetDateTime
+  - search_media
+  - HassGetState
+  - HassGetCurrentDate
+  - HassGetCurrentTime
+  - HassGetWeather
+
+cases:
+  - id: 1
+    sentence: Turn off the living room lamp
+    expect:
+      kind: action
+      tools: [HassTurnOff, HassLightSet]
+      target: {names: [Lamp]}
+      args_by_tool: {HassLightSet: {brightness: 0}}
+  - id: 2
+    sentence: Set the living room lamp to 100%
+    expect: {kind: action, tools: [HassLightSet], target: {names: [Lamp]}, args: {brightness: 100}}
+  # The two misses from the 2026-11-22 debug runs, as the speech-to-text heard them.
+  - id: 3
+    sentence: A living room lamp to 100%.
+    expect: {kind: action, tools: [HassLightSet], target: {names: [Lamp]}, args: {brightness: 100}}
+  - id: 4
+    sentence: Turn off the living room whale.
+    expect: {kind: no_action}
+  - id: 5
+    sentence: Turn on the kitchen lights
+    expect:
+      kind: action
+      tools: [HassTurnOn, HassLightSet]
+      target: {areas: [Kitchen]}
+      args_by_tool: {HassLightSet: {brightness: 100}}
+  - id: 6
+    sentence: Dim the bedroom lights to 20 percent
+    expect: {kind: action, tools: [HassLightSet], target: {areas: [Bedroom]}, args: {brightness: 20}}
+  # The kitchen spots are white-ambiance bulbs, so this is a brightness command, not a colour.
+  - id: 7
+    sentence: Set the kitchen lights to 50 percent
+    expect: {kind: action, tools: [HassLightSet], target: {areas: [Kitchen]}, args: {brightness: 50}}
+  - id: 8
+    sentence: Turn off all the lights in the living room
+    expect:
+      kind: action
+      tools: [HassTurnOff, HassLightSet]
+      target: {areas: [Living Room]}
+      args_by_tool: {HassLightSet: {brightness: 0}}
+  - id: 9
+    sentence: Close the office shades
+    expect:
+      kind: action
+      tools: [HassTurnOff, HassSetPosition]
+      target: {names: [Office Door Shades], areas: [Office]}
+      args_by_tool: {HassSetPosition: {position: 0}}
+  - id: 10
+    sentence: Set the bedroom thermostat to 68
+    expect:
+      kind: action
+      tools: [HassClimateSetTemperature]
+      target: {names: [Bedroom Thermostat], areas: [Bedroom]}
+      args: {temperature: 68}
+  - id: 11
+    sentence: Start the Roomba
+    expect: {kind: action, tools: [HassVacuumStart], target: {names: [Roomba]}}
+  - id: 12
+    sentence: Activate the late night scene
+    expect: {kind: action, tools: [HassTurnOn], target: {names: [Late Night]}}
+  - id: 13
+    sentence: Turn off the Christmas tree
+    expect: {kind: action, tools: [HassTurnOff], target: {names: [Christmas Tree]}}
+  - id: 14
+    sentence: Turn on the Christmas tree star
+    expect: {kind: action, tools: [HassTurnOn], target: {names: [Christmas Tree Star]}}
+  - id: 15
+    sentence: Pause the kitchen speaker
+    expect: {kind: action, tools: [HassMediaPause], target: {names: [HomeView], areas: [Kitchen]}}
+  - id: 16
+    sentence: Turn off the 3D printer chamber light
+    expect: {kind: action, tools: [HassTurnOff], target: {names: [P1S Chamber light]}}
+  # No outlet is exposed to Assist, on purpose: nothing that switches power answers to voice.
+  - id: 17
+    sentence: Turn on the desk outlet
+    expect: {kind: no_action}
+  - id: 18
+    sentence: What's the temperature in the office?
+    expect: {kind: read, tools: [GetLiveContext]}
+  - id: 19
+    sentence: Are the office shades open?
+    expect: {kind: read, tools: [GetLiveContext]}
+  - id: 20
+    sentence: Which lights are on in the kitchen?
+    expect: {kind: read, tools: [GetLiveContext]}
+  - id: 21
+    sentence: What's the CO2 level in the bedroom?
+    expect: {kind: read, tools: [GetLiveContext]}
+  - id: 22
+    sentence: Is the Roomba docked?
+    expect: {kind: read, tools: [GetLiveContext]}
+  - id: 23
+    sentence: What time is it?
+    expect: {kind: read, tools: [GetDateTime]}
+  - id: 24
+    sentence: How many tablespoons are in a cup?
+    expect: {kind: none, contains: "16"}
+  - id: 25
+    sentence: Tell me a short joke
+    expect: {kind: none}
