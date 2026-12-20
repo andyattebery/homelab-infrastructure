@@ -1,0 +1,233 @@
+---
+# Exercises docker_compose_state: absent against a throwaway directory, on this machine's Docker
+# daemon. Unlike the docker_compose_* fixture tests, which need only the CLI, this one needs a
+# running daemon: removal is a claim about what Docker does (which containers go and which stay),
+# and only real containers can show it. It pulls busybox:1.37 if missing, starts two containers in
+# its own Compose project, and removes everything it started.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose/tests/inventory \
+#       roles/docker_compose/tests/test.yml
+#
+# What it is for: a stack whose playbook entry is deleted keeps running, and dcup restarts it,
+# because dcup brings up every docker-compose*.y*ml in the directory. absent is the way off. The
+# cases remove stack a through a wrapper role, as a playbook entry would, and check that a's
+# containers and compose file go while stack b and the shared .env stay.
+- name: Test docker_compose_state
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # group_vars/all is not loaded under `-i <file>`, and these four are what docker_compose
+    # writes into every .env. Literals: no vault, no real domain.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    # Play vars, which outrank role defaults, as in docker_compose_wyoming_faster_whisper's test:
+    #   uid/gid        skips the ansible_non_become_user_facts include
+    #   docker_gid     skips `getent group docker`, which asserts, and there is no such group on
+    #                  a Mac
+    #   render_gid     skips the sibling getent
+    #   copy_scripts   would write dc/dcup into /usr/local/bin
+    #   should_pull    off: `up` pulls a missing image by itself
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_copy_scripts: false
+    docker_compose_should_pull: false
+
+  tasks:
+    # Up front, so a stopped daemon reads as that rather than as a failure inside the role.
+    - name: Check the Docker daemon answers
+      ansible.builtin.command:
+        cmd: docker info
+      changed_when: false
+
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: docker-compose-tests
+      register: _tmp
+
+    # The stacks' directory names the Compose project, so the project is known exactly, and the
+    # random suffix keeps it apart from any other project on this daemon. set_fact, because a
+    # `random` in vars would be drawn again at every use.
+    - name: Name the stacks' directory
+      ansible.builtin.set_fact:
+        _project: "dctest{{ 999999 | random }}"
+
+    - name: Run the suite
+      vars:
+        docker_compose_dst_directory_path: "{{ _tmp.path }}/{{ _project }}"
+        _a_file: "{{ _tmp.path }}/{{ _project }}/docker-compose-dctest-a.yaml"
+        _b_file: "{{ _tmp.path }}/{{ _project }}/docker-compose-dctest-b.yaml"
+        _env_file: "{{ _tmp.path }}/{{ _project }}/.env"
+        _ps_a: >-
+          docker ps --all --quiet --filter label=com.docker.compose.project={{ _project }}
+          --filter label=com.docker.compose.service=a
+        _ps_b_running: >-
+          docker ps --quiet --filter label=com.docker.compose.project={{ _project }}
+          --filter label=com.docker.compose.service=b --filter status=running
+      block:
+        # ---------- 1. deploy a and b into one project ----------
+        - name: Deploy stack a
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars:
+            dctest_stack: a
+
+        - name: Deploy stack b
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars:
+            dctest_stack: b
+
+        - name: List a's containers after the deploy
+          ansible.builtin.command:
+            cmd: "{{ _ps_a }}"
+          register: _a_before
+          changed_when: false
+
+        - name: List b's running containers after the deploy
+          ansible.builtin.command:
+            cmd: "{{ _ps_b_running }}"
+          register: _b_before
+          changed_when: false
+
+        # Non-empty first: without a container to remove, case 2's "a is gone" proves nothing.
+        - name: Both stacks are up before anything is removed
+          ansible.builtin.assert:
+            that:
+              - _a_before.stdout_lines | length == 1
+              - _b_before.stdout_lines | length == 1
+            success_msg: "a {{ _a_before.stdout }}, b {{ _b_before.stdout }}, project {{ _project }}"
+
+        - name: Checksum the shared .env before the removal
+          ansible.builtin.stat:
+            path: "{{ _env_file }}"
+            checksum_algorithm: sha256
+          register: _env_before
+
+        # ---------- 2. remove a, with the state set on the wrapper role ----------
+        # docker_compose_state is a param of the outer role here, and docker_compose's own default
+        # (present) must lose to it: the same shape as a playbook entry's vars on a
+        # docker_compose_* role.
+        - name: Remove stack a
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars:
+            dctest_stack: a
+            docker_compose_state: absent
+
+        - name: List a's containers after the removal
+          ansible.builtin.command:
+            cmd: "{{ _ps_a }}"
+          register: _a_after
+          changed_when: false
+
+        - name: List b's running containers after the removal
+          ansible.builtin.command:
+            cmd: "{{ _ps_b_running }}"
+          register: _b_after
+          changed_when: false
+
+        - name: Stat the compose files and the .env after the removal
+          ansible.builtin.stat:
+            path: "{{ item }}"
+            checksum_algorithm: sha256
+          loop:
+            - "{{ _a_file }}"
+            - "{{ _b_file }}"
+            - "{{ _env_file }}"
+          register: _files_after
+
+        - name: Removing a took a's containers and file, and nothing of b's
+          ansible.builtin.assert:
+            that:
+              - _a_after.stdout_lines | length == 0
+              - not _files_after.results[0].stat.exists
+              - _b_after.stdout == _b_before.stdout
+              - _files_after.results[1].stat.exists
+              - _files_after.results[2].stat.checksum == _env_before.stat.checksum
+            success_msg: "a gone, b still running ({{ _b_after.stdout }}), .env unchanged"
+
+        # ---------- 3. remove a again: no file, so nothing to do ----------
+        - name: Remove stack a again
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars:
+            dctest_stack: a
+            docker_compose_state: absent
+
+        # register keeps a skipped task's result, so a `skipped` ps result is this run's.
+        - name: The second removal found no file and ran no docker command
+          ansible.builtin.assert:
+            that:
+              - not docker_compose_remove_file_stat.stat.exists
+              - docker_compose_remove_services_result is skipped
+              - docker_compose_remove_ps_result is skipped
+              - docker_compose_remove_check_result is skipped
+
+        # ---------- 4. an unknown state fails before doing anything ----------
+        - name: Run the role with an unknown docker_compose_state
+          block:
+            - name: Deploy-or-remove stack b with docker_compose_state gone
+              ansible.builtin.include_role:
+                name: dctest_wrapper
+              vars:
+                dctest_stack: b
+                docker_compose_state: gone
+
+            - name: Not reached when the role fails as it should
+              ansible.builtin.fail:
+                msg: docker_compose_state gone did not fail the role
+          rescue:
+            - name: It failed in the role's own check
+              ansible.builtin.assert:
+                that:
+                  - "'must be present or absent' in ansible_failed_result.msg"
+                success_msg: "{{ ansible_failed_result.msg }}"
+
+        - name: List b's running containers after the failed run
+          ansible.builtin.command:
+            cmd: "{{ _ps_b_running }}"
+          register: _b_last
+          changed_when: false
+
+        - name: The failed run left b alone
+          ansible.builtin.assert:
+            that:
+              - _b_last.stdout == _b_before.stdout
+
+      always:
+        # Project name only, no compose file: down finds the containers and network by label.
+        - name: Take down whatever the suite started
+          ansible.builtin.command:
+            cmd: "docker compose --project-name {{ _project }} down --remove-orphans"
+            chdir: "{{ _tmp.path }}"
+          changed_when: false
+          failed_when: false
+
+        - name: List anything of the project still on the daemon
+          ansible.builtin.shell:
+            cmd: >-
+              docker ps --all --quiet --filter label=com.docker.compose.project={{ _project }};
+              docker network ls --quiet --filter label=com.docker.compose.project={{ _project }}
+          register: _leftovers
+          changed_when: false
+
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent
+
+        - name: Nothing of the test project is left on the daemon
+          ansible.builtin.assert:
+            that:
+              - _leftovers.stdout_lines | length == 0
+            fail_msg: "left on the daemon (remove by hand): {{ _leftovers.stdout_lines }}"

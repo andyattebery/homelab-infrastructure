@@ -1,0 +1,8 @@
+---
+# A long-running container that leaves nothing behind: no ports, volumes or bind mounts. init
+# forwards SIGTERM to sleep, so `rm --stop` doesn't wait out the 10 s stop timeout.
+services:
+  a:
+    image: busybox:1.37
+    init: true
+    command: ["sleep", "3600"]

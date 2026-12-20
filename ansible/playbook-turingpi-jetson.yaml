@@ -1,8 +1,5 @@
-# The Jetson's applications (turingpi/nodes.md), on the Orin's GPU, for Home Assistant's Assist:
-# - Wyoming speech-to-text, from faster-whisper-cuda-docker's arm64 image (CUDA 13.2, ctranslate2 compiled for
-#   sm_87). Why and the settings: docker_compose_wyoming_faster_whisper/README.md, "On a Jetson Orin".
-# - llama.cpp's server, the LLM for HA's llama.cpp integration.
-# And the host's power mode, and jtop, the GPU monitor.
+# The Jetson's applications (turingpi/nodes.md): llama.cpp's server, on the Orin's GPU, the LLM for Home
+# Assistant's Assist through HA's llama.cpp integration. And the host's power mode, and jtop, the GPU monitor.
 #
 # Run playbook-turingpi.yaml on the node first. Its data_disk_offload binds /var/lib/docker and
 # /var/lib/containerd from the data disk's pool (group_vars/turingpi), and Docker must start there. The
@@ -11,7 +8,7 @@
   hosts: turingpi-jetson-01
   become: true
   vars:
-    # The data disk's pool; the models land at <pool>/wyoming-faster-whisper and <pool>/llama-server/models.
+    # The data disk's pool; the model lands at <pool>/llama-server/models.
     docker_compose_dst_data_directory_path: "{{ data_disk_offload_mount_path }}"
   pre_tasks:
     - name: Check that Docker's directories are bound from the data disk
@@ -39,17 +36,6 @@
       vars:
         jetson_nvpmodel_mode: MAXN_SUPER
       tags: nvpmodel
-    # float16 rather than media-01's int8_float16: on the Orin it is the faster of the two, for ~0.7 GiB more
-    # of the shared 8 GB. No GPU device request: runtime: nvidia alone gives the container the GPU here, and the
-    # first run's device request failed with 'could not select device driver "nvidia"'
-    # (docker_compose_wyoming_faster_whisper/README.md, "On a Jetson Orin").
-    - role: docker_compose_wyoming_faster_whisper
-      vars:
-        wyoming_faster_whisper_model: turbo
-        wyoming_faster_whisper_extra_params: >-
-          --compute-type float16 --language en --beam-size 5 --vad-filter
-        wyoming_faster_whisper_gpu_device_request: false
-      tags: whisper
     # llama.cpp's server for Home Assistant's Assist, through HA's llama.cpp integration, on the
     # Orin's GPU. The image is llama-cpp-jetson: llama.cpp's own server image rebuilt on CUDA 13.2 for
     # sm_87 (its README says why). The model is pinned by revision and SHA-256; which one and why:
@@ -57,12 +43,8 @@
     #
     # --fit off, --cache-ram 0 and GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 are the published fix for
     # JetPack 7.2's NvMap crashes and OOM kills under llama.cpp's defaults. The memory limit leaves
-    # the OS ~0.8 GB of the 7.3 GiB visible. No GPU device request, as for whisper above
-    # (docker_compose_llama_server/README.md, "On a Jetson").
-    #
-    # This model and faster-whisper above don't both fit in the shared 8 GB. faster-whisper is stopped
-    # by hand while HA's speech-to-text runs on turingpi-rk1-01, so deploy this one alone:
-    # --tags llama_server. A run without tags starts faster-whisper again.
+    # the OS ~0.8 GB of the 7.3 GiB visible. No GPU device request (docker_compose_llama_server/README.md,
+    # "On a Jetson").
     - role: docker_compose_llama_server
       vars:
         llama_server_image_tag: server-b12648-cuda13.2

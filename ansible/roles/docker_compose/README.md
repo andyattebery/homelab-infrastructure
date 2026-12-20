@@ -1,7 +1,8 @@
 # docker_compose
 
 Deploys one Docker Compose stack: renders the compose file, merges the host's shared
-`.env`, copies config files and directories, then optionally pulls and brings it up.
+`.env`, copies config files and directories, then optionally pulls and brings it up. With
+`docker_compose_state: absent` it takes the stack off the host instead (*Removing a stack*).
 
 Almost every other `docker_compose_*` role wraps this one via `include_role`. It does not
 manage the Docker daemon, users, or networks — the caller's compose file does that.
@@ -25,6 +26,7 @@ Optional: `tailscale_tailnet` — when defined it is added as `TAILSCALE_TAILNET
 
 | Name | Default | Notes |
 | --- | --- | --- |
+| `docker_compose_state` | `present` | `absent` removes the stack instead of deploying it; see *Removing a stack*. Any other value fails the role's first task. |
 | `docker_compose_dst_directory_path` | `/opt/docker-compose` | Where compose files and `.env` are written. Also `set_fact`-ed — see Facts. |
 | `docker_compose_dst_data_directory_path` | = `dst_directory_path` | Where config files/dirs and container data live. Exposed to compose as `DOCKER_DATA_DIRECTORY`. Set this per host when data belongs on a different filesystem from the compose files. |
 | `docker_compose_dst_file_name` | source basename | **`.j2` is not stripped.** A `.j2` source deploys a `.j2` destination, which `files/dc` then cannot see because it globs `docker-compose*.y*ml`. Set explicitly for any `.j2` source. |
@@ -83,6 +85,37 @@ Two consequences worth knowing before adding variables:
   agree on its value, because whichever runs last wins for every stack on that host.
 - Values **accumulate**. A variable a role stops setting is not removed from `.env`; it
   persists until the file is deleted.
+
+## Removing a stack
+
+`docker_compose_state: absent` runs `tasks/remove.yaml` and nothing else: no facts, no `.env`,
+no pull or `up`. It works from the **deployed** compose file (`docker_compose_dst_file_path`):
+
+1. `<base> config --services` names the file's services, and `<base> ps --all --quiet
+   <services>` lists their containers, stopped ones included.
+   - By name, because every compose file in the directory belongs to one Compose project, named
+     after the directory.
+   - Without names, `ps` also lists the other stacks' containers, as orphans of this file.
+     Compose v5.5.0 does that by default, and this role's own test caught it.
+2. If it lists any, `<base> rm --stop --force <services>` stops and removes them. `rm`, not
+   `down`: `down` also removes the project's default network, which the other stacks are
+   attached to.
+3. `ps` runs again and must list nothing, or the role fails.
+4. The compose file is deleted, so `dc` and `dcup` no longer bring the stack up.
+
+A missing compose file means there is nothing to remove: the role changes nothing and doesn't
+fail.
+
+Left in place: the shared `.env` (its names are host-global, and another stack may use one),
+config files, data directories, images and volumes. Deploying again with `present` picks the data
+back up.
+
+To retire a stack, set `docker_compose_state: absent` on its playbook entry and run the play
+(the entry's tag is enough). Only then delete the entry. Deleting it first leaves the stack
+running, and `dcup` keeps restarting it, because it brings up every `docker-compose*.y*ml` in
+the directory.
+
+`tests/test.yml` checks this on real containers, so it needs a running Docker daemon.
 
 ## Alternate entrypoint
 

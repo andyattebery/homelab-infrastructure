@@ -1,0 +1,9 @@
+---
+# Stands in for a docker_compose_* role: it include_roles docker_compose with its own vars, the
+# way docker_compose_wyoming_faster_whisper does. The test picks the stack with dctest_stack
+# (a or b), and sets docker_compose_state on this role, the way a playbook entry sets it.
+- name: Run docker_compose for a dctest stack
+  vars:
+    docker_compose_src_file_path: files/docker-compose-dctest-{{ dctest_stack }}.yaml
+  ansible.builtin.include_role:
+    name: docker_compose

@@ -1,0 +1,60 @@
+---
+# docker_compose_state: absent. Takes this compose file's stack off the host and does nothing else
+# (README, "Removing a stack"). It works from the deployed file: that file names the services, and
+# dc and dcup bring it up for as long as it exists.
+- name: "Stat {{ docker_compose_dst_file_path }}"
+  ansible.builtin.stat:
+    path: "{{ docker_compose_dst_file_path }}"
+  register: docker_compose_remove_file_stat
+
+- name: Remove the stack's containers
+  when: docker_compose_remove_file_stat.stat.exists
+  block:
+    - name: "Get the services of {{ docker_compose_dst_file_path }}"
+      become: false
+      ansible.builtin.command:
+        cmd: "{{ docker_compose_base_command }} config --services"
+      register: docker_compose_remove_services_result
+      changed_when: false
+
+    # By service name, always. Every compose file in the directory is one Compose project, and
+    # without names `ps` also lists the other stacks' containers, as orphans of this file. --all,
+    # so a stopped container counts too: dcup would start it again.
+    - name: "List the containers of {{ docker_compose_dst_file_path }}"
+      when: docker_compose_remove_services_result.stdout_lines | length > 0
+      become: false
+      ansible.builtin.command:
+        cmd: >-
+          {{ docker_compose_base_command }} ps --all --quiet
+          {{ docker_compose_remove_services_result.stdout_lines | join(' ') }}
+      register: docker_compose_remove_ps_result
+      changed_when: false
+
+    # rm, not down: down also removes the project's default network, which the other stacks are
+    # attached to.
+    - name: "Stop and remove the containers of {{ docker_compose_dst_file_path }}"
+      when: docker_compose_remove_ps_result.stdout_lines | default([]) | length > 0
+      become: false
+      ansible.builtin.command:
+        cmd: >-
+          {{ docker_compose_base_command }} rm --stop --force
+          {{ docker_compose_remove_services_result.stdout_lines | join(' ') }}
+      changed_when: true
+
+    - name: "Check that no container of {{ docker_compose_dst_file_path }} is left"
+      when: docker_compose_remove_services_result.stdout_lines | length > 0
+      become: false
+      ansible.builtin.command:
+        cmd: >-
+          {{ docker_compose_base_command }} ps --all --quiet
+          {{ docker_compose_remove_services_result.stdout_lines | join(' ') }}
+      register: docker_compose_remove_check_result
+      changed_when: false
+      failed_when: >-
+        docker_compose_remove_check_result.rc != 0 or
+        docker_compose_remove_check_result.stdout_lines | length > 0
+
+- name: "Delete {{ docker_compose_dst_file_path }}"
+  ansible.builtin.file:
+    path: "{{ docker_compose_dst_file_path }}"
+    state: absent

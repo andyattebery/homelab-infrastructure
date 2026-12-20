@@ -11,6 +11,11 @@ docker_compose_should_prune: false
 docker_compose_copy_scripts: true
 docker_compose_data_dirs: []
 
+# present renders the stack and brings it up. absent takes it off the host instead: it stops and
+# removes the containers of the deployed compose file's services, deletes that file, and does
+# nothing else (README, "Removing a stack").
+docker_compose_state: present
+
 docker_compose_up_command: "{{ docker_compose_base_command }} up --detach"
 
 docker_compose_default_envs:

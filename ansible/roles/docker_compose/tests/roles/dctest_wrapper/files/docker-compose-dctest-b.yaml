@@ -1,0 +1,7 @@
+---
+# The stack that must survive a's removal: same project, same shared .env.
+services:
+  b:
+    image: busybox:1.37
+    init: true
+    command: ["sleep", "3600"]

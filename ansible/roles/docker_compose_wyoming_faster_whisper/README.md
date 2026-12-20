@@ -275,9 +275,9 @@ small, but "small" is not "free".
   25 W were 1.74 s against 1.96 s, so `int8_float16` is slower there, for about 0.7 GiB less.
   - Source: turingpi.com/whisper-vs-parakeet-jetson-orin-nano-benchmarks, 2026-10-26.
   - Switch to `int8_float16` only if memory runs short.
-- **Data:** the calling playbook points `docker_compose_dst_data_directory_path` at the data disk's
-  pool (`data_disk_offload_mount_path`), so the model cache lands on the NVMe rather than the
-  microSD card.
+- **Data:** point `docker_compose_dst_data_directory_path` at the data disk's pool
+  (`data_disk_offload_mount_path`), so the model cache lands on the NVMe rather than the microSD
+  card.
 
 ## On a CPU: the stock image
 
