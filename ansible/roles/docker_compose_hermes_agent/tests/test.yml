@@ -1,0 +1,239 @@
+---
+# Exercises docker_compose_hermes_agent against a throwaway directory: the whole role, on localhost. It pulls nothing,
+# starts nothing and contacts no host. It needs a running Docker daemon, because the role asks it for containers to
+# restart (docker_compose's restart_container.yaml).
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose_hermes_agent/tests/inventory \
+#       roles/docker_compose_hermes_agent/tests/test.yml
+#
+# What it is for:
+# - The managed config pins Hermes's window only when the caller asks for that. Unpinned, Hermes takes the window its model
+#   server reports, so a pin left in by accident would hold it to one model's window for good.
+# - The managed env holds what a named profile can't get any other way. Without it such a profile has no model, while the
+#   default one works, so nothing else would show it.
+# - The managed config says the model reads pictures only when the caller says so, and only as a real boolean. Hermes knows
+#   nothing else about a self-hosted model, and a picture it sends to a server that can't read it fails the turn.
+- name: Test docker_compose_hermes_agent
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # group_vars/all is not loaded under `-i <file>`, and these four are what docker_compose writes into every .env.
+    # Literals: no vault, no real domain.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    # Play vars, which outrank role defaults. Each turns off a docker_compose step that needs root, a docker group, a
+    # registry or the containers themselves, as in docker_compose_wyoming_faster_whisper's test.
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_copy_scripts: false
+    docker_compose_should_pull: false
+    docker_compose_should_run_up: false
+
+    hermes_agent_model: some-model
+    hermes_agent_model_base_url: http://model-server:8080/v1
+    hermes_agent_model_api_key: NotARealKey0123456789
+    hermes_agent_searxng_url: https://search.example.test
+    hermes_agent_sign_in_username: tester
+    hermes_agent_sign_in_password: NotARealPassword0123456789
+    hermes_agent_sign_in_secret: NotARealSecret0123456789NotARealSecret0123456789
+
+    _compose_dir: "{{ _tmp.path }}/compose"
+    _data_dir: "{{ _tmp.path }}/data"
+    _managed: "{{ lookup('ansible.builtin.file', _data_dir ~ '/hermes-agent/managed-config.yaml') | from_yaml }}"
+    # The lines that set something, without the comments.
+    _managed_env: >-
+      {{ lookup('ansible.builtin.file', _data_dir ~ '/hermes-agent/managed.env').splitlines()
+         | reject('match', '#') | list }}
+    _every_profile_gets:
+      - OPENAI_BASE_URL=http://model-server:8080/v1
+      - OPENAI_API_KEY=NotARealKey0123456789
+      - SEARXNG_URL=https://search.example.test
+    _compose: "{{ lookup('ansible.builtin.file', _compose_dir ~ '/docker-compose-hermes-agent.yaml') | from_yaml }}"
+    _unpinned:
+      model:
+        provider: custom
+        default: some-model
+        base_url: http://model-server:8080/v1
+        key_env: OPENAI_API_KEY
+      webapp:
+        enabled: true
+        host: 0.0.0.0
+        port: 9120
+        public_url: https://hermes.example.test
+      web:
+        search_backend: searxng
+        keyless_fallback: false
+      browser:
+        chromium_args: ["--proxy-server=http://hermes-proxy:3128"]
+
+  tasks:
+    # Up front, so a stopped daemon reads as that rather than as a failure inside the role.
+    - name: Check the Docker daemon answers
+      ansible.builtin.command:
+        cmd: docker info
+      changed_when: false
+
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: hermes-tests
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        # The role waits for the config.yaml Hermes writes at its first boot, then takes the model section out of it.
+        # No Hermes runs here, so the test plays that part.
+        - name: Create Hermes's data directory
+          ansible.builtin.file:
+            path: "{{ _data_dir }}/hermes-agent/data"
+            state: directory
+            mode: "0700"
+
+        - name: Leave Hermes's own config.yaml there
+          ansible.builtin.copy:
+            dest: "{{ _data_dir }}/hermes-agent/data/config.yaml"
+            content: |
+              model:
+                default: "some/model"
+                provider: "auto"
+                base_url: "https://models.example.test/v1"
+              _config_version: 1
+            mode: "0600"
+
+        # ---------- 1. no window given ----------
+        - name: Deploy without a window
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+
+        - name: Hermes's window is not pinned, and everything else is
+          ansible.builtin.assert:
+            that:
+              - _managed == _unpinned
+            fail_msg: "{{ _managed | to_json }}"
+
+        # Hermes doesn't give a named profile these from the container's environment, so they have to be in this file.
+        - name: Stat the managed env
+          ansible.builtin.stat:
+            path: "{{ _data_dir }}/hermes-agent/managed.env"
+          register: _managed_env_stat
+
+        - name: Every profile gets the model server and the search engine
+          ansible.builtin.assert:
+            that:
+              - _managed_env == _every_profile_gets
+              - _managed_env_stat.stat.mode == '0600'
+              - "'${DOCKER_DATA_DIRECTORY}/hermes-agent/managed.env:/etc/hermes/.env:ro' in _compose.services.hermes.volumes"
+            fail_msg: "{{ _managed_env | to_json }}"
+
+        # The helper goes by the keys the managed config pins, so it must not miss the one that is gone.
+        - name: The role still takes the model section out of Hermes's own config.yaml
+          vars:
+            _own: "{{ lookup('ansible.builtin.file', _data_dir ~ '/hermes-agent/data/config.yaml') | from_yaml }}"
+          ansible.builtin.assert:
+            that:
+              - "'model' not in _own"
+              - _own._config_version == 1
+            fail_msg: "{{ _own | to_json }}"
+
+        # ---------- 2. a window ----------
+        - name: Deploy with a window
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+            hermes_agent_model_context_length: 131072
+
+        - name: Hermes's window is pinned
+          ansible.builtin.assert:
+            that:
+              - "_managed == _unpinned | combine({'model': {'context_length': 131072}}, recursive=True)"
+            fail_msg: "{{ _managed | to_json }}"
+
+        # ---------- 3. a window Hermes refuses ----------
+        - name: Try a window under Hermes's minimum
+          block:
+            - name: Deploy with it
+              ansible.builtin.include_role:
+                name: docker_compose_hermes_agent
+              vars:
+                docker_compose_dst_directory_path: "{{ _compose_dir }}"
+                docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+                hermes_agent_model_context_length: 32000
+
+            - name: Note that nothing refused it
+              ansible.builtin.set_fact:
+                _refused_by: nothing
+          rescue:
+            - name: Note the task that refused it
+              ansible.builtin.set_fact:
+                _refused_by: "{{ ansible_failed_task.name }}"
+
+        - name: The role refused it before writing anything
+          ansible.builtin.assert:
+            that:
+              - _refused_by == 'Assert the model and search settings'
+              - _managed.model.context_length == 131072
+            fail_msg: "refused by: {{ _refused_by }}"
+            success_msg: "refused by: {{ _refused_by }}"
+
+        # ---------- 4. a model that reads pictures ----------
+        - name: Deploy with pictures
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+            hermes_agent_model_supports_vision: true
+
+        - name: Hermes is told the model reads pictures, and nothing else changes
+          ansible.builtin.assert:
+            that:
+              - "_managed == _unpinned | combine({'model': {'supports_vision': true}}, recursive=True)"
+            fail_msg: "{{ _managed | to_json }}"
+
+        # ---------- 5. a word where Hermes wants a boolean ----------
+        # Hermes reads only a real boolean (agent/image_routing.py, _coerce_capability_bool), and a string from -e is not one.
+        - name: Try a string for pictures
+          block:
+            - name: Deploy with it
+              ansible.builtin.include_role:
+                name: docker_compose_hermes_agent
+              vars:
+                docker_compose_dst_directory_path: "{{ _compose_dir }}"
+                docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+                hermes_agent_model_supports_vision: "yes"
+
+            - name: Note that nothing refused the string
+              ansible.builtin.set_fact:
+                _refused_by: nothing
+          rescue:
+            - name: Note the task that refused the string
+              ansible.builtin.set_fact:
+                _refused_by: "{{ ansible_failed_task.name }}"
+
+        - name: The role refused the string before writing anything
+          ansible.builtin.assert:
+            that:
+              - _refused_by == 'Assert the model and search settings'
+              - _managed.model.supports_vision is sameas true
+            fail_msg: "refused by: {{ _refused_by }}"
+            success_msg: "refused by: {{ _refused_by }}"
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

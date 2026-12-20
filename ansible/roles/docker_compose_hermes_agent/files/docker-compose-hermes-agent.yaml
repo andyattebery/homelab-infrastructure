@@ -1,0 +1,81 @@
+---
+# Hermes Agent (github.com/NousResearch/hermes-agent) behind an egress fence. README.md gives the reason for each setting.
+#
+# hermes is on hermes-internal only: a Docker network with no route out. hermes-proxy (Squid) is its one way out and
+# refuses private addresses except the model server and SearXNG. hermes-web (socat) carries Traefik's traffic in.
+services:
+  hermes:
+    container_name: hermes
+    image: nousresearch/hermes-agent:${HERMES_AGENT_IMAGE_TAG}
+    restart: unless-stopped
+    command: gateway run
+    environment:
+      # The stage2 hook remaps the image's hermes user to these, so /opt/data stays the deploy user's.
+      HERMES_UID: ${PUID}
+      HERMES_GID: ${PGID}
+      TZ: ${TZ}
+      # Cron schedules and the agent's clock.
+      HERMES_TIMEZONE: ${TZ}
+      # Both names are on Hermes's scrub list, so no tool subprocess sees them. With OPENAI_BASE_URL set, the key goes only
+      # to that origin.
+      OPENAI_BASE_URL: ${HERMES_AGENT_MODEL_BASE_URL}
+      OPENAI_API_KEY: ${HERMES_AGENT_MODEL_API_KEY}
+      SEARXNG_URL: ${HERMES_AGENT_SEARXNG_URL}
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_AGENT_SIGN_IN_USERNAME}
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_AGENT_SIGN_IN_PASSWORD}
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_AGENT_SIGN_IN_SECRET}
+      # Both casings: curl reads only the lowercase http_proxy.
+      HTTP_PROXY: http://hermes-proxy:3128
+      HTTPS_PROXY: http://hermes-proxy:3128
+      http_proxy: http://hermes-proxy:3128
+      https_proxy: http://hermes-proxy:3128
+      NO_PROXY: "localhost,127.0.0.1,::1"
+      no_proxy: "localhost,127.0.0.1,::1"
+    volumes:
+      - ${DOCKER_DATA_DIRECTORY}/hermes-agent/data:/opt/data
+      # Single files, not /etc/hermes: the image keeps chromium-executable-path and its provenance stamp there.
+      - ${DOCKER_DATA_DIRECTORY}/hermes-agent/managed-config.yaml:/etc/hermes/config.yaml:ro
+      # The model server and SearXNG again: from the environment above, Hermes gives them to the default profile only.
+      - ${DOCKER_DATA_DIRECTORY}/hermes-agent/managed.env:/etc/hermes/.env:ro
+    # Chromium needs shared memory. The limits are upstream's own compose example: they keep a runaway browser from
+    # starving the host's other workloads, and keep an out-of-memory kill inside this container's cgroup instead of the
+    # host's largest process.
+    shm_size: 1gb
+    mem_limit: 4g
+    cpus: 2
+    depends_on:
+      - hermes-proxy
+    networks:
+      - hermes-internal
+  hermes-proxy:
+    container_name: hermes-proxy
+    image: ubuntu/squid:${HERMES_AGENT_SQUID_IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ${DOCKER_DATA_DIRECTORY}/hermes-agent/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - hermes-internal
+      - traefik
+  hermes-web:
+    container_name: hermes-web
+    image: alpine/socat:${HERMES_AGENT_SOCAT_IMAGE_TAG}
+    restart: unless-stopped
+    command: TCP-LISTEN:9120,fork,reuseaddr TCP:hermes:9120
+    networks:
+      - hermes-internal
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.hermes.rule=Host(`${HERMES_AGENT_SUBDOMAIN}.${DOMAIN_NAME}`)
+      - traefik.http.routers.hermes.service=hermes
+      - traefik.http.services.hermes.loadbalancer.server.port=9120
+
+networks:
+  hermes-internal:
+    name: hermes-internal
+    internal: true
+  traefik:
+    name: traefik
+    external: true

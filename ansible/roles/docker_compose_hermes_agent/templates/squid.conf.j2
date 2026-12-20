@@ -1,0 +1,41 @@
+# Squid: Hermes Agent's only way out of hermes-internal (docker_compose_hermes_agent). README.md, "The fence", gives the
+# reasons.
+#
+# A complete file on purpose. Ubuntu's default squid.conf includes conf.d/, and this image rewrites conf.d/debian.conf to
+# `http_access allow localnet`: included, that rule would let Hermes reach every private address before the denies below.
+{% set model = hermes_agent_model_base_url | urlsplit %}
+{% set search = hermes_agent_searxng_url | urlsplit %}
+http_port 3128
+max_filedescriptors 1024
+pinger_enable off
+cache deny all
+# No pid file. Squid refuses to start while one names a running process, and a container's /run outlives a restart. A Squid
+# that was killed before it deleted its own could never start again: the number was one of the image's supervisor's threads.
+pid_filename none
+# Off: it would be the agent's browsing history, and nothing reads it. cache.log is in `docker exec hermes-proxy pebble logs
+# squid`.
+access_log none
+via off
+forwarded_for delete
+
+acl SSL_ports port 443
+acl Safe_ports port 80 443
+acl CONNECT method CONNECT
+
+# The only private endpoints Hermes may reach: its model server and its search engine, each one host on one port.
+acl model_host dstdomain {{ model.hostname }}
+acl model_port port {{ model.port or (443 if model.scheme == 'https' else 80) }}
+acl search_host dstdomain {{ search.hostname }}
+acl search_port port {{ search.port or (443 if search.scheme == 'https' else 80) }}
+
+# Matched on the resolved address: unspecified, RFC 1918, CGNAT (Tailscale), loopback, link-local, benchmarking,
+# multicast and reserved space, IPv4 and IPv6.
+acl private_dst dst 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3
+acl private_dst dst ::/128 ::1/128 fc00::/7 fe80::/10 ff00::/8
+
+http_access allow model_host model_port
+http_access allow search_host search_port
+http_access deny private_dst
+http_access deny !Safe_ports
+http_access deny CONNECT !SSL_ports
+http_access allow all

@@ -1,0 +1,26 @@
+---
+# The published image's tag. `stable` (also `latest`) moves only when a release passes Hermes's release gate (upstream
+# website/docs/user-guide/docker.md, "Image channels and runtime ownership"). Versioned tags carry a leading v on Docker
+# Hub: `v0.23.1`, not the `X.Y.Z` the docs show.
+hermes_agent_image_tag: stable
+
+# Squid 7.2 on Ubuntu 26.04, Canonical's maintained track for this rock (supported until 05/2031). A track keeps its
+# Squid version, so templates/squid.conf.j2 stays valid across rebuilds; `latest` could move to a new major release.
+hermes_agent_squid_image_tag: 7.2-26.04_edge
+
+# socat's command line is stable, so its tag floats.
+hermes_agent_socat_image_tag: latest
+
+# The Webapp's address is <subdomain>.<domain_name>, through the host's Traefik.
+hermes_agent_subdomain: hermes
+
+# hermes_agent_model_context_length pins Hermes's window. It is optional, and has no default: unset, Hermes takes the
+# window its model server reports (README.md, "The window").
+
+# hermes_agent_model_supports_vision, true or false, tells Hermes whether its model reads pictures. It is optional, and has no
+# default: unset, Hermes looks the model up in its catalogs, which don't know a self-hosted one, so its pictures go through
+# a text description (README.md, "Pictures").
+
+# Required, with no defaults (README.md, "Required inputs"): hermes_agent_model, hermes_agent_model_base_url,
+# hermes_agent_model_api_key, hermes_agent_searxng_url, hermes_agent_sign_in_username, hermes_agent_sign_in_password
+# and hermes_agent_sign_in_secret.

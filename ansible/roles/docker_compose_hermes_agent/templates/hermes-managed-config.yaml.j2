@@ -1,0 +1,32 @@
+---
+# Hermes Agent's managed config (docker_compose_hermes_agent), mounted read-only at /etc/hermes/config.yaml. Hermes lays
+# these keys over /opt/data/config.yaml leaf by leaf and refuses to change them; every other key stays Hermes's own.
+# A file that does not parse is ignored as a whole, with only a warning in Hermes's log.
+model:
+  provider: custom
+  default: {{ hermes_agent_model | to_json }}
+  base_url: {{ hermes_agent_model_base_url | to_json }}
+  # The variable the compose file fills. Hermes strips it from every tool subprocess.
+  key_env: OPENAI_API_KEY
+{% if hermes_agent_model_context_length is defined %}
+  context_length: {{ hermes_agent_model_context_length | int }}
+{% endif %}
+{% if hermes_agent_model_supports_vision is defined %}
+  # Pictures go to the model as they are, not as a description written by a second call (README.md, "Pictures").
+  supports_vision: {{ hermes_agent_model_supports_vision | to_json }}
+{% endif %}
+webapp:
+  enabled: true
+  # In a container, the only bind hermes-web can reach. A non-loopback bind requires sign-in.
+  host: 0.0.0.0
+  port: 9120
+  public_url: {{ ('https://' ~ hermes_agent_subdomain ~ '.' ~ domain_name) | to_json }}
+web:
+  search_backend: searxng
+  # No third-party search or extract. SearXNG is search-only, so web_extract has no backend and the agent reads pages
+  # with its browser.
+  keyless_fallback: false
+browser:
+  # The browser's page loads go through the fence, whatever Chromium does with the proxy variables.
+  chromium_args:
+    - --proxy-server=http://hermes-proxy:3128
