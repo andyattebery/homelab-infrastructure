@@ -1,0 +1,29 @@
+---
+- name: Validate the interval
+  ansible.builtin.assert:
+    that: textfile_collector_rockchip_interval_seconds | int >= 2
+    fail_msg: >-
+      textfile_collector_rockchip_interval_seconds must be at least 2: each run reads the
+      per-second sources once a second, interval - 1 times.
+
+- name: Deploy the metrics script
+  ansible.builtin.copy:
+    src: rockchip_metrics.py
+    dest: "{{ textfile_collector_rockchip_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure the rockchip textfile collector
+  ansible.builtin.include_role:
+    name: textfile_collector
+  vars:
+    textfile_collector_name: rockchip
+    textfile_collector_interval_seconds: "{{ textfile_collector_rockchip_interval_seconds }}"
+    textfile_collector_source_cmd: >-
+      {{ textfile_collector_rockchip_script_path }}
+      --npu-debugfs {{ textfile_collector_rockchip_npu_debugfs_dir | quote }}
+      --npu-devfreq {{ textfile_collector_rockchip_npu_devfreq_dir | quote }}
+      --dmc-devfreq {{ textfile_collector_rockchip_dmc_devfreq_dir | quote }}
+      --dmabuf {{ textfile_collector_rockchip_dmabuf_dir | quote }}
+      --reads {{ (textfile_collector_rockchip_interval_seconds | int) - 1 }}

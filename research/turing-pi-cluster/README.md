@@ -78,6 +78,31 @@ What shows `turingpi-jetson-01`'s GPU load, GPU memory and per-process GPU use o
 - **Prometheus:** tegra-exporter is the one `tegrastats` exporter written for R39's format. The jtop-based ones were tested on JetPack 6 and older. node_exporter exports no GPU or nvmap figures.
 - **tegratop** reads the same load file as jtop. It has no GPU memory or processes, and it predates JetPack 7.2.
 
+## NPU monitoring on the RK1s (2026-11-22)
+
+What shows the NPU's load, per-process use and memory on `turingpi-rk1-01` and `turingpi-rk1-02`, on vendor kernel 6.1.172 with rknpu 0.9.8. Details: [rk1-npu-monitoring.md](rk1-npu-monitoring.md).
+
+**Bottom line: NPU load comes from one root-only file, `/sys/kernel/debug/rknpu/load`, which the tools below read. No tool shows NPU memory, because the driver doesn't count it.**
+- **Pick: rkmon v0.4.0 under `sudo`, for a live view.** It is installed on both RK1s by `ansible/playbook-turingpi-rk1.yaml` (`--tags rkmon`).
+  - For a single check during a job, `watch` on the load file gives the same per-core numbers.
+  - As root, rkmon turns on the video driver's load accounting, which has no effect here because no service uses the VPU.
+  - Its `p` key pins the governors at `performance` until a second `p` or a clean quit. An ssh drop leaves them pinned until reboot.
+- **The no-root figure is stale.** The NPU's devfreq `load` read 100% while debugfs read 0% on every core.
+- **nvtop** has a Rockchip NPU backend from 3.3.0, but Ubuntu 26.04's package is 3.2.0. nvtop 3.4.0 has an aarch64 AppImage.
+  - It shows one load figure averaged over the three cores, plus the NPU clock and temperature.
+  - Its "memory" is system RAM, and it doesn't see the kbase GPU.
+- **rkmon v0.4.0 under `sudo`** shows per-core load, plus the GPU, DDR, VPU, RGA, temperatures and CMA. rktop and sbctop also show per-core load.
+- **Memory:** the NPU's buffers are system RAM, charged to the process that allocates them [I]. So the Immich ML container's `docker stats` figure is the nearest one.
+- **Per process:** no tool, because the driver keeps no per-process count. DRM's `clients` table (`/sys/kernel/debug/dri/1/clients`) shows which processes hold the NPU open, but not their use.
+- **Beszel** on the nodes shows neither. Its user can't read debugfs, and it isn't in the `docker` group.
+- **Prometheus:** three exporters exist: rpardini's node_exporter fork, `yinguobing/rknpu-exporter` and `rktopng`. All are small single-maintainer projects that read once per scrape as root.
+  - The RK1s use the repo's own `textfile_collector_rockchip` instead, through the existing `node` scrape, with no new daemon.
+  - It exports the NPU's per-core load and powered share, as 15 s means of a read per second. It also exports the NPU's clock and voltage, the DDR clock, and the dma-buf totals.
+- **Other Rockchip metrics:**
+  - node_exporter already exports the NPU's temperature, CMA, and the DDR and GPU throttle states.
+  - Three files that look passive aren't, so none is read: debugfs `freq` powers the NPU on, devfreq `load` (a stub for the NPU, a DFI counter read for DDR), and `rk_dmabuf/sgt`.
+  - The GPU, VPU and RGA are unused here.
+
 ## Hardware
 
 | Slot | Module | Data disk (from `hardware/ssd-inventory.md`, "Unused / shelved") |
@@ -185,3 +210,6 @@ Kairos is out: it has no RK3588 support and no Orin Nano model.
 | [rk1-os-releases.md](rk1-os-releases.md) | 2026-10-01 follow-up: current RK1 releases (Turing, Armbian Ubuntu 26.04 / Debian 13 on vendor 6.1.172, kurochan's builds), and Ubuntu 26.04's generic 7.0 kernel on the RK1 with its EFI boot path |
 | [ops-findings.md](ops-findings.md) | The fixed-IP block, NIM behaviour, vaulted values, jetson-01's role, earlier attempts in the repo, local tooling |
 | [orin-gpu-monitoring.md](orin-gpu-monitoring.md) | 2026-11-22: GPU monitoring on the Orin under L4T R39.2. Why NVML tools are blank; what `tegrastats`, jtop, tegratop, Beszel, tegra-exporter, the jtop-based exporters and node_exporter each show; R39's `tegrastats` format |
+| [rk1-npu-monitoring.md](rk1-npu-monitoring.md) | 2026-11-22: NPU monitoring on the RK1s under vendor 6.1.172. rknpu 0.9.8's debugfs, why devfreq's load is stale, and why there is no NPU memory or per-process figure; what nvtop 3.2.0 and 3.4.0, rkmon, rktop, sbctop, rknputop, Beszel and `docker stats` each show, which to use, rkmon's install, the Prometheus options and the collector chosen, and the other Rockchip metrics and which reads aren't passive |
+| [rk1-larger-llms.md](rk1-larger-llms.md) | 2026-11-23: LLMs larger than 4B on a 16 GB RK1, for a general tool-calling LLM. Why only MoE models stay above ~5 tok/s (memory bandwidth); gpt-oss-20b, Qwen3-30B-A3B-2507 and Gemma-4-26B-A4B on llama.cpp's CPU path, and MiniCPM-V-4.7-35B-A3B streamed on open_rknpu2_lm_infer's NPU; vendor quality scores; what is too slow (dense 8–27B, RKLLM, the Mali GPU, multiple boards); open_rknpu2_lm_infer's architectures, checkpoints, converter and API at v0.13.0-rc.1; the other backends |
+| [rk1-qwen3.5-9b-conversion.md](rk1-qwen3.5-9b-conversion.md) | 2026-11-24: what converting Qwen3.5-9B for open_rknpu2_lm_infer takes. The checkpoint format its loader requires, the two engine limits that hit the 9B (no images; no MTP if rotated), why the published converter can't load Qwen3.5 (transformers 5, llmcompressor 0.15), the step list with an 8-bit smoke test, hardware (media-01's A4000 vs ROCm vs a rented GPU), effort and risk |

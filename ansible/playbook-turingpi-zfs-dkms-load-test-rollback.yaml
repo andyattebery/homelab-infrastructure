@@ -1,0 +1,382 @@
+---
+# Undoes playbook-turingpi-zfs-dkms-load-test.yaml on each host, from the baseline that run wrote to
+# <evidence dir>/<host>/: unloads zfs, purges every package the run added, removes the paths it
+# created, rebuilds rk1-02's initramfs if it still differs, then checks packages, paths and /boot
+# against the baseline and writes rollback-report.txt there. Run it after every test run, pass or
+# fail. Run again, it changes nothing. A host the test never reached fails the first task: there is
+# nothing to undo on it.
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-turingpi-zfs-dkms-load-test-rollback.yaml \
+#     -e zfs_dkms_load_test_evidence_dir=<the test's evidence dir>
+#
+# After a Jetson-only test, add -l turingpi-jetson-01.
+- name: ZFS DKMS load test rollback
+  hosts: turingpi-rk1-02:turingpi-jetson-01
+  become: true
+  gather_facts: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    LC_ALL: C.UTF-8
+  vars:
+    zfs_dkms_load_test_apt: [apt-get, -o, "DPkg::Lock::Timeout=300"]
+    zfs_dkms_load_test_evidence: "{{ zfs_dkms_load_test_evidence_dir }}/{{ inventory_hostname }}"
+    zfs_dkms_load_test_kinds:
+      turingpi-rk1-02: armbian
+      turingpi-jetson-01: l4t
+    zfs_dkms_load_test_kind: "{{ zfs_dkms_load_test_kinds[inventory_hostname] }}"
+    # The test's baseline command for the Jetson's /boot.
+    zfs_dkms_load_test_l4t_boot_cmd: sha256sum /boot/Image /boot/initrd /boot/extlinux/extlinux.conf /boot/kernel_*.dtb
+
+  tasks:
+    - name: "Controller: this host's baseline is in the evidence dir"
+      ansible.builtin.assert:
+        that:
+          - zfs_dkms_load_test_evidence_dir is defined
+          - zfs_dkms_load_test_evidence_dir is abs
+          - (zfs_dkms_load_test_evidence ~ '/baseline-packages.txt') is file
+          - (zfs_dkms_load_test_evidence ~ '/baseline-paths.txt') is file
+        fail_msg: >-
+          No baseline for this host under -e zfs_dkms_load_test_evidence_dir=<absolute dir>: the
+          test never started on it, so there is nothing to undo.
+        quiet: true
+
+    - name: "Baseline: read it from the controller"
+      ansible.builtin.set_fact:
+        zfs_dkms_load_test_baseline_packages: >-
+          {{ lookup('ansible.builtin.file', zfs_dkms_load_test_evidence ~ '/baseline-packages.txt').splitlines() }}
+        zfs_dkms_load_test_baseline_paths: >-
+          {{ lookup('ansible.builtin.file', zfs_dkms_load_test_evidence ~ '/baseline-paths.txt').splitlines() }}
+        # Missing if the test stopped before its simulate, and then it installed nothing.
+        zfs_dkms_load_test_expected: >-
+          {{ lookup('ansible.builtin.file', zfs_dkms_load_test_evidence ~ '/expected-packages.txt').splitlines()
+             if (zfs_dkms_load_test_evidence ~ '/expected-packages.txt') is file else [] }}
+
+    - name: "Baseline: uname -r"
+      ansible.builtin.command: uname -r
+      register: zfs_dkms_load_test_uname
+      changed_when: false
+
+    - name: "Unload: is zfs loaded"
+      ansible.builtin.stat:
+        path: /sys/module/zfs
+      register: zfs_dkms_load_test_loaded
+
+    # Not fatal: the purge removes the module's files either way, and a module that won't unload
+    # stays loaded until a reboot, which is the user's call. The bound is for a wedged module.
+    - name: "Unload: modprobe -r zfs"
+      ansible.builtin.command: modprobe -r -v zfs
+      async: 120
+      poll: 5
+      register: zfs_dkms_load_test_unload
+      changed_when: zfs_dkms_load_test_unload.rc | default(1) == 0
+      failed_when: false
+      when: zfs_dkms_load_test_loaded.stat.exists
+
+    - name: "Unload: write the result to the controller"
+      ansible.builtin.copy:
+        content: |
+          rc: {{ zfs_dkms_load_test_unload.rc | default('') }}
+          msg: {{ zfs_dkms_load_test_unload.msg | default('') }}
+          {{ zfs_dkms_load_test_unload.stdout | default('') }}
+          {{ zfs_dkms_load_test_unload.stderr | default('') }}
+        dest: "{{ zfs_dkms_load_test_evidence }}/rollback-unload.txt"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+      when: zfs_dkms_load_test_loaded.stat.exists
+
+    - name: "Packages: every package dpkg doesn't report as not-installed"
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          dpkg-query -W -f='${db:Status-Abbrev}${Package}\n' | awk 'substr($0, 2, 1) != "n"' | LC_ALL=C sort -u
+        executable: /bin/bash
+      register: zfs_dkms_load_test_packages_now
+      changed_when: false
+
+    - name: "Packages: the ones the test added"
+      ansible.builtin.set_fact:
+        zfs_dkms_load_test_added: >-
+          {{ zfs_dkms_load_test_packages_now.stdout_lines | map('regex_replace', '^...', '') | list
+             | difference(zfs_dkms_load_test_baseline_packages | map('regex_replace', '^...', '') | list) }}
+
+    - name: "Packages: each one added is one the test's simulate installed"
+      ansible.builtin.assert:
+        that: zfs_dkms_load_test_added | difference(zfs_dkms_load_test_expected) | length == 0
+        fail_msg: >-
+          Added since the baseline, but not by the test:
+          {{ zfs_dkms_load_test_added | difference(zfs_dkms_load_test_expected) }}. Nothing was purged.
+        success_msg: "to purge: {{ zfs_dkms_load_test_added | join(' ') if zfs_dkms_load_test_added else 'nothing' }}"
+
+    - name: "Packages: simulate the purge"
+      ansible.builtin.command:
+        argv: "{{ zfs_dkms_load_test_apt + ['-s', 'purge'] + zfs_dkms_load_test_added }}"
+      register: zfs_dkms_load_test_purge_simulate
+      changed_when: false
+      when: zfs_dkms_load_test_added | length > 0
+
+    # apt-get -y also purges whatever depends on these, without asking, baseline packages included.
+    - name: "Packages: the purge removes exactly those"
+      vars:
+        _purg: "{{ zfs_dkms_load_test_purge_simulate.stdout | regex_findall('(?m)^Purg ([^ ]+)') }}"
+      ansible.builtin.assert:
+        that:
+          - _purg | sort == zfs_dkms_load_test_added | sort
+          - "zfs_dkms_load_test_purge_simulate.stdout is not search('(?m)^(Inst|Remv) ')"
+        fail_msg: >-
+          The purge would also remove {{ _purg | difference(zfs_dkms_load_test_added) }}, or leave
+          {{ zfs_dkms_load_test_added | difference(_purg) }}. Nothing was purged.
+        quiet: true
+      when: zfs_dkms_load_test_added | length > 0
+
+    - name: "Packages: purge them"
+      ansible.builtin.command:
+        argv: "{{ zfs_dkms_load_test_apt + ['purge', '-y'] + zfs_dkms_load_test_added }}"
+      async: 1800
+      poll: 15
+      register: zfs_dkms_load_test_purge
+      failed_when: false
+      when: zfs_dkms_load_test_added | length > 0
+
+    - name: "Packages: write the purge's output to the controller"
+      ansible.builtin.copy:
+        content: |
+          rc: {{ zfs_dkms_load_test_purge.rc | default('') }}
+          msg: {{ zfs_dkms_load_test_purge.msg | default('') }}
+          {{ zfs_dkms_load_test_purge.stdout | default('') }}
+          {{ zfs_dkms_load_test_purge.stderr | default('') }}
+        dest: "{{ zfs_dkms_load_test_evidence }}/rollback-purge.txt"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+      when: zfs_dkms_load_test_added | length > 0
+
+    - name: "Packages: the purge succeeded"
+      ansible.builtin.assert:
+        that: zfs_dkms_load_test_purge.rc | default(1) == 0
+        fail_msg: apt-get purge failed; see rollback-purge.txt
+        quiet: true
+      when: zfs_dkms_load_test_added | length > 0
+
+    # Only paths absent at baseline go, in the baseline's order. /run/reboot-required stays if a
+    # package the test didn't install asked for the reboot.
+    - name: "Paths: remove the ones the test created"
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -c
+          - |
+            set -eu
+            others=""
+            if [ -f /run/reboot-required.pkgs ]; then
+              others=$(printf '%s\n' {{ zfs_dkms_load_test_expected | map('quote') | join(' ') }} \
+                | grep -vxF -f - /run/reboot-required.pkgs || true)
+            fi
+            while read -r state path; do
+              [ "$state" = absent ] || continue
+              [ -e "$path" ] || [ -L "$path" ] || continue
+              case "$path" in
+                /run/reboot-required | /run/reboot-required.pkgs)
+                  if [ -n "$others" ]; then
+                    echo "kept $path, for" $others
+                    continue
+                  fi
+                  rm -f -- "$path"
+                  ;;
+                */updates/dkms | */updates)
+                  rmdir -- "$path"
+                  ;;
+                *)
+                  rm -rf -- "$path"
+                  ;;
+              esac
+              echo "removed $path"
+            done
+        stdin: "{{ zfs_dkms_load_test_baseline_paths | join('\n') }}"
+      register: zfs_dkms_load_test_paths_rm
+      changed_when: "'removed ' in zfs_dkms_load_test_paths_rm.stdout"
+      failed_when: false
+
+    - name: "Paths: write what was removed to the controller"
+      ansible.builtin.copy:
+        content: |
+          rc: {{ zfs_dkms_load_test_paths_rm.rc }}
+          {{ zfs_dkms_load_test_paths_rm.stdout }}
+          {{ zfs_dkms_load_test_paths_rm.stderr }}
+        dest: "{{ zfs_dkms_load_test_evidence }}/rollback-paths.txt"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+      when: zfs_dkms_load_test_paths_rm is changed or zfs_dkms_load_test_paths_rm.rc != 0
+
+    - name: "Paths: the removal succeeded"
+      ansible.builtin.assert:
+        that: zfs_dkms_load_test_paths_rm.rc == 0
+        fail_msg: "{{ zfs_dkms_load_test_paths_rm.stdout }} {{ zfs_dkms_load_test_paths_rm.stderr }}"
+        quiet: true
+
+    # dpkg runs the purge's initramfs trigger before it purges conffiles, so the initrd it rebuilds
+    # keeps the purged packages' conffiles (dkms's /etc/modprobe.d/dkms.conf, in run-1). Rebuilt
+    # once more from the restored /etc, it loses them.
+    - name: "Boot: rk1-02's initramfs file list before any rebuild"
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          lsinitramfs /boot/initrd.img-{{ zfs_dkms_load_test_uname.stdout }} | LC_ALL=C sort
+        executable: /bin/bash
+      register: zfs_dkms_load_test_initramfs_before
+      changed_when: false
+      when: zfs_dkms_load_test_kind == 'armbian'
+
+    - name: "Boot: rebuild rk1-02's initramfs if its file list differs from the baseline"
+      ansible.builtin.command: update-initramfs -u -k {{ zfs_dkms_load_test_uname.stdout }}
+      register: zfs_dkms_load_test_initramfs_rebuild
+      failed_when: false
+      when: >-
+        zfs_dkms_load_test_kind == 'armbian'
+        and zfs_dkms_load_test_initramfs_before.stdout_lines
+        != lookup('ansible.builtin.file', zfs_dkms_load_test_evidence ~ '/baseline-initramfs.txt').splitlines()
+
+    - name: "Boot: write the rebuild's output to the controller"
+      ansible.builtin.copy:
+        content: |
+          rc: {{ zfs_dkms_load_test_initramfs_rebuild.rc }}
+          {{ zfs_dkms_load_test_initramfs_rebuild.stdout }}
+          {{ zfs_dkms_load_test_initramfs_rebuild.stderr }}
+        dest: "{{ zfs_dkms_load_test_evidence }}/rollback-initramfs-rebuild.txt"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+      when: zfs_dkms_load_test_initramfs_rebuild is not skipped
+
+    - name: "Boot: the rebuild succeeded"
+      ansible.builtin.assert:
+        that: zfs_dkms_load_test_initramfs_rebuild.rc == 0
+        fail_msg: update-initramfs failed; see rollback-initramfs-rebuild.txt
+        quiet: true
+      when: zfs_dkms_load_test_initramfs_rebuild is not skipped
+
+    - name: "Check: the packages again"
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          dpkg-query -W -f='${db:Status-Abbrev}${Package}\n' | awk 'substr($0, 2, 1) != "n"' | LC_ALL=C sort -u
+        executable: /bin/bash
+      register: zfs_dkms_load_test_packages_after
+      changed_when: false
+
+    - name: "Check: the paths again"
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -c
+          - |
+            while read -r state path; do
+              if [ -e "$path" ] || [ -L "$path" ]; then echo "present $path"; else echo "absent $path"; fi
+            done
+        stdin: "{{ zfs_dkms_load_test_baseline_paths | join('\n') }}"
+      register: zfs_dkms_load_test_paths_after
+      changed_when: false
+
+    - name: "Check: modinfo zfs"
+      ansible.builtin.command: modinfo zfs
+      register: zfs_dkms_load_test_modinfo
+      changed_when: false
+      failed_when: false
+
+    - name: "Check: rk1-02's initramfs file list"
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          lsinitramfs /boot/initrd.img-{{ zfs_dkms_load_test_uname.stdout }} | LC_ALL=C sort
+        executable: /bin/bash
+      register: zfs_dkms_load_test_initramfs_after
+      changed_when: false
+      when: zfs_dkms_load_test_kind == 'armbian'
+
+    - name: "Check: rk1-02's initrd.img and uInitrd, size and mtime"
+      ansible.builtin.command: stat -c '%s %Y' /boot/initrd.img-{{ zfs_dkms_load_test_uname.stdout }} /boot/uInitrd
+      register: zfs_dkms_load_test_initrd_stat
+      changed_when: false
+      when: zfs_dkms_load_test_kind == 'armbian'
+
+    - name: "Check: the Jetson's /boot hashes"
+      ansible.builtin.shell: "{{ zfs_dkms_load_test_l4t_boot_cmd }}"
+      register: zfs_dkms_load_test_boot_after
+      changed_when: false
+      when: zfs_dkms_load_test_kind == 'l4t'
+
+    - name: "Check: zfs and spl loaded, and the kernel's taint"
+      ansible.builtin.shell:
+        cmd: |
+          for m in zfs spl; do
+            if [ -e /sys/module/$m ]; then echo "$m: loaded"; else echo "$m: not loaded"; fi
+          done
+          echo "tainted: $(cat /proc/sys/kernel/tainted)"
+      register: zfs_dkms_load_test_kernel_state
+      changed_when: false
+
+    # rk1-02's initrd is regenerated by the purge's trigger, so it is compared by its file list.
+    # 99-uboot then rewrites uInitrd: initrd.img behind a 64-byte mkimage header.
+    - name: "Check: compare rk1-02's initramfs with the baseline"
+      vars:
+        _stat: "{{ zfs_dkms_load_test_initrd_stat.stdout_lines | map('split') | list }}"
+      ansible.builtin.set_fact:
+        zfs_dkms_load_test_boot_checks:
+          initramfs file list: >-
+            {{ zfs_dkms_load_test_initramfs_after.stdout_lines
+               == lookup('ansible.builtin.file', zfs_dkms_load_test_evidence ~ '/baseline-initramfs.txt').splitlines() }}
+          uInitrd is initrd.img plus 64 bytes, and no older: >-
+            {{ (_stat[1][0] | int) == (_stat[0][0] | int) + 64 and (_stat[1][1] | int) >= (_stat[0][1] | int) }}
+      when: zfs_dkms_load_test_kind == 'armbian'
+
+    - name: "Check: compare the Jetson's /boot with the baseline"
+      ansible.builtin.set_fact:
+        zfs_dkms_load_test_boot_checks:
+          /boot hashes: >-
+            {{ zfs_dkms_load_test_boot_after.stdout_lines
+               == lookup('ansible.builtin.file', zfs_dkms_load_test_evidence ~ '/baseline-boot.txt').splitlines() }}
+      when: zfs_dkms_load_test_kind == 'l4t'
+
+    - name: "Check: compare packages, paths and the module's files with the baseline"
+      ansible.builtin.set_fact:
+        zfs_dkms_load_test_checks: >-
+          {{ {'packages': zfs_dkms_load_test_packages_after.stdout_lines == zfs_dkms_load_test_baseline_packages,
+              'paths': zfs_dkms_load_test_paths_after.stdout_lines == zfs_dkms_load_test_baseline_paths,
+              'no zfs module files': zfs_dkms_load_test_modinfo.rc != 0}
+             | combine(zfs_dkms_load_test_boot_checks) }}
+
+    # No timestamps, so a second run writes the same file and changes nothing.
+    - name: "Report: write it to the controller"
+      vars:
+        _now: "{{ zfs_dkms_load_test_packages_after.stdout_lines }}"
+        _base: "{{ zfs_dkms_load_test_baseline_packages }}"
+        _initramfs_now: "{{ zfs_dkms_load_test_initramfs_after.stdout_lines | default([]) }}"
+        _initramfs_base: >-
+          {{ lookup('ansible.builtin.file', zfs_dkms_load_test_evidence ~ '/baseline-initramfs.txt').splitlines()
+             if zfs_dkms_load_test_kind == 'armbian' else [] }}
+      ansible.builtin.copy:
+        content: |
+          {% for check, ok in zfs_dkms_load_test_checks.items() %}
+          {{ check }}: {{ 'as at baseline' if ok else 'DIFFERS' }}
+          {% endfor %}
+          packages only now: {{ _now | difference(_base) | join(' ') }}
+          packages only at baseline: {{ _base | difference(_now) | join(' ') }}
+          paths now: {{ zfs_dkms_load_test_paths_after.stdout_lines | join('; ') }}
+          paths kept: {{ zfs_dkms_load_test_paths_rm.stdout_lines | select('match', 'kept ') | join('; ') }}
+          {% if zfs_dkms_load_test_kind == 'armbian' %}
+          initramfs only now: {{ _initramfs_now | difference(_initramfs_base) | join(' ') }}
+          initramfs only at baseline: {{ _initramfs_base | difference(_initramfs_now) | join(' ') }}
+          {% endif %}
+          {{ zfs_dkms_load_test_kernel_state.stdout }}
+        dest: "{{ zfs_dkms_load_test_evidence }}/rollback-report.txt"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+
+    - name: "Report: everything is as at baseline"
+      ansible.builtin.assert:
+        that: zfs_dkms_load_test_checks.values() | list | reject | list | length == 0
+        fail_msg: "{{ zfs_dkms_load_test_checks }}; see rollback-report.txt"
+        success_msg: "{{ zfs_dkms_load_test_kernel_state.stdout_lines | join('; ') }}"

@@ -1,0 +1,81 @@
+---
+# One-time, per node. Gives a Turing Pi node a machine-id of its own when another node shares it.
+# rk1-armbian-minimal images before 6.1.172-9 carry one fixed /etc/machine-id, so RK1s flashed from
+# the same release start with the same ID. Beszel's agent derives its fingerprint from that ID, and
+# the hub takes two agents with one fingerprint for one system, so each connection evicts the other
+# (roles/beszel_agent/README.md).
+#
+# It reboots the node. Its agent comes back with a new fingerprint and registers as a new system:
+# delete the node's old entry in the hub.
+#
+# The play compares every node's ID, so it takes no -l and needs all of them up:
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-turingpi-machine-id.yaml -e machine_id_reset_host=<host>
+- name: Give one Turing Pi node its own machine-id
+  hosts: turingpi
+  become: true
+  vars:
+    machine_id_reset_others: >-
+      {{ ansible_play_hosts_all | difference([machine_id_reset_host])
+         | map('extract', hostvars, ['ansible_facts', 'machine_id']) | list }}
+  tasks:
+    # run_once, so a missing or misspelled host fails here rather than skipping every task below. A
+    # rerun after the fix fails here too, instead of changing the ID again.
+    - name: Refuse a host that doesn't share its machine-id
+      run_once: true
+      ansible.builtin.assert:
+        that:
+          - machine_id_reset_host | default('') in ansible_play_hosts_all
+          - hostvars[machine_id_reset_host].ansible_facts.machine_id in machine_id_reset_others
+        fail_msg: >-
+          Name one host that shares its machine-id with another node, with no -l:
+          -e machine_id_reset_host=<host>. This run targets {{ ansible_play_hosts_all }}.
+        quiet: true
+
+    - name: Replace the machine-id
+      when: inventory_hostname == machine_id_reset_host
+      block:
+        - name: Stop beszel-agent
+          ansible.builtin.systemd_service:
+            name: beszel-agent
+            state: stopped
+
+        # It holds the fingerprint made from the old ID. The agent writes a new one when it starts.
+        - name: Remove beszel-agent's fingerprint
+          ansible.builtin.file:
+            path: /var/lib/beszel-agent/fingerprint
+            state: absent
+
+        - name: Remove the machine-id
+          ansible.builtin.file:
+            path: /etc/machine-id
+            state: absent
+
+        # Now rather than at the next boot, to which a missing file means a first boot.
+        - name: Generate a new machine-id
+          ansible.builtin.command:
+            cmd: systemd-machine-id-setup
+            creates: /etc/machine-id
+
+        - name: Reboot onto the new machine-id
+          ansible.builtin.reboot:
+
+        - name: Read the new machine-id
+          ansible.builtin.setup:
+            filter: ansible_machine_id
+
+        - name: Check the new machine-id is this node's own
+          ansible.builtin.assert:
+            that: ansible_facts.machine_id not in machine_id_reset_others
+            fail_msg: "{{ inventory_hostname }} still shares its machine-id after the reboot"
+            quiet: true
+
+        # ssh can answer before network-online.target, which the agent waits for.
+        - name: Check beszel-agent is running
+          ansible.builtin.command:
+            argv: [systemctl, is-active, beszel-agent]
+          register: machine_id_reset_agent
+          changed_when: false
+          retries: 12
+          delay: 5
+          until: machine_id_reset_agent.rc == 0

@@ -1,5 +1,9 @@
 # The Turing RK1s' applications (turingpi/nodes.md): Immich's machine learning on each RK3588's NPU,
-# behind nas-01's HAProxy (playbook-nas-01.yaml). Why and the settings: research/media-01-ml-to-turing-pi/.
+# behind nas-01's HAProxy (playbook-nas-01.yaml), with rkmon and a Rockchip metrics collector to
+# watch it. Why and the settings: research/media-01-ml-to-turing-pi/, and for the NPU tools
+# research/turing-pi-cluster/rk1-npu-monitoring.md. And on the CPU, in the last two plays: Wyoming
+# speech-to-text for Home Assistant's Assist on turingpi-rk1-01, and text embeddings for Karakeep on
+# turingpi-rk1-02.
 #
 # Run playbook-turingpi.yaml on a node first. Its data_disk_offload binds /var/lib/docker and
 # /var/lib/containerd from the data disk's pool (group_vars/turingpi), and Docker must start there.
@@ -28,6 +32,80 @@
         immich_machine_learning_environment:
           MACHINE_LEARNING_MODEL_REVISION: v2
         immich_machine_learning_model_cache_directory: "{{ (docker_compose_dst_data_directory_path, 'immich/model_cache') | path_join }}"
+
+# rkmon, a TUI for the RK3588's NPU, GPU, DDR, VPU and RGA load, from its GitHub releases.
+# - Run it as `sudo rkmon`. Per-core NPU load is in root-only debugfs, and without root its NPU
+#   figure comes from devfreq, which reads 100% at idle on these nodes.
+# - As root it isn't read-only. If /proc/mpp_service/load_interval is 0 it writes 1000 there and
+#   never sets it back, which turns on the video driver's load accounting; no service here uses
+#   the VPU. Its `p` key switches the CPU, GPU, NPU and DDR governors to performance: a second `p`
+#   or a clean quit restores them, but an ssh drop, a kill or a crash leaves them until reboot.
+# - A newer release installs on the next run, or with `sudo github-release-update --name rkmon`.
+- name: rkmon on the Turing RK1s
+  # The RK1s only: rkmon reads RK3588 paths.
+  hosts: turingpi-rk1-01:turingpi-rk1-02
+  become: true
+  tasks:
+    # Tagged so it can run alone: --tags rkmon. import_role, not include_role, so the tag reaches
+    # every task in the role, the updater's env file in its nested include_tasks included
+    # (roles/ipmitool_asrock_fan_control/README.md says the same of its import).
+    - name: Install rkmon
+      tags: [rkmon]
+      ansible.builtin.import_role:
+        name: github_release_install
+      vars:
+        github_release_install_repo: isac322/rkmon
+        github_release_install_asset_patterns:
+          aarch64: 'linux_arm64\.tar\.gz$'
+        github_release_install_archive_type: tarball
+        github_release_install_binary_in_archive: rkmon
+        # Already on PATH, so no symlink. The role's default version check runs `rkmon --version`,
+        # which prints "rkmon <version>+<sha>" and returns before any collector starts, so it is
+        # safe as root.
+        github_release_install_binary_path: /usr/local/bin/rkmon
+
+# The NPU's load, power state, clock and voltage, the DDR clock and the dma-buf totals, for
+# Prometheus. They go through node_exporter's textfile directory and the node scrape the RK1s
+# already have; the per-second figures are means over each 15 s
+# (roles/textfile_collector_rockchip/README.md).
+- name: Rockchip metrics on the Turing RK1s
+  # The RK1s only: the files it reads exist only on their vendor kernel.
+  hosts: turingpi-rk1-01:turingpi-rk1-02
+  become: true
+  tasks:
+    # Tagged so it can run alone: --tags rockchip_metrics. import_role, as for rkmon above, so the tag
+    # reaches textfile_collector's tasks through the role's nested include_role.
+    - name: Export Rockchip NPU, DDR-clock and dma-buf metrics for Prometheus
+      tags: [rockchip_metrics]
+      ansible.builtin.import_role:
+        name: textfile_collector_rockchip
+
+# Wyoming speech-to-text for Home Assistant's Assist, on turingpi-rk1-01's CPU: Parakeet TDT 0.6B v2
+# int8 through sherpa-onnx, in upstream's stock rhasspy/wyoming-whisper image, on TCP 10300. The
+# model and library are named rather than left to the image's auto mode, and the container is pinned
+# to the four Cortex-A76 cores (docker_compose_wyoming_faster_whisper/README.md, "On a CPU: the stock
+# image"). The NPU is left to Immich.
+- name: Wyoming speech-to-text on turingpi-rk1-01
+  hosts: turingpi-rk1-01
+  become: true
+  vars:
+    # The data disk's pool, as the Immich play above; the model cache lands at
+    # <pool>/wyoming-faster-whisper.
+    docker_compose_dst_data_directory_path: "{{ data_disk_offload_mount_path }}"
+  tasks:
+    # Tagged so it can run alone: --tags whisper. import_role, as for rkmon above, so the tag
+    # reaches docker_compose's tasks through the role's include_role.
+    - name: Deploy wyoming-faster-whisper (Parakeet on the CPU)
+      tags: [whisper]
+      ansible.builtin.import_role:
+        name: docker_compose_wyoming_faster_whisper
+      vars:
+        wyoming_faster_whisper_image: rhasspy/wyoming-whisper
+        wyoming_faster_whisper_image_tag: latest
+        wyoming_faster_whisper_nvidia: false
+        wyoming_faster_whisper_model: sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+        wyoming_faster_whisper_extra_params: --stt-library sherpa --language en
+        wyoming_faster_whisper_cpuset: "4-7"
 
 # Text embeddings on turingpi-rk1-02's CPU, for Karakeep's AI search (playbook-nas-01.yaml) and
 # anything else that speaks OpenAI's /v1/embeddings, on port 8080. Perplexity's pplx-embed-v1 through

@@ -1,0 +1,648 @@
+---
+# ZFS by DKMS on turingpi-rk1-02 and turingpi-jetson-01: does it build against the running kernel,
+# load (`modprobe zfs`) and open /dev/zfs (`zpool version`)? This installs and loads, and never
+# removes: always run playbook-turingpi-zfs-dkms-load-test-rollback.yaml afterwards, pass or fail,
+# with the same evidence dir.
+#
+# Before anything changes, each host's baseline (packages, paths, /boot) goes to
+# <evidence dir>/<host>/ on the controller, and the rollback restores the host to it. Each stage's
+# output, between its start and end times, is fetched there too. An evidence dir takes one run.
+#
+# rk1-02 runs the image's own Armbian kernel build, and no apt source has its headers. They come as
+# the linux-headers-vendor-rk35xx .deb from that build's Armbian kernel artifact, whose identity
+# line (git revision and every hash) has to equal the installed kernel's.
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-turingpi-zfs-dkms-load-test.yaml \
+#     -e zfs_dkms_load_test_evidence_dir=<absolute dir> \
+#     -e zfs_dkms_load_test_rk1_headers_deb=<absolute path of the .deb>
+#
+# The Jetson alone: add -l turingpi-jetson-01 and leave out the .deb.
+- name: ZFS DKMS load test
+  hosts: turingpi-rk1-02:turingpi-jetson-01
+  become: true
+  gather_facts: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    # apt's, dkms's and kmod's messages in English, which the asserts match.
+    LC_ALL: C.UTF-8
+  vars:
+    zfs_dkms_load_test_dir: /var/tmp/zfs-dkms-load-test
+    # Every apt-get waits out a held dpkg lock (unattended-upgrades) instead of failing, and keeps
+    # no downloaded .deb in /var/cache/apt/archives, where the rollback doesn't look.
+    zfs_dkms_load_test_apt: [apt-get, -o, "DPkg::Lock::Timeout=300", -o, "APT::Keep-Downloaded-Packages=false"]
+    # Written by the first preflight task.
+    zfs_dkms_load_test_run_stage: "{{ zfs_dkms_load_test_dir }}/run-stage"
+    zfs_dkms_load_test_hosts:
+      turingpi-rk1-02:
+        kind: armbian
+        # The headers' Module.symvers against the CRCs in the kernel's own modules (kmod's dump).
+        abi_check: crc
+        kernel_package: linux-image-vendor-rk35xx
+        # The default lets a Jetson-only run template this dict.
+        headers_deb: "{{ zfs_dkms_load_test_rk1_headers_deb | default('') }}"
+        # Ubuntu's ZFS, all six pinned: Armbian's 2.4.4 zfs-dkms and zfsutils-linux can't be
+        # installed together, and its libraries are the candidates.
+        build_packages:
+          - zfs-dkms=2.4.1-1ubuntu5.1
+        userland_packages:
+          - zfsutils-linux=2.4.1-1ubuntu5.1
+          - libnvpair3linux=2.4.1-1ubuntu5.1
+          - libuutil3linux=2.4.1-1ubuntu5.1
+          - libzfs7linux=2.4.1-1ubuntu5.1
+          - libzpool7linux=2.4.1-1ubuntu5.1
+        zfs_release: 2.4.1-1ubuntu5.1
+      turingpi-jetson-01:
+        # Its headers are nvidia-l4t-kernel-headers, already installed.
+        kind: l4t
+        # noble's kmod 31 can't read these modules' symbol versions ("Invalid argument" on every
+        # one), so the check is the config: /proc/config.gz against the headers' .config, and
+        # modversions in every in-tree module's vermagic. The kernel still checks each CRC at load.
+        abi_check: config
+        headers_deb: ""
+        # NVIDIA's dkms only recommends gcc.
+        build_packages:
+          - zfs-dkms=2.2.2-0ubuntu9.5
+          - gcc
+        userland_packages:
+          - zfsutils-linux=2.2.2-0ubuntu9.5
+          - libnvpair3linux=2.2.2-0ubuntu9.5
+          - libuutil3linux=2.2.2-0ubuntu9.5
+          - libzfs4linux=2.2.2-0ubuntu9.5
+          - libzpool5linux=2.2.2-0ubuntu9.5
+        zfs_release: 2.2.2-0ubuntu9.5
+    zfs_dkms_load_test_host: "{{ zfs_dkms_load_test_hosts[inventory_hostname] }}"
+    zfs_dkms_load_test_upstream: "{{ zfs_dkms_load_test_host.zfs_release | regex_replace('-.*$', '') }}"
+    zfs_dkms_load_test_evidence: "{{ zfs_dkms_load_test_evidence_dir }}/{{ inventory_hostname }}"
+    zfs_dkms_load_test_deb: "{{ zfs_dkms_load_test_dir }}/{{ zfs_dkms_load_test_host.headers_deb | basename }}"
+    zfs_dkms_load_test_deb_args: "{{ [zfs_dkms_load_test_deb] if zfs_dkms_load_test_host.kind == 'armbian' else [] }}"
+    # /boot before the test, for the record. The rollback compares rk1-02's initramfs by its file
+    # list, and the Jetson's /boot by these hashes with the same command.
+    zfs_dkms_load_test_boot_cmd:
+      armbian: "ls -l --time-style=+%s /boot/initrd.img-{{ zfs_dkms_load_test_kver }} /boot/uInitrd"
+      l4t: sha256sum /boot/Image /boot/initrd /boot/extlinux/extlinux.conf /boot/kernel_*.dtb
+    # What the test can create beyond dpkg's own files. The rollback removes each one that was
+    # absent at baseline, in this order, so updates/dkms goes before updates.
+    zfs_dkms_load_test_paths:
+      - /etc/hostid
+      - /var/lib/dkms
+      - /etc/dkms
+      - /etc/zfs
+      - /run/reboot-required
+      - /run/reboot-required.pkgs
+      - "/lib/modules/{{ zfs_dkms_load_test_kver }}/updates/dkms"
+      - "/lib/modules/{{ zfs_dkms_load_test_kver }}/updates"
+      - "/usr/src/linux-headers-{{ zfs_dkms_load_test_kver }}"
+      - "{{ zfs_dkms_load_test_dir }}"
+
+  tasks:
+    - name: "Controller: the evidence dir is absolute, rk1-02's .deb exists, and the host has no run there"
+      ansible.builtin.assert:
+        that:
+          - zfs_dkms_load_test_evidence_dir is defined
+          - zfs_dkms_load_test_evidence_dir is abs
+          - zfs_dkms_load_test_host.kind != 'armbian' or zfs_dkms_load_test_host.headers_deb is file
+          - (zfs_dkms_load_test_evidence ~ '/baseline-packages.txt') is not exists
+        fail_msg: >-
+          Pass -e zfs_dkms_load_test_evidence_dir=<absolute dir> holding no earlier run of this
+          host, and on rk1-02 -e zfs_dkms_load_test_rk1_headers_deb=<the .deb>.
+        quiet: true
+
+    - name: "Controller: create the host's evidence dir"
+      ansible.builtin.file:
+        path: "{{ zfs_dkms_load_test_evidence }}"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      become: false
+
+    - name: "Baseline: uname -r"
+      ansible.builtin.command: uname -r
+      register: zfs_dkms_load_test_uname
+      changed_when: false
+
+    - name: "Baseline: set the kernel release"
+      ansible.builtin.set_fact:
+        zfs_dkms_load_test_kver: "{{ zfs_dkms_load_test_uname.stdout }}"
+
+    # With the status, so the rollback also sees a package left with only its config files.
+    - name: "Baseline: every package dpkg doesn't report as not-installed"
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          dpkg-query -W -f='${db:Status-Abbrev}${Package}\n' | awk 'substr($0, 2, 1) != "n"' | LC_ALL=C sort -u
+        executable: /bin/bash
+      register: zfs_dkms_load_test_baseline_packages
+      changed_when: false
+
+    - name: "Baseline: which of the paths exist"
+      ansible.builtin.shell:
+        cmd: |
+          for p in {{ zfs_dkms_load_test_paths | map('quote') | join(' ') }}; do
+            if [ -e "$p" ] || [ -L "$p" ]; then echo "present $p"; else echo "absent $p"; fi
+          done
+      register: zfs_dkms_load_test_baseline_paths
+      changed_when: false
+
+    - name: "Baseline: the node's working dir doesn't exist yet"
+      ansible.builtin.assert:
+        that: ('absent ' ~ zfs_dkms_load_test_dir) in zfs_dkms_load_test_baseline_paths.stdout_lines
+        fail_msg: "{{ zfs_dkms_load_test_dir }} exists: an earlier run wasn't rolled back"
+        quiet: true
+
+    - name: "Baseline: /boot"
+      ansible.builtin.shell: "{{ zfs_dkms_load_test_boot_cmd[zfs_dkms_load_test_host.kind] }}"
+      register: zfs_dkms_load_test_baseline_boot
+      changed_when: false
+
+    - name: "Baseline: the initramfs's file list"
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          lsinitramfs /boot/initrd.img-{{ zfs_dkms_load_test_kver }} | LC_ALL=C sort
+        executable: /bin/bash
+      register: zfs_dkms_load_test_baseline_initramfs
+      changed_when: false
+      when: zfs_dkms_load_test_host.kind == 'armbian'
+
+    - name: "Baseline: write it to the controller"
+      ansible.builtin.copy:
+        content: "{{ item.content }}\n"
+        dest: "{{ zfs_dkms_load_test_evidence }}/{{ item.file }}"
+        mode: "0644"
+      loop:
+        - file: baseline-packages.txt
+          content: "{{ zfs_dkms_load_test_baseline_packages.stdout }}"
+        - file: baseline-paths.txt
+          content: "{{ zfs_dkms_load_test_baseline_paths.stdout }}"
+        - file: baseline-boot.txt
+          content: "{{ zfs_dkms_load_test_baseline_boot.stdout }}"
+        - file: baseline-initramfs.txt
+          content: "{{ zfs_dkms_load_test_baseline_initramfs.stdout | default('') }}"
+      loop_control:
+        label: "{{ item.file }}"
+      when: item.content | length > 0
+      delegate_to: localhost
+      become: false
+
+    - name: "Preflight: create the node's working dir"
+      ansible.builtin.file:
+        path: "{{ zfs_dkms_load_test_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: "Preflight: write the stage runner"
+      ansible.builtin.copy:
+        dest: "{{ zfs_dkms_load_test_run_stage }}"
+        mode: "0700"
+        content: |
+          #!/bin/bash
+          # run-stage <stage> <command> [<arg>...]: the command's stdout and stderr, between
+          # "start <epoch>" and "end <epoch> rc=<rc>", into <stage>.txt in this directory and to
+          # stdout. Exits with the command's status.
+          set -o pipefail
+          stage=$1
+          shift
+          {
+            echo "start $(date -u +%s)"
+            "$@"
+            rc=$?
+            echo "end $(date -u +%s) rc=$rc"
+            exit "$rc"
+          } 2>&1 | tee "{{ zfs_dkms_load_test_dir }}/$stage.txt"
+
+    - name: "Preflight: mark the start in the kernel log"
+      ansible.builtin.shell:
+        cmd: |
+          marker="zfs-dkms-load-test: begin $(date -u +%s)"
+          echo "$marker" > /dev/kmsg
+          echo "$marker"
+      register: zfs_dkms_load_test_marker
+
+    - name: The stages; a failure stops this host there, and its evidence is fetched either way
+      block:
+        - name: "Preflight: copy the headers .deb to the node"
+          ansible.builtin.copy:
+            src: "{{ zfs_dkms_load_test_host.headers_deb }}"
+            dest: "{{ zfs_dkms_load_test_deb }}"
+            mode: "0644"
+          when: zfs_dkms_load_test_host.kind == 'armbian'
+
+        - name: "Preflight: read the .deb's and the installed kernel's identity"
+          ansible.builtin.command:
+            argv:
+              - "{{ zfs_dkms_load_test_run_stage }}"
+              - identity
+              - /bin/bash
+              - -c
+              - |
+                deb={{ zfs_dkms_load_test_deb | quote }}
+                echo "package: $(dpkg-deb -f "$deb" Package)"
+                echo "makefile: $(dpkg-deb -c "$deb" | awk '{print $6}' | grep -Fx './usr/src/linux-headers-{{ zfs_dkms_load_test_kver }}/Makefile')"
+                echo "deb: $(dpkg-deb -f "$deb" Description | grep -F ' git revision "')"
+                echo "kernel: $(dpkg-query -W -f='${Description}' {{ zfs_dkms_load_test_host.kernel_package }} | grep -F ' git revision "')"
+          register: zfs_dkms_load_test_identity
+          changed_when: false
+          when: zfs_dkms_load_test_host.kind == 'armbian'
+
+        - name: "Preflight: the .deb has headers for this kernel, from the same build"
+          vars:
+            _out: "{{ zfs_dkms_load_test_identity.stdout }}"
+            _deb: >-
+              {{ _out | regex_search('(?m)^deb: (.*)$', '\1') | default([''], true) | first | trim }}
+            _kernel: >-
+              {{ _out | regex_search('(?m)^kernel: (.*)$', '\1') | default([''], true) | first | trim }}
+          ansible.builtin.assert:
+            that:
+              - "_out is search('(?m)^makefile: [.]/usr/src/')"
+              - "'git revision' in _deb"
+              - _deb == _kernel
+            fail_msg: "{{ _out }}"
+            quiet: true
+          when: zfs_dkms_load_test_host.kind == 'armbian'
+
+        - name: "Preflight: read the L4T kernel's and headers' versions"
+          ansible.builtin.command:
+            argv:
+              - "{{ zfs_dkms_load_test_run_stage }}"
+              - identity
+              - /bin/bash
+              - -c
+              - |
+                dpkg-query -W -f='${Package} ${Version}\n' nvidia-l4t-kernel nvidia-l4t-kernel-headers
+                if [ -d /lib/modules/{{ zfs_dkms_load_test_kver }}/build/include ]; then echo "build/include: present"; fi
+          register: zfs_dkms_load_test_identity_l4t
+          changed_when: false
+          when: zfs_dkms_load_test_host.kind == 'l4t'
+
+        - name: "Preflight: the L4T kernel and headers are the same version, and build/include exists"
+          vars:
+            _versions: >-
+              {{ zfs_dkms_load_test_identity_l4t.stdout | regex_findall('(?m)^nvidia-l4t-kernel(?:-headers)? (.+)$') }}
+          ansible.builtin.assert:
+            that:
+              - _versions | length == 2
+              - _versions[0] == _versions[1]
+              - "'build/include: present' in zfs_dkms_load_test_identity_l4t.stdout_lines"
+            fail_msg: "{{ zfs_dkms_load_test_identity_l4t.stdout }}"
+            quiet: true
+          when: zfs_dkms_load_test_host.kind == 'l4t'
+
+        - name: "Preflight: the .deb's package name, which the install has to add"
+          ansible.builtin.set_fact:
+            zfs_dkms_load_test_deb_package: >-
+              {{ [zfs_dkms_load_test_identity.stdout | regex_search('(?m)^package: (.+)$', '\1') | first]
+                 if zfs_dkms_load_test_host.kind == 'armbian' else [] }}
+
+        - name: "Preflight: the kernel's compiler and module options, misc minors, taint, free space"
+          ansible.builtin.command:
+            argv:
+              - "{{ zfs_dkms_load_test_run_stage }}"
+              - preflight
+              - /bin/bash
+              - -c
+              - |
+                for f in /boot/config-{{ zfs_dkms_load_test_kver }} /lib/modules/{{ zfs_dkms_load_test_kver }}/build/.config; do
+                  [ -f "$f" ] || continue
+                  echo "== $f"
+                  grep -E '^CONFIG_(CC_VERSION_TEXT|MODVERSIONS|MODULE_SIG|MODULE_SIG_HASH)=' "$f"
+                done
+                echo "== /proc/misc"
+                cat /proc/misc
+                echo "== tainted: $(cat /proc/sys/kernel/tainted)"
+                echo "== available MiB on /: $(df -m --output=avail / | tail -n 1 | tr -d ' ')"
+                echo "== update-secureboot-policy: $(command -v update-secureboot-policy || echo absent)"
+          register: zfs_dkms_load_test_preflight
+          changed_when: false
+
+        # With Ubuntu's update-secureboot-policy (shim-signed) present, dkms signs with shim's MOK
+        # under /var/lib/shim-signed and can replace its certificate, which the rollback can't undo.
+        # Without it, the Jetson's dkms doesn't sign ("Binary update-secureboot-policy not found,
+        # modules won't be signed"), and rk1-02's kernel has no module signing.
+        - name: "Preflight: no update-secureboot-policy"
+          ansible.builtin.assert:
+            that: "'== update-secureboot-policy: absent' in zfs_dkms_load_test_preflight.stdout_lines"
+            fail_msg: "update-secureboot-policy is installed: dkms would use and change shim's MOK"
+            quiet: true
+
+        - name: "Preflight: at least 2048 MiB available on /"
+          vars:
+            _mib: >-
+              {{ zfs_dkms_load_test_preflight.stdout | regex_search('available MiB on /: ([0-9]+)', '\1')
+                 | default(['0'], true) | first | int }}
+          ansible.builtin.assert:
+            that: _mib | int >= 2048
+            fail_msg: "{{ _mib }} MiB available on /"
+            quiet: true
+
+        - name: "Preflight: apt-get update"
+          ansible.builtin.command:
+            argv: "{{ [zfs_dkms_load_test_run_stage, 'apt-update'] + zfs_dkms_load_test_apt + ['update'] }}"
+          register: zfs_dkms_load_test_apt_update
+
+        - name: "Preflight: simulate the whole install"
+          ansible.builtin.command:
+            argv: >-
+              {{ [zfs_dkms_load_test_run_stage, 'simulate'] + zfs_dkms_load_test_apt
+                 + ['-s', '--no-install-recommends', 'install'] + zfs_dkms_load_test_deb_args
+                 + zfs_dkms_load_test_host.build_packages + zfs_dkms_load_test_host.userland_packages }}
+          register: zfs_dkms_load_test_simulate
+          changed_when: false
+
+        # Only additions, so a purge reverses the install. A package dpkg already knows (one left
+        # with its config files) would come back from a purge without them.
+        - name: "Preflight: the install only adds packages dpkg doesn't know, including each one asked for"
+          vars:
+            _inst: "{{ zfs_dkms_load_test_simulate.stdout | regex_findall('(?m)^Inst ([^ ]+)') }}"
+            _asked: >-
+              {{ (zfs_dkms_load_test_host.build_packages + zfs_dkms_load_test_host.userland_packages)
+                 | map('regex_replace', '=.*$', '') | list + zfs_dkms_load_test_deb_package }}
+            _known: "{{ zfs_dkms_load_test_baseline_packages.stdout_lines | map('regex_replace', '^...', '') | list }}"
+          ansible.builtin.assert:
+            that:
+              - zfs_dkms_load_test_simulate.stdout is search('(?m)^0 upgraded, [0-9]+ newly installed, 0 to remove ')
+              - _asked | difference(_inst) | length == 0
+              - _inst | intersect(_known) | length == 0
+            fail_msg: >-
+              See simulate.txt. Asked for but not installed: {{ _asked | difference(_inst) }}.
+              Installed but already known to dpkg: {{ _inst | intersect(_known) }}.
+            quiet: true
+
+        - name: "Preflight: write the packages the install adds to the controller"
+          ansible.builtin.copy:
+            content: "{{ zfs_dkms_load_test_simulate.stdout | regex_findall('(?m)^Inst ([^ ]+)') | sort | join('\n') }}\n"
+            dest: "{{ zfs_dkms_load_test_evidence }}/expected-packages.txt"
+            mode: "0644"
+          delegate_to: localhost
+          become: false
+
+        - name: "Headers: install the .deb"
+          ansible.builtin.command:
+            argv: >-
+              {{ [zfs_dkms_load_test_run_stage, 'headers'] + zfs_dkms_load_test_apt
+                 + ['install', '-y', '--no-install-recommends', zfs_dkms_load_test_deb] }}
+          async: 1800
+          poll: 15
+          register: zfs_dkms_load_test_headers
+          when: zfs_dkms_load_test_host.kind == 'armbian'
+
+        # The kernel refuses a module whose CRC for a kernel symbol differs from the kernel's, so
+        # the headers' Module.symvers has to agree with the CRCs the running kernel's own modules
+        # carry. The control zeroes every vmlinux CRC and has to disagree, or the check proves
+        # nothing.
+        - name: "CRC: the headers' Module.symvers against the running kernel's modules"
+          ansible.builtin.command:
+            argv:
+              - "{{ zfs_dkms_load_test_run_stage }}"
+              - crc
+              - /bin/bash
+              - -c
+              - |
+                set -eu
+                kver={{ zfs_dkms_load_test_kver }}
+                d={{ zfs_dkms_load_test_dir }}
+                sv=/lib/modules/$kver/build/Module.symvers
+                grep -E '^CONFIG_(CC_VERSION_TEXT|MODVERSIONS)=' /lib/modules/$kver/build/.config || true
+                test -s "$sv" || { echo "no $sv"; exit 1; }
+                # A module built with modversions says so in its vermagic, and the kernel refuses
+                # one whose vermagic differs from its own. So the in-tree modules' vermagic shows
+                # whether the running kernel was built with the MODVERSIONS the headers' .config
+                # claims.
+                echo "in-tree modules: $(find /lib/modules/$kver/kernel -name '*.ko' | wc -l)"
+                echo "their vermagic (count, string):"
+                find /lib/modules/$kver/kernel -name '*.ko' -print0 | xargs -0 modinfo -F vermagic | LC_ALL=C sort | uniq -c
+                if [ -r /proc/config.gz ]; then
+                  zcat /proc/config.gz | grep '^CONFIG_' | LC_ALL=C sort > "$d/config-running.txt"
+                  grep '^CONFIG_' /lib/modules/$kver/build/.config | LC_ALL=C sort > "$d/config-headers.txt"
+                  echo "config lines only in the running kernel:"
+                  LC_ALL=C comm -23 "$d/config-running.txt" "$d/config-headers.txt" | sed 's/^/  running: /'
+                  echo "config lines only in the headers' .config:"
+                  LC_ALL=C comm -13 "$d/config-running.txt" "$d/config-headers.txt" | sed 's/^/  headers: /'
+                else
+                  echo "/proc/config.gz: absent"
+                fi
+                find /lib/modules/$kver/kernel -name '*.ko' -print0 \
+                  | xargs -0 -n1 modprobe --dump-modversions > "$d/modversions.txt" 2> "$d/modversions-errors.txt" || true
+                echo "dump errors: $(wc -l < "$d/modversions-errors.txt") lines; the first 3:"
+                head -n 3 "$d/modversions-errors.txt"
+                awk -F'\t' 'BEGIN {OFS = FS} $3 == "vmlinux" {$1 = "0x00000000"} {print}' "$sv" > "$d/symvers.control"
+                count() {
+                  awk -F'\t' -v sv="$1" '
+                    BEGIN {while ((getline l < sv) > 0) {split(l, f, "\t"); if (f[3] == "vmlinux") c[f[2]] = f[1]}}
+                    ($2 in c) {n++; if (c[$2] != $1) m++}
+                    END {printf "compared=%d mismatched=%d\n", n, m}' "$d/modversions.txt"
+                }
+                echo "real: $(count "$sv")"
+                echo "control: $(count "$d/symvers.control")"
+          register: zfs_dkms_load_test_crc
+          changed_when: false
+
+        - name: "CRC: no mismatch over at least 1000 symbols, and the control mismatches"
+          vars:
+            _real: >-
+              {{ zfs_dkms_load_test_crc.stdout
+                 | regex_search('real: compared=([0-9]+) mismatched=([0-9]+)', '\1', '\2')
+                 | default(['0', '0'], true) | map('int') | list }}
+            _control: >-
+              {{ zfs_dkms_load_test_crc.stdout
+                 | regex_search('control: compared=([0-9]+) mismatched=([0-9]+)', '\1', '\2')
+                 | default(['0', '0'], true) | map('int') | list }}
+          ansible.builtin.assert:
+            that:
+              - _real[0] >= 1000
+              - _real[1] == 0
+              - _control[1] > 0
+            fail_msg: >-
+              real {{ _real }}, control {{ _control }} (compared, mismatched); crc.txt has the
+              modules' vermagic and the dump's errors
+            success_msg: "real {{ _real }}, control {{ _control }} (compared, mismatched)"
+          when: zfs_dkms_load_test_host.abi_check == 'crc'
+
+        # Any config difference beyond the toolchain's own lines stops it, an individual GCC plugin
+        # included: GCC_PLUGINS=y alone, with no plugin set, changes no code.
+        - name: "CRC: every module has modversions, and the config differs only in the toolchain"
+          vars:
+            _out: "{{ zfs_dkms_load_test_crc.stdout }}"
+            _modules: >-
+              {{ _out | regex_search('(?m)^in-tree modules: ([0-9]+)$', '\1') | default(['0'], true) | first | int }}
+            _vermagic: >-
+              {{ _out | regex_findall('(?m)^ *([0-9]+) (' ~ (zfs_dkms_load_test_kver | regex_escape) ~ ' .*)$') }}
+            _differing: "{{ _out | regex_findall('(?m)^  (?:running|headers): (CONFIG_[A-Z0-9_]+)=') | unique }}"
+            _toolchain: [CONFIG_CC_VERSION_TEXT, CONFIG_AS_VERSION, CONFIG_LD_VERSION, CONFIG_GCC_PLUGINS]
+          ansible.builtin.assert:
+            that:
+              - _modules >= 1000
+              - _vermagic | length == 1
+              - _vermagic[0][0] | int == _modules
+              - "' modversions ' in _vermagic[0][1]"
+              - "'/proc/config.gz: absent' not in _out"
+              - _differing | difference(_toolchain) | length == 0
+            fail_msg: "See crc.txt. Config lines differing beyond the toolchain: {{ _differing | difference(_toolchain) }}"
+            success_msg: "{{ _modules }} modules with modversions; config differs only in {{ _differing }}"
+          when: zfs_dkms_load_test_host.abi_check == 'config'
+
+        - name: "Build: install zfs-dkms, whose postinst builds the module"
+          ansible.builtin.command:
+            argv: >-
+              {{ [zfs_dkms_load_test_run_stage, 'build'] + zfs_dkms_load_test_apt
+                 + ['install', '-y', '--no-install-recommends'] + zfs_dkms_load_test_host.build_packages }}
+          async: 3600
+          poll: 30
+          register: zfs_dkms_load_test_build
+
+        - name: "Build: dkms status"
+          ansible.builtin.command:
+            argv: ["{{ zfs_dkms_load_test_run_stage }}", dkms-status, dkms, status, -m, zfs]
+          register: zfs_dkms_load_test_dkms_status
+          changed_when: false
+
+        - name: "Build: zfs is installed for the running kernel"
+          ansible.builtin.assert:
+            that: >-
+              zfs_dkms_load_test_dkms_status.stdout is search('(?m)^zfs/' ~ (zfs_dkms_load_test_upstream | regex_escape)
+              ~ ', ' ~ (zfs_dkms_load_test_kver | regex_escape) ~ ', aarch64: installed')
+            fail_msg: "{{ zfs_dkms_load_test_dkms_status.stdout }}"
+            quiet: true
+
+        - name: "Load: modprobe zfs"
+          ansible.builtin.command:
+            argv: ["{{ zfs_dkms_load_test_run_stage }}", load, modprobe, -v, zfs]
+          # A bound, in case loading hangs the way 6.1.84's oops did.
+          async: 300
+          poll: 5
+          register: zfs_dkms_load_test_load
+
+        # ZFS registers /dev/zfs at a fixed misc minor, and kmod's static-nodes creates the node at
+        # every boot from the module's alias. If the kernel has given that minor away, the module
+        # falls back to a dynamic one and works now, but every boot's /dev/zfs would be wrong.
+        - name: "Minor: /dev/zfs's minor in the module's alias, in sysfs and on the node"
+          ansible.builtin.command:
+            argv:
+              - "{{ zfs_dkms_load_test_run_stage }}"
+              - misc
+              - /bin/bash
+              - -c
+              - |
+                echo "alias_minor=$(modinfo -F alias zfs | sed -n 's/^char-major-10-\([0-9][0-9]*\)$/\1/p')"
+                echo "sys_minor=$(cut -d: -f2 /sys/class/misc/zfs/dev)"
+                echo "node_minor=$(printf '%d' "0x$(stat -c %T /dev/zfs)")"
+                echo "== kernel log since the marker"
+                dmesg | sed -n '/{{ zfs_dkms_load_test_marker.stdout }}/,$p'
+          register: zfs_dkms_load_test_misc
+          changed_when: false
+
+        - name: "Minor: all three agree, and the kernel log has ZFS's load line"
+          vars:
+            _out: "{{ zfs_dkms_load_test_misc.stdout }}"
+            _minors: "{{ _out | regex_findall('(?m)^(?:alias|sys|node)_minor=([0-9]*)$') }}"
+          ansible.builtin.assert:
+            that:
+              - _minors | length == 3
+              - _minors[0] | length > 0
+              - _minors | unique | length == 1
+              - "('ZFS: Loaded module v' ~ zfs_dkms_load_test_host.zfs_release ~ ',') in _out"
+              - "'MISC_DYNAMIC_MINOR' not in _out"
+            fail_msg: "{{ _out }}"
+            success_msg: "minor {{ _minors | first }}"
+
+        - name: "Userland: install zfsutils-linux and its libraries"
+          ansible.builtin.command:
+            argv: >-
+              {{ [zfs_dkms_load_test_run_stage, 'userland'] + zfs_dkms_load_test_apt
+                 + ['install', '-y', '--no-install-recommends'] + zfs_dkms_load_test_host.userland_packages }}
+          async: 1800
+          poll: 15
+          register: zfs_dkms_load_test_userland
+
+        - name: "zpool: zpool version, which opens /dev/zfs"
+          ansible.builtin.command:
+            argv: ["{{ zfs_dkms_load_test_run_stage }}", zpool, zpool, version]
+          register: zfs_dkms_load_test_zpool
+          changed_when: false
+
+        - name: "zpool: the userland and the module are both this release"
+          vars:
+            # Between run-stage's start and end lines.
+            _lines: "{{ zfs_dkms_load_test_zpool.stdout_lines[1:-1] }}"
+          ansible.builtin.assert:
+            that: _lines == ['zfs-' ~ zfs_dkms_load_test_host.zfs_release, 'zfs-kmod-' ~ zfs_dkms_load_test_host.zfs_release]
+            fail_msg: "{{ _lines }}"
+            success_msg: "{{ _lines | join(' / ') }}"
+
+      rescue:
+        - name: "Failure: record the stage"
+          ansible.builtin.set_fact:
+            zfs_dkms_load_test_failed_stage: "{{ ansible_failed_task.name }}"
+
+        - name: "Failure: write the failed task's result to the controller"
+          vars:
+            # A newline: '\n' inside the block below would stay a backslash and an n.
+            _nl: "\n"
+          ansible.builtin.copy:
+            content: |
+              task: {{ ansible_failed_task.name }}
+              rc: {{ ansible_failed_result.rc | default('') }}
+              msg: {{ ansible_failed_result.msg | default('') }}
+              assertion: {{ ansible_failed_result.assertion | default('') }}
+              --- stdout, last 60 lines
+              {{ (ansible_failed_result.stdout_lines | default([]))[-60:] | join(_nl) }}
+              --- stderr, last 60 lines
+              {{ (ansible_failed_result.stderr_lines | default([]))[-60:] | join(_nl) }}
+            dest: "{{ zfs_dkms_load_test_evidence }}/failed-task.txt"
+            mode: "0644"
+          delegate_to: localhost
+          become: false
+
+      always:
+        # A purge deletes dkms's make.log, so it is copied now.
+        - name: "Evidence: the kernel log since the marker, and dkms's make.log files"
+          ansible.builtin.shell:
+            cmd: |
+              d={{ zfs_dkms_load_test_dir }}
+              dmesg | sed -n '/{{ zfs_dkms_load_test_marker.stdout }}/,$p' > "$d/kmsg.txt"
+              : > "$d/make-logs.txt"
+              n=0
+              for f in $(find /var/lib/dkms/zfs -name make.log 2>/dev/null | LC_ALL=C sort); do
+                n=$((n + 1))
+                cp "$f" "$d/make-$n.log"
+                echo "make-$n.log $f" >> "$d/make-logs.txt"
+              done
+            executable: /bin/bash
+          changed_when: false
+
+        - name: "Evidence: find the node's outputs"
+          ansible.builtin.find:
+            paths: "{{ zfs_dkms_load_test_dir }}"
+            patterns: ["*.txt", "*.log"]
+          register: zfs_dkms_load_test_outputs
+
+        - name: "Evidence: fetch them to the controller"
+          ansible.builtin.fetch:
+            src: "{{ item.path }}"
+            dest: "{{ zfs_dkms_load_test_evidence }}/"
+            flat: true
+          loop: "{{ zfs_dkms_load_test_outputs.files }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "failed stage: {{ zfs_dkms_load_test_failed_stage | default('none') }}"
+          - "headers: rc {{ zfs_dkms_load_test_headers.rc | default('-') }}"
+          - "abi check: {{ zfs_dkms_load_test_host.abi_check }}"
+          - "crc: {{ zfs_dkms_load_test_crc.stdout | default('') | regex_findall('(?m)^(?:real|control): .*$') | join('; ') }}"
+          - "build: rc {{ zfs_dkms_load_test_build.rc | default('-') }}"
+          - "load: rc {{ zfs_dkms_load_test_load.rc | default('-') }}"
+          - "minor: {{ zfs_dkms_load_test_misc.stdout | default('') | regex_findall('(?m)^[a-z]+_minor=.*$') | join(', ') }}"
+          - "userland: rc {{ zfs_dkms_load_test_userland.rc | default('-') }}"
+          - "zpool: {{ (zfs_dkms_load_test_zpool.stdout_lines | default(['', '']))[1:-1] | join(' / ') }}"
+          - "evidence: {{ zfs_dkms_load_test_evidence }}"
+
+    # The rescue recovered the host, so this is what marks it failed.
+    - name: Fail the host if a stage failed
+      ansible.builtin.fail:
+        msg: >-
+          Stage '{{ zfs_dkms_load_test_failed_stage }}' failed; evidence in
+          {{ zfs_dkms_load_test_evidence }}; run the rollback playbook
+      when: zfs_dkms_load_test_failed_stage is defined

@@ -1,0 +1,163 @@
+---
+# Installs the GPU and NPU userspace that rk1-armbian-minimal's versions.env pins onto a running
+# Turing RK1, as the image's customize-image.sh installs it, so a node takes new pins without a
+# reflash: libmali (the Mali deb), the RKNN and RKLLM runtimes in /usr/lib, and RKNN Toolkit Lite2
+# in the image's venv, /opt/rknn-lite2. Each download is checked against its pin, and a runtime
+# already at its pin is left alone. No reboot. immich ML uses none of these: its container carries
+# its own RKNN runtime.
+#
+# Lite2 goes in with --no-deps, so the venv's dependencies stay as the image installed them. An
+# rk1-armbian-minimal commit that changes userpatches/overlay/rknn-requirements.txt needs a reflash
+# instead.
+#
+# Point it at versions.env in an rk1-armbian-minimal checkout at the commit to install:
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-turingpi-rk1-userspace-upgrade.yaml -l <host> \
+#     -e rk1_userspace_versions_env=<absolute path to rk1-armbian-minimal/versions.env>
+- name: Install versions.env's GPU and NPU userspace on a Turing RK1
+  # The RK1s only: the other Turing Pi nodes would take these Rockchip binaries too.
+  hosts: turingpi-rk1-01:turingpi-rk1-02
+  become: true
+  vars:
+    rk1_userspace_names:
+      - LIBMALI_URL
+      - LIBMALI_SHA256
+      - RKNNRT_URL
+      - RKNNRT_SHA256
+      - RKLLMRT_URL
+      - RKLLMRT_SHA256
+      - RKNN_LITE_WHEEL_URL
+      - RKNN_LITE_WHEEL_SHA256
+    # versions.env is KEY=VALUE lines and # comments: the ini lookup reads it as a properties file.
+    rk1_userspace: >-
+      {{ dict(rk1_userspace_names | zip(query('ansible.builtin.ini', *rk1_userspace_names,
+         file=rk1_userspace_versions_env, type='properties', default=''))) }}
+    rk1_userspace_dir: /var/tmp/rk1-userspace-upgrade
+    rk1_userspace_deb: "{{ rk1_userspace_dir }}/{{ rk1_userspace.LIBMALI_URL | basename }}"
+    # Keeps the wheel's file name, which uv reads the package's name and version from.
+    rk1_userspace_wheel: "{{ rk1_userspace_dir }}/{{ rk1_userspace.RKNN_LITE_WHEEL_URL | basename }}"
+    rk1_userspace_record: >-
+      dpkg-query -W -f='${Package} ${Version} ${db:Status-Abbrev}\n' libmali-valhall-g610-g29p1;
+      sha256sum /usr/lib/aarch64-linux-gnu/libVkLayer_window_system_integration.so
+      /usr/lib/librknnrt.so /usr/lib/librkllmrt.so;
+      ls -d /opt/rknn-lite2/lib/python3.12/site-packages/rknn_toolkit_lite2-*.dist-info
+  tasks:
+    # run_once, so a run without a usable versions.env stops here before anything changes. The
+    # conditions run in order, so the lookup is only reached once the file exists.
+    - name: Refuse a run without versions.env's GPU and NPU pins
+      run_once: true
+      ansible.builtin.assert:
+        that:
+          - rk1_userspace_versions_env | default('') is abs
+          - rk1_userspace_versions_env is file
+          - rk1_userspace.values() | select('equalto', '') | list | length == 0
+          - rk1_userspace | dict2items | selectattr('key', 'search', '_URL$') | map(attribute='value')
+            | reject('match', '^https://') | list | length == 0
+          - rk1_userspace | dict2items | selectattr('key', 'search', '_SHA256$') | map(attribute='value')
+            | reject('match', '^[0-9a-f]{64}$') | list | length == 0
+        fail_msg: >-
+          Give -e rk1_userspace_versions_env=<absolute path to an rk1-armbian-minimal versions.env>
+          with an https URL and a sha256 for each of {{ rk1_userspace_names | join(', ') }}.
+        quiet: true
+
+    - name: Record the userspace before
+      ansible.builtin.shell:
+        cmd: "{{ rk1_userspace_record }}"
+      register: rk1_userspace_before
+      changed_when: false
+
+    - name: Create the download directory
+      ansible.builtin.file:
+        path: "{{ rk1_userspace_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download libmali
+      ansible.builtin.get_url:
+        url: "{{ rk1_userspace.LIBMALI_URL }}"
+        dest: "{{ rk1_userspace_deb }}"
+        checksum: "sha256:{{ rk1_userspace.LIBMALI_SHA256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # apt-get, as customize-image.sh installs it, so apt brings in any dependency a new build adds.
+    # Not ansible.builtin.apt, which skips a deb whose version is the one installed
+    # (modules/apt.py:909-911 in ansible-core 2.21.5), and ginkage's rebuilds all carry 1.10-1.
+    # apt-get installs a local deb of the installed version as an upgrade when its contents differ,
+    # and does nothing when they're the same (apt 3.2.0, Ubuntu 26.04, tested in a container
+    # 2026-11-22).
+    - name: Install libmali
+      ansible.builtin.command:
+        argv: [apt-get, install, -y, --no-install-recommends,
+               -o, "Dpkg::Options::=--force-confdef", -o, "Dpkg::Options::=--force-confold",
+               "{{ rk1_userspace_deb }}"]
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      register: rk1_userspace_libmali
+      changed_when: "'0 upgraded, 0 newly installed' not in rk1_userspace_libmali.stdout"
+
+    - name: Install the RKNN runtime
+      ansible.builtin.get_url:
+        url: "{{ rk1_userspace.RKNNRT_URL }}"
+        dest: /usr/lib/librknnrt.so
+        checksum: "sha256:{{ rk1_userspace.RKNNRT_SHA256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: rk1_userspace_rknnrt
+
+    - name: Install the RKLLM runtime
+      ansible.builtin.get_url:
+        url: "{{ rk1_userspace.RKLLMRT_URL }}"
+        dest: /usr/lib/librkllmrt.so
+        checksum: "sha256:{{ rk1_userspace.RKLLMRT_SHA256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: rk1_userspace_rkllmrt
+
+    - name: Refresh the linker cache
+      when: rk1_userspace_rknnrt is changed or rk1_userspace_rkllmrt is changed
+      ansible.builtin.command:
+        argv: [ldconfig]
+
+    - name: Download RKNN Toolkit Lite2
+      ansible.builtin.get_url:
+        url: "{{ rk1_userspace.RKNN_LITE_WHEEL_URL }}"
+        dest: "{{ rk1_userspace_wheel }}"
+        checksum: "sha256:{{ rk1_userspace.RKNN_LITE_WHEEL_SHA256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # As customize-image.sh installs it: --no-deps, and bytecode compiled now, because the venv is
+    # root-owned and its users can't write __pycache__.
+    - name: Install RKNN Toolkit Lite2 into the venv
+      ansible.builtin.command:
+        argv: [/usr/local/bin/uv, pip, install, --python, /opt/rknn-lite2/bin/python, --no-deps,
+               "{{ rk1_userspace_wheel }}"]
+      environment:
+        UV_NO_CACHE: "1"
+        UV_COMPILE_BYTECODE: "1"
+      register: rk1_userspace_uv
+      changed_when: "'Installed' in rk1_userspace_uv.stderr"
+
+    - name: Record the userspace after
+      ansible.builtin.shell:
+        cmd: "{{ rk1_userspace_record }}"
+      register: rk1_userspace_after
+      changed_when: false
+
+    - name: Show the userspace before and after
+      ansible.builtin.debug:
+        msg:
+          before: "{{ rk1_userspace_before.stdout_lines }}"
+          after: "{{ rk1_userspace_after.stdout_lines }}"
+
+    - name: Remove the downloads
+      ansible.builtin.file:
+        path: "{{ rk1_userspace_dir }}"
+        state: absent

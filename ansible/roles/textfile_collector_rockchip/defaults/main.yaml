@@ -1,0 +1,17 @@
+---
+# How often the timer runs. Each run reads the per-second sources (NPU load, NPU power, NPU and DDR
+# clocks) once a second, interval - 1 times, and exports their means; the rest are read once. 15
+# matches the global 15 s scrape. At least 2 (asserted in tasks).
+textfile_collector_rockchip_interval_seconds: 15
+# The rknpu driver's debugfs directory, for load, power and volt. Root-only, vendor kernel only. Its
+# freq entry is never read: reading it powers the NPU on.
+textfile_collector_rockchip_npu_debugfs_dir: /sys/kernel/debug/rknpu
+# The NPU's devfreq directory, for cur_freq: the clock the driver last set, read without powering it.
+textfile_collector_rockchip_npu_devfreq_dir: /sys/class/devfreq/fdab0000.npu
+# The DDR controller's devfreq directory, for cur_freq. Its load is never read: that runs the DMC
+# driver's DFI counter read, which the DDR governor itself polls.
+textfile_collector_rockchip_dmc_devfreq_dir: /sys/class/devfreq/dmc
+# Rockchip's dma-buf accounting (CONFIG_RK_DMABUF_PROCFS), for size, peak and dev. sgt is never read.
+textfile_collector_rockchip_dmabuf_dir: /proc/rk_dmabuf
+# Where files/rockchip_metrics.py is deployed.
+textfile_collector_rockchip_script_path: /usr/local/sbin/rockchip-metrics

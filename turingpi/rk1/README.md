@@ -66,6 +66,7 @@ and root's password is still `P`.
 | `findmnt -no SOURCE,FSTYPE /boot` | `/dev/mmcblk0p1 vfat` |
 | `findmnt -no SIZE /` | about 28 G: the root grew to fill the eMMC |
 | `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` | the same fingerprint after a reboot |
+| `sha256sum /etc/machine-id` | a different hash from every other RK1's |
 
 ## Traps
 
@@ -79,3 +80,13 @@ and root's password is still `P`.
 - **`/boot` is FAT,** the image's `armbi_boot` partition, which cloud-init reads the seed from.
 - **Edits to `/boot/user-data` after the first boot do nothing,** because cloud-init is disabled.
   Re-provisioning is reflashing.
+- **Images before release `6.1.172-9` carry one fixed `/etc/machine-id`,** so nodes flashed from the
+  same release share it. `ansible/playbook-turingpi-machine-id.yaml` gives a node its own.
+- **Images up to release `6.1.172-9` hold every Armbian package** (the kernel, its headers and DTB,
+  U-Boot, the BSP, armbian-firmware and base-files), so apt never updates them on a node flashed from
+  one. `ansible/playbook-turingpi-rk1-inplace-upgrade.yaml` releases the holds, and installs a later
+  build's kernel, DTB and headers without a reflash. From `6.1.172-10` on, nothing is held.
+- **The GPU and NPU userspace doesn't update with apt.** libmali, the RKNN and RKLLM runtimes and RKNN
+  Toolkit Lite2 are the downloads rk1-armbian-minimal's `versions.env` pins. A node gets new pins with
+  a reflash, or in place with `ansible/playbook-turingpi-rk1-userspace-upgrade.yaml`, which reads that
+  `versions.env`. immich ML uses none of them: its container carries its own RKNN runtime.

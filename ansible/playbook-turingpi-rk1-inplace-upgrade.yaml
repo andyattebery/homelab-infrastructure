@@ -1,0 +1,176 @@
+---
+# One-time, per node. Moves a Turing RK1 flashed from an rk1-armbian-minimal release up to
+# 6.1.172-9, whose image holds every Armbian package (BSPFREEZE), onto the kernel of a later build
+# of that repo, without a reflash. It releases the holds, installs the kernel, DTB and headers debs
+# of a local build (scripts/build.sh leaves them in <work-dir>/armbian-build/output/debs/), rebuilds
+# the DKMS modules for that kernel, and reboots. If a run fails, reflash the node
+# (turingpi/rk1/README.md) and run its playbooks.
+#
+# U-Boot stays as it is: the play installs no U-Boot deb, and Armbian's U-Boot package writes the
+# eMMC only with FORCE_UBOOT_UPDATE=yes.
+#
+# One node per run, so the other keeps serving. This one's services are down for the reboot.
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-turingpi-rk1-inplace-upgrade.yaml -l <host> \
+#     -e rk1_inplace_upgrade_debs_dir=<absolute directory on this machine>
+- name: Upgrade one Turing RK1's kernel in place
+  # The RK1s only: the other Turing Pi nodes would take these Rockchip debs too.
+  hosts: turingpi-rk1-01:turingpi-rk1-02
+  become: true
+  vars:
+    rk1_inplace_upgrade_packages:
+      - linux-dtb-vendor-rk35xx
+      - linux-headers-vendor-rk35xx
+      - linux-image-vendor-rk35xx
+    # What BSPFREEZE held on turingpi-rk1-02 (6.1.172-8, resolute) on 2026-11-20: every Armbian
+    # package the image installed.
+    rk1_inplace_upgrade_image_holds:
+      - armbian-bsp-cli-turing-rk1-vendor
+      - armbian-firmware
+      - base-files
+      - fake-ubuntu-advantage-tools
+      - linux-dtb-vendor-rk35xx
+      - linux-headers-vendor-rk35xx
+      - linux-image-vendor-rk35xx
+      - linux-u-boot-turing-rk1-vendor
+    # File names, sorted, which sorts them by package name.
+    rk1_inplace_upgrade_debs: >-
+      {{ query('ansible.builtin.fileglob', rk1_inplace_upgrade_debs_dir | default('/nonexistent') ~ '/*.deb')
+         | map('basename') | sort }}
+    rk1_inplace_upgrade_remote_dir: /var/tmp/rk1-inplace-upgrade
+  tasks:
+    # run_once, so a run on both nodes, or with the wrong debs, stops here before anything changes.
+    - name: Refuse anything but one node and the three kernel debs of one build
+      run_once: true
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - rk1_inplace_upgrade_debs_dir | default('') is abs
+          - rk1_inplace_upgrade_debs | map('regex_replace', '_.*$', '') | list == rk1_inplace_upgrade_packages
+          - rk1_inplace_upgrade_debs | map('regex_replace', '^[^_]+_', '') | unique | length == 1
+        fail_msg: >-
+          Name one node with -l, and a directory on this machine holding exactly the
+          {{ rk1_inplace_upgrade_packages | join(', ') }} debs of one kernel build with
+          -e rk1_inplace_upgrade_debs_dir=<absolute directory>. This run targets
+          {{ ansible_play_hosts_all }}, with {{ rk1_inplace_upgrade_debs }}.
+        quiet: true
+
+    - name: Read the holds
+      ansible.builtin.command:
+        argv: [apt-mark, showhold]
+      register: rk1_inplace_upgrade_holds
+      changed_when: false
+
+    # Any other hold was set on the node for a reason this play can't know.
+    - name: Refuse holds the image didn't set
+      ansible.builtin.assert:
+        that: rk1_inplace_upgrade_holds.stdout_lines | difference(rk1_inplace_upgrade_image_holds) | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }} also holds
+          {{ rk1_inplace_upgrade_holds.stdout_lines | difference(rk1_inplace_upgrade_image_holds) }}.
+        quiet: true
+
+    - name: Release the holds
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: install
+      loop: "{{ rk1_inplace_upgrade_holds.stdout_lines }}"
+
+    - name: Create the directory for the debs
+      ansible.builtin.file:
+        path: "{{ rk1_inplace_upgrade_remote_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Copy the debs
+      ansible.builtin.copy:
+        src: "{{ rk1_inplace_upgrade_debs_dir }}/{{ item }}"
+        dest: "{{ rk1_inplace_upgrade_remote_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ rk1_inplace_upgrade_debs }}"
+
+    # The records below show whether dpkg rebuilt the modules by itself.
+    - name: Record DKMS before the install
+      ansible.builtin.shell:
+        cmd: >-
+          dkms status;
+          find /lib/modules/{{ ansible_facts.kernel }}/updates/dkms -name '*.ko*'
+          -printf '%TY-%Tm-%Td %TT %p\n' | sort
+      register: rk1_inplace_upgrade_dkms_before
+      changed_when: false
+
+    # A command, because ansible.builtin.apt skips a deb whose version is the one installed
+    # (modules/apt.py:909-911 in ansible-core 2.21.5), and a local build's debs carry the image's
+    # version, 26.11.0-trunk.
+    - name: Install the debs
+      ansible.builtin.command:
+        argv: "{{ ['dpkg', '-i'] + rk1_inplace_upgrade_debs | map('regex_replace', '^', rk1_inplace_upgrade_remote_dir ~ '/') | list }}"
+      async: 3600
+      poll: 30
+
+    - name: Read the installed kernel's files
+      ansible.builtin.command:
+        argv: [dpkg-query, -L, linux-image-vendor-rk35xx]
+      register: rk1_inplace_upgrade_kernel_files
+      changed_when: false
+
+    - name: Note the installed kernel's version and the DKMS modules to rebuild
+      ansible.builtin.set_fact:
+        rk1_inplace_upgrade_kver: >-
+          {{ rk1_inplace_upgrade_kernel_files.stdout_lines
+             | select('match', '^/lib/modules/[^/]+$') | first | basename }}
+        rk1_inplace_upgrade_dkms_modules: >-
+          {{ rk1_inplace_upgrade_dkms_before.stdout_lines | select('search', ': installed')
+             | map('regex_replace', ',.*$', '') | unique | list }}
+
+    - name: Record DKMS after the install
+      ansible.builtin.shell:
+        cmd: >-
+          dkms status;
+          find /lib/modules/{{ rk1_inplace_upgrade_kver }}/updates/dkms -name '*.ko*'
+          -printf '%TY-%Tm-%Td %TT %p\n' | sort
+      register: rk1_inplace_upgrade_dkms_installed
+      changed_when: false
+
+    # build --force, then install --force. install --force alone reinstalls the module already
+    # built: it builds only one that isn't (dkms.in:1612-1617 and 1852-1877 in dkms 3.2.2, which
+    # Ubuntu 26.04 ships).
+    - name: Rebuild the DKMS modules for the installed kernel
+      ansible.builtin.command:
+        argv: [dkms, build, --force, "{{ item }}", -k, "{{ rk1_inplace_upgrade_kver }}"]
+      loop: "{{ rk1_inplace_upgrade_dkms_modules }}"
+      async: 3600
+      poll: 30
+
+    - name: Install the rebuilt DKMS modules
+      ansible.builtin.command:
+        argv: [dkms, install, --force, "{{ item }}", -k, "{{ rk1_inplace_upgrade_kver }}"]
+      loop: "{{ rk1_inplace_upgrade_dkms_modules }}"
+
+    - name: Record DKMS after the rebuild
+      ansible.builtin.shell:
+        cmd: >-
+          dkms status;
+          find /lib/modules/{{ rk1_inplace_upgrade_kver }}/updates/dkms -name '*.ko*'
+          -printf '%TY-%Tm-%Td %TT %p\n' | sort
+      register: rk1_inplace_upgrade_dkms_rebuilt
+      changed_when: false
+
+    - name: Show the DKMS records
+      ansible.builtin.debug:
+        msg:
+          before_install: "{{ rk1_inplace_upgrade_dkms_before.stdout_lines }}"
+          after_install: "{{ rk1_inplace_upgrade_dkms_installed.stdout_lines }}"
+          after_rebuild: "{{ rk1_inplace_upgrade_dkms_rebuilt.stdout_lines }}"
+
+    - name: Reboot onto the new kernel
+      ansible.builtin.reboot:
+
+    - name: Remove the debs
+      ansible.builtin.file:
+        path: "{{ rk1_inplace_upgrade_remote_dir }}"
+        state: absent
