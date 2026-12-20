@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Stand-in for taskset, for tests/strata-bench/. The container stands in for media-01 and nas-host-01 both:
+
+  taskset -c LIST CMD...   media-01, bench-run.sh's samplers: runs CMD unpinned, since the container may have fewer than
+                           24 CPUs
+  taskset -pc TID          nas-host-01: prints "pid TID's current affinity list: LIST", as util-linux 2.41 does, from
+                           /var/lib/stub/affinity.json, or the fake host's online CPUs (0-31) for a thread never set
+  taskset -pc LIST TID     nas-host-01: stores LIST for TID, and prints the current and the new list
+
+Every -pc call is appended to /var/lib/stub/calls.log. A TID with no /proc entry, or a CPU outside 0-31, fails as
+taskset does. Anything else exits 1."""
+import json
+import os
+import re
+import shlex
+import sys
+import time
+
+STUB = "/var/lib/stub"
+STATE = f"{STUB}/affinity.json"
+ONLINE = "0-31"
+
+
+def fail(msg):
+    print(f"taskset: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+argv = sys.argv[1:]
+if len(argv) >= 3 and argv[0] == "-c":
+    os.execvp(argv[2], argv[2:])
+if not argv or argv[0] != "-pc" or len(argv) not in (2, 3):
+    fail(f"unsupported call: taskset {shlex.join(argv)}")
+with open(f"{STUB}/calls.log", "a") as f:
+    f.write(f"{time.time():.3f} taskset {shlex.join(argv)}\n")
+tid = argv[-1]
+if not tid.isdigit() or not os.path.exists(f"/proc/{tid}"):
+    fail(f"failed to get pid {tid}'s affinity: No such process")
+state = json.load(open(STATE)) if os.path.exists(STATE) else {}
+current = state.get(tid, ONLINE)
+print(f"pid {tid}'s current affinity list: {current}")
+if len(argv) == 3:
+    new = argv[1]
+    cpus = [int(x) for part in new.split(",") for x in re.split("-", part)] if re.fullmatch(r"[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*", new) else []
+    if not cpus or max(cpus) > 31:
+        fail(f"failed to parse CPU list: {new}")
+    state[tid] = new
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(state, f, indent=2)
+    os.replace(STATE + ".tmp", STATE)
+    print(f"pid {tid}'s new affinity list: {new}")

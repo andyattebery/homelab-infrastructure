@@ -1,0 +1,122 @@
+---
+# Scenario: a fenced run fails mid-comparison. Two arms, two rounds, with the stub giving `fna` 21 timing lines. The real
+# playbook must:
+# - stop at fna's Report;
+# - never run round b;
+# - clear fna's fence;
+# - keep iba's and fna's files;
+# - restore production in its `always`.
+# The stub's call log, reduced as in verify-clean.yml, must read
+#   up bench-iba up fence fence fence bench-fna clear clear clear up
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-fail.yml
+- name: Seed (fail)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/state.json
+      register: fail_state
+
+    - name: Give fna 21 timing lines
+      ansible.builtin.copy:
+        dest: /var/lib/stub/state.json
+        content: >-
+          {{ fail_state.content | b64decode | from_json
+             | combine({'faults': {'invalid_labels': ['fna'], 'restore_image': ''}}) | to_nice_json }}
+        mode: "0644"
+
+    - name: Empty the stub's call log
+      ansible.builtin.copy:
+        dest: /var/lib/stub/calls.log
+        content: ""
+        mode: "0644"
+
+- name: Run (fail)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/fail"
+    real_arms: [ib, fn]
+    real_rounds: ab
+
+  tasks:
+    - name: Start from an empty output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: absent
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Run the real playbook
+      ansible.builtin.include_tasks: run-real.yml
+
+    - name: List the fetched files
+      ansible.builtin.find:
+        paths: "{{ real_out }}"
+      register: fail_fetched
+
+    - name: Assert the run
+      vars:
+        names: "{{ fail_fetched.files | map(attribute='path') | map('basename') | sort }}"
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - "real.stdout is search('fna \\(.*\\): exit 0; == verdict: INVALID: 21 timing lines, not 22;')"
+          - "real.stdout is search('iba \\(.*\\): == verdict: VALID')"
+          - "real.stdout is not search('TASK \\[Bench (ibb|fnb)\\]')"
+          - "real.stdout is search('Production restored: the state matches the first read')"
+          - "names | select('match', '^(iba|fna)\\.') | list | length == 10"
+          - "names | select('match', '^(ibb|fnb)\\.') | list | length == 0"
+        fail_msg: "{{ real.stdout_lines[-40:] }}"
+        success_msg: "stopped at fna (21 timing lines), round b never ran, iba and fna fetched, production restored"
+
+- name: Check the stand-in after (fail)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/state.json
+      register: fail_after
+
+    - name: Read the stub's call log
+      ansible.builtin.slurp:
+        src: /var/lib/stub/calls.log
+      register: fail_calls
+
+    - name: Stat the compose override
+      ansible.builtin.stat:
+        path: /opt/docker-compose/strata-decode-profile.override.yaml
+      register: fail_override
+
+    - name: Assert the stand-in is back to production
+      vars:
+        st: "{{ fail_after.content | b64decode | from_json }}"
+        calls: "{{ (fail_calls.content | b64decode).splitlines() }}"
+        trace: >-
+          {{ calls
+             | map('regex_replace', '^\S+ docker compose .* up --detach( --force-recreate)?$', 'up')
+             | map('regex_replace', '^\S+ systemctl set-property --runtime docker-[0-9a-f]{64}\.scope AllowedCPUs=13-23$', 'fence')
+             | map('regex_replace', '^\S+ systemctl set-property --runtime docker-[0-9a-f]{64}\.scope AllowedCPUs=$', 'clear')
+             | map('regex_replace', '^\S+ docker exec strata sh -c .*--out /data/bench-([a-z0-9]+) .*$', 'bench-\1')
+             | select('match', '^(up|fence|clear|bench-[a-z0-9]+)$') | join(' ') }}
+      ansible.builtin.assert:
+        that:
+          - not fail_override.stat.exists
+          - st.env == {}
+          - st.image == st.production_image
+          - st.allowed == {}
+          - trace == 'up bench-iba up fence fence fence bench-fna clear clear clear up'
+        fail_msg: "env {{ st.env }}, image {{ st.image }}, allowed {{ st.allowed }}, trace '{{ trace }}'"
+        success_msg: "override gone, env and image as production, nothing fenced; trace '{{ trace }}'"

@@ -1,0 +1,39 @@
+---
+# Included by the verify playbooks, on localhost. Runs the REAL playbook-media-01-strata-bench.yaml against the stand-in,
+# as a command. It is the same entry point as on media-01, and it inherits run.sh's environment. Takes:
+#   bench_ansible_root  the ansible/ directory
+#   real_arms           the arm list (strata_bench_arms)
+#   real_rounds         the round letters (strata_bench_rounds)
+#   real_out            the local output directory (strata_bench_out)
+#   real_extra          more extra vars, as a dict. Without it, none.
+#   real_log            where the real playbook's output is saved. Without it, <real_out>.playbook.log.
+# It also passes bench_host_sysfs, so the tasks delegated to nas-host-01 read and write the fake sysfs setup.yml made.
+# It registers `real` (rc, stdout) and never fails by itself; each verify playbook asserts on the result.
+- name: Run the real bench playbook
+  ansible.builtin.command:
+    argv:
+      - "{{ bench_ansible_root }}/.venv/bin/ansible-playbook"
+      - -i
+      - tests/strata-bench/inventory.ini
+      - playbook-media-01-strata-bench.yaml
+      - -e
+      - "{{ {'strata_bench_arms': real_arms, 'strata_bench_rounds': real_rounds, 'strata_bench_out': real_out,
+             'bench_host_sysfs': '/var/lib/stub/sys'} | combine(real_extra | default({})) | to_json }}"
+    chdir: "{{ bench_ansible_root }}"
+  register: real
+  failed_when: false
+  changed_when: true
+
+# Every task line of the run, for reading afterwards: the scenario's asserts only show it when they fail.
+- name: Save the real playbook's output
+  ansible.builtin.copy:
+    dest: "{{ real_log | default(real_out ~ '.playbook.log') }}"
+    content: "{{ real.stdout }}\n"
+    mode: "0644"
+
+- name: Show the real playbook's verdict lines
+  ansible.builtin.debug:
+    msg: >-
+      rc {{ real.rc }}: {{ real.stdout_lines
+      | select('search', 'Runs, in order|\): == verdict|\): exit|Production restored|CHECK THE RESTORE|fatal: |media-01 +:')
+      | list }}

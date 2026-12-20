@@ -1,0 +1,152 @@
+---
+# One run of playbook-media-01-strata-bench.yaml, included once per label in run order. The arm's engine starts fresh
+# with the arm's container env. For an arm with host_switch, nas-host-01's switch is set before the recreate and
+# cleared right after the bench; for an arm with fence_cpus, the other containers are fenced right before the bench and
+# cleared right after it. nas-host-01 is checked before every bench. bench-run.sh holds the samplers, the gates and the
+# bench in one task, and the run's log and samples come back to strata_bench_out. From the including task: bench_label (the arm's name plus the round's letter),
+# bench_def (the arm's definition), bench_envs (its env as NAME=VALUE,... or -) and bench_rundir (the run's directory on
+# media-01).
+
+# As the profile playbook does: an older Strata re-saves the preset with only the fields it knows, so the settings are
+# saved once before another image first starts. Nothing restores them on its own.
+- name: "Save Strata's settings before another image starts ({{ bench_label }})"
+  when: bench_def.image | default('') | length > 0
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 && tar --create --file /opt/docker-compose/strata-settings-before-{{ bench_def.image }}.tar
+      --directory {{ bench_strata_data }} --exclude=install/third_party config install
+    creates: /opt/docker-compose/strata-settings-before-{{ bench_def.image }}.tar
+
+- name: "Write the compose override ({{ bench_label }})"
+  ansible.builtin.copy:
+    dest: "{{ bench_override }}"
+    mode: "0644"
+    content: |
+      # Written by playbook-media-01-strata-bench.yaml for run {{ bench_label }}. Its restore deletes it, and so does
+      # playbook-media-01-strata-decode-profile.yaml -e strata_profile=off.
+      {{ {'services': {'strata': {'environment': bench_profile_env | combine(bench_def.env | default({}))
+                                                 | combine({'STRATA_PCIE_SHARE_MAX': bench_def.cap}
+                                                           if bench_def.cap | default('') | length > 0 else {})}
+                                  | combine({'image': 'ghcr.io/niko1221/strata:' ~ bench_def.image}
+                                            if bench_def.image | default('') | length > 0 else {})}}
+         | to_nice_yaml(indent=2) }}
+
+# Before the recreate, so the arm's engine starts and runs with the switch set.
+- name: "Set nas-host-01's switch ({{ bench_label }})"
+  when: bench_def.host_switch | default('') | length > 0
+  delegate_to: "{{ bench_host }}"
+  ansible.builtin.script:
+    cmd: "{{ bench_host_script }} set {{ bench_def.host_switch | quote }} {{ bench_host_args }}"
+    executable: /usr/bin/python3
+  register: bench_host_set
+  changed_when: true
+
+# --force-recreate: a fresh engine even when the override is unchanged. Since engine 0.1.7x the conversation cache serves
+# a second bench's prompts from the first's, which the bench rejects (tasks/2026-12-07-strata-x16-perf.md).
+- name: "Recreate Strata ({{ bench_label }})"
+  become: false
+  ansible.builtin.command:
+    cmd: "{{ bench_compose }} --file {{ bench_override }} up --detach --force-recreate"
+  register: bench_up
+  changed_when: bench_up.stderr_lines | select('match', ' Container.*') | reject('match', '.*(Running).*') is any
+
+- name: "Assert a fresh engine ({{ bench_label }})"
+  ansible.builtin.assert:
+    that: bench_up is changed
+    fail_msg: "The recreate did not recreate the container: no fresh engine for {{ bench_label }}."
+    quiet: true
+
+# As late as it can go, so the fence covers the bench and little else. bench-run.sh checks it before the bench.
+- name: "Fence the other containers ({{ bench_label }})"
+  when: bench_def.fence_cpus | default('') | length > 0
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/files/media-01/strata-bench/fence.sh {{ bench_def.fence_cpus | quote }}"
+    executable: /bin/bash
+  register: bench_fence
+  changed_when: bench_fence.stdout is search('fenced ')
+
+# The host's gate, as bench-run.sh's are media-01's: the arm's switch set, or production's state for an arm without one.
+- name: "Check nas-host-01 ({{ bench_label }})"
+  delegate_to: "{{ bench_host }}"
+  ansible.builtin.script:
+    cmd: "{{ bench_host_script }} check {{ bench_def.host_switch | default('-', true) | quote }} {{ bench_host_args }}"
+    executable: /usr/bin/python3
+  register: bench_host_check
+  changed_when: false
+
+# The bench window: one synchronous task, so nothing else reaches media-01 until the bench and its samplers are done.
+# failed_when: false, so the log and samples are fetched whatever the verdict; "Report" below decides.
+# A run takes ~6 min, and at most ~20 if Strata needs its whole 10 min to report healthy. A hang (docker exec,
+# nvidia-smi) would otherwise hold the play with Strata on the arm's engine. The timeout fails the task past
+# failed_when, and the playbook's always restores production; that run's files then stay in its run directory.
+- name: "Bench {{ bench_label }}"
+  ansible.builtin.script:
+    cmd: >-
+      {{ playbook_dir }}/files/media-01/strata-bench/bench-run.sh {{ bench_label | quote }}
+      {{ bench_def.cap | default('-', true) | quote }} {{ bench_def.expect | default(strata_bench_expect) | quote }}
+      {{ bench_envs | quote }} {{ ('on' if bench_def.tail_skip else 'off') | quote }}
+      {{ ('-' if bench_def.adapt_mid is not defined else ('on' if bench_def.adapt_mid else 'off')) | quote }}
+      {{ bench_def.fence_cpus | default('-', true) | quote }}
+      {{ bench_rundir | quote }}
+    executable: /bin/bash
+  timeout: 2700
+  register: bench_window
+  failed_when: false
+
+# Whatever the verdict, the fence comes off before anything else. A run that stops before this task leaves it to the
+# playbook's restore.
+- name: "Clear the fence ({{ bench_label }})"
+  when: bench_def.fence_cpus | default('') | length > 0
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/files/media-01/strata-bench/fence.sh -"
+    executable: /bin/bash
+  register: bench_unfence
+  changed_when: bench_unfence.stdout is search('cleared ')
+
+- name: "Clear nas-host-01's switch ({{ bench_label }})"
+  when: bench_def.host_switch | default('') | length > 0
+  delegate_to: "{{ bench_host }}"
+  ansible.builtin.script:
+    cmd: "{{ bench_host_script }} clear - {{ bench_host_args }}"
+    executable: /usr/bin/python3
+  register: bench_host_clear
+  changed_when: true
+
+- name: "Fetch {{ bench_label }}'s log and samples"
+  ansible.builtin.fetch:
+    src: "{{ bench_rundir }}/{{ bench_label }}{{ item }}"
+    dest: "{{ strata_bench_out }}/"
+    flat: true
+  loop: "{{ bench_suffixes }}"
+  loop_control:
+    label: "{{ bench_label }}{{ item }}"
+
+- name: "Remove {{ bench_label }}'s run directory on media-01"
+  ansible.builtin.file:
+    path: "{{ bench_rundir }}"
+    state: absent
+
+# ansible.builtin.script runs under a pseudo-terminal, so its lines come back ending in \r.
+# A run passes when VALID, or when its only fault is one missed sanity check (11 of 12): the bench samples at temperature
+# 1.0, so one miss can be chance, as amg's T2 and ibn's T4 were (tasks/2026-12-08-strata-speed.md). That run stays
+# INVALID in its log, so the summarizer leaves it out, and the comparison goes on. Two misses, or any other fault, stop it.
+- name: "Report {{ bench_label }}"
+  vars:
+    bench_lines: >-
+      {{ (bench_window.stdout_lines | default([])
+          + bench_host_check.stdout_lines | default([]) | select('match', '^host: ') | list)
+         | map('regex_replace', '\r$', '') | list }}
+    bench_valid: >-
+      {{ bench_window.rc | default(-1) == 0 and bench_lines | select('match', '^== verdict: VALID$') | list | length == 1 }}
+    bench_one_miss: >-
+      {{ bench_window.rc | default(-1) == 0
+         and bench_lines | select('match', '^== verdict: INVALID: sanity not 12 of 12;$') | list | length == 1
+         and bench_lines | select('match', '^Sanity checks: [*][*]11 of 12[*][*][.]$') | list | length == 1 }}
+  ansible.builtin.assert:
+    that: bench_valid or bench_one_miss
+    success_msg: >-
+      {{ bench_label }} ({{ bench_def.what }}): {{ '' if bench_valid else 'RECORDED, NOT VALID: one sanity miss, the
+      comparison goes on | ' }}{{ bench_lines | join(' | ') }}
+    fail_msg: >-
+      {{ bench_label }} ({{ bench_def.what }}): exit {{ bench_window.rc | default('none') }};
+      {{ bench_lines | join(' | ') if bench_lines | length > 0 else 'no output' }}

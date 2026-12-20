@@ -1,0 +1,59 @@
+---
+# Scenario: production comes back different. The stub starts another image on the restore's `up`, so the real
+# playbook's last assert must fail the play with "CHECK THE RESTORE", after both runs were VALID.
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-restore.yml
+- name: Seed (restore)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/state.json
+      register: restore_state
+
+    - name: Make the restore start another image
+      ansible.builtin.copy:
+        dest: /var/lib/stub/state.json
+        content: >-
+          {{ restore_state.content | b64decode | from_json
+             | combine({'faults': {'invalid_labels': [], 'restore_image': 'sha256:' ~ ('f' * 64)}}) | to_nice_json }}
+        mode: "0644"
+
+- name: Run (restore)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/restore"
+    real_arms: [ib, am]
+    real_rounds: a
+
+  tasks:
+    - name: Start from an empty output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: absent
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Run the real playbook
+      ansible.builtin.include_tasks: run-real.yml
+
+    - name: Assert the run
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - "real.stdout_lines | select('search', '\\): == verdict: VALID') | list | length == 2"
+          - "real.stdout is search('CHECK THE RESTORE')"
+          - "real.stdout is search('image sha256:' ~ ('f' * 64))"
+          - "real.stdout is not search('Production restored')"
+        fail_msg: "{{ real.stdout_lines[-40:] }}"
+        success_msg: "both runs VALID, then the restore check caught the other image"

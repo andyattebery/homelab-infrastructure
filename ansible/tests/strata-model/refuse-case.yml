@@ -1,0 +1,53 @@
+---
+# One refusal of verify-refuse.yml. refuse_case: name, task (where it must stop), vars, and optionally faults, and make or
+# remove, a path on the stand-in to put there or take away for this case. It must exit non-zero, stop at that task and no
+# other, and leave Strata alone.
+- name: "Put the path there ({{ refuse_case.name }})"
+  when: refuse_case.make is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.copy:
+    dest: "{{ refuse_case.make }}"
+    content: "put there by verify-refuse.yml\n"
+    mode: "0644"
+
+- name: "Take the path away ({{ refuse_case.name }})"
+  when: refuse_case.remove is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.command:
+    cmd: "mv {{ refuse_case.remove }} {{ refuse_case.remove }}.away"
+  changed_when: true
+
+- name: "Run the real playbook ({{ refuse_case.name }})"
+  ansible.builtin.include_tasks: run-real.yml
+  vars:
+    real_name: "refuse-{{ refuse_case.name }}"
+    real_vars: "{{ refuse_case.vars }}"
+    real_faults: "{{ refuse_case.faults | default({}) }}"
+
+- name: "Refused at its own task, with Strata left alone ({{ refuse_case.name }})"
+  ansible.builtin.assert:
+    that:
+      - real.rc != 0
+      - real_stops == [refuse_case.task]
+      - real_trace == ''
+      - real_choice == []
+      - refuse_case.says is not defined or refuse_case.says in real.stdout
+    fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}'; {{ real.stdout_lines[-30:] }}"
+
+- name: "Take it away again ({{ refuse_case.name }})"
+  when: refuse_case.make is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.file:
+    path: "{{ refuse_case.make }}"
+    state: absent
+
+- name: "Put it back ({{ refuse_case.name }})"
+  when: refuse_case.remove is defined
+  delegate_to: media-01
+  become: true
+  ansible.builtin.command:
+    cmd: "mv {{ refuse_case.remove }}.away {{ refuse_case.remove }}"
+  changed_when: true

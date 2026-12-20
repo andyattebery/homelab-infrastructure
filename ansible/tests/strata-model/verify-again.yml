@@ -1,0 +1,54 @@
+---
+# Scenario: asking for the model Strata is already on. With a label, the benchmark needs a fresh engine, so Strata is
+# restarted: the stub, like Strata, rejects a second benchmark on one engine start. Without a label, nothing changes.
+#
+#   cd ansible
+#   tests/strata-model/run.sh setup.yml verify-again.yml
+- name: The same model again
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Switch to Qwen4 and benchmark it
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: again-first
+        real_vars: {strata_model: qwen4, strata_bench_label: again-a}
+
+    - name: That worked
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_trace == 'plan up bench-again-a'
+        fail_msg: "{{ real.stdout_lines[-45:] }}"
+
+    - name: Benchmark it again
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: again-bench
+        real_vars: {strata_model: qwen4, strata_bench_label: again-b}
+
+    - name: It ran on a restarted Strata, and counts
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_trace == 'restart bench-again-b'
+          - real_stops == []
+          - "'**Status: complete.**' in real.stdout"
+        fail_msg: "{{ real.stdout_lines[-45:] }}"
+
+    - name: Switch to it once more, without a label
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: again-nothing
+        real_vars: {strata_model: qwen4}
+
+    - name: Nothing changed
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_trace == ''
+          - "real.stdout is search('media-01 +: ok=[0-9]+ +changed=0 ')"
+          - "'qwen4-35b-a3b-ud-q4_k_xl' in (real.stdout | split('TASK [Report what Strata serves]') | last)"
+        fail_msg: "{{ real.stdout_lines[-45:] }}"

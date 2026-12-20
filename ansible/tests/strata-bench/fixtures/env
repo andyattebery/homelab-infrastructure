@@ -1,0 +1,5 @@
+# Fixture for /opt/docker-compose/.env. The key is fake: the scripts read it only to drop lines holding its prefix and
+# to count copies of it in the bench output.
+DOCKER_DATA_DIRECTORY=/mnt/data
+STRATA_IMAGE_TAG=latest-cuda13
+STRATA_API_KEY=harness-fake-key-0123456789

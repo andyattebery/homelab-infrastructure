@@ -1,0 +1,286 @@
+---
+# Strata's standard bench on media-01, run as interleaved comparisons (tasks/2026-12-08-strata-speed.md): one playbook
+# run is one comparison, or with one arm and one round a single bench. Every arm is benched once per round, each run on a
+# fresh engine. Then production is restored and checked against the state the play found it in.
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-media-01-strata-bench.yaml \
+#     -e '{"strata_bench_arms": ["ib", "am"], "strata_bench_rounds": "def"}' -e strata_bench_out=<absolute local dir>
+# Inputs, all required:
+#   strata_bench_arms    a JSON list of arms from files/media-01/strata-bench/arms.yaml, with no repeats. The arms run in
+#                        this order in every round. An unknown or repeated arm is refused before anything runs. One arm
+#                        and one round is a single bench, with the same gates and restore: no comparison, but a run to
+#                        take another measurement alongside.
+#   strata_bench_rounds  letters, with no repeats: one round each, in order. A run's label is its arm plus the round's
+#                        letter (ib + d = ibd). A label that is already used, here or on media-01, is refused before
+#                        anything changes, so pick letters no run of these arms has used.
+#   strata_bench_out     an existing absolute directory on this machine. Each run's <label>.log, .cpu.samples,
+#                        .gpu.samples and .gpuq.samples land there, in the format tasks/2026-12-08-strata-speed/
+#                        x16-summarize.sh reads, and its .threads.samples (bench-run.sh's header). A label with any of
+#                        them already there is refused, because fetch would overwrite it.
+# Before anything changes, it reads production's state (files/media-01/strata-bench/production-state.sh). It refuses
+# unless Strata is as deployed: healthy, 12 workers, PcieAuto on, no profiling switch and no compose override. An
+# override would mean the profile playbook or another comparison is running.
+# Each run (files/media-01/strata-bench/run.yaml):
+#   - the arm's container env, both profiling switches and any cap or image go into the compose override;
+#   - Strata is recreated, a fresh engine;
+#   - for an arm with host_switch, nas-host-01's switch is set before the recreate
+#     (files/nas-host-01/strata-bench/host-switch.py);
+#   - for an arm with fence_cpus, every other container is fenced onto those CPUs (files/media-01/strata-bench/
+#     fence.sh);
+#   - nas-host-01 is checked: the arm's switch set, or production's state;
+#   - bench-run.sh runs the samplers, the gates and the bench as one task, so nothing else reaches media-01 while a
+#     bench runs;
+#   - any fence and host switch are cleared, and the run's files are fetched. A run that isn't VALID ends the
+#     comparison, unless its only fault is one missed sanity check: that run is recorded, and the comparison goes on
+#     (run.yaml's Report).
+# At the end, and after a failed run too:
+#   - the override is deleted, and any fence and host switch cleared;
+#   - Strata is recreated from the role's compose file and .env as deployed (nothing is pulled);
+#   - its state and nas-host-01's must match the first read line for line, apart from the health line.
+# On media-01 it writes:
+#   - the override, deleted at the end;
+#   - for a fence arm, a runtime AllowedCPUs on every other container's systemd scope, cleared after its bench;
+#   - /mnt/data/strata/bench-<label> and its .log, which are kept, as for every bench so far;
+#   - /var/tmp/strata-bench-<label>, deleted once its files are here;
+#   - for an image arm, a settings backup, as the profile playbook makes one.
+# On nas-host-01, for a host-switch arm only: VM threads' affinity (pin) or every CPU's scaling_max_freq (clock<MHz>),
+# both runtime state, cleared after its bench.
+# The override is at the profile playbook's own path. If this play stops without its restore (interrupted, this machine
+# asleep, media-01 unreachable), playbook-media-01-strata-decode-profile.yaml -e strata_profile=off returns Strata to
+# production, and a run directory left in /var/tmp holds that run's files. Don't run the profile playbook while a
+# comparison runs: it would rewrite the override under a bench. A fence or host switch left that way stays until its host
+# reboots or the next comparison's restore clears it; that comparison's state read shows it, so its restore check fails
+# once.
+- name: Strata bench comparison
+  hosts: media-01
+  become: true
+  gather_facts: false
+  vars_files:
+    - files/media-01/strata-bench/arms.yaml
+  vars:
+    # The profile playbook's override path. It is outside files/dc's docker-compose*.y*ml glob, so dc, dcup and
+    # docker_compose_strata never load it.
+    bench_override: /opt/docker-compose/strata-decode-profile.override.yaml
+    # docker_compose's base command for this stack (roles/docker_compose/vars/main.yaml), on the deployed file and .env.
+    bench_compose: docker compose --file /opt/docker-compose/docker-compose-strata.yaml --env-file /opt/docker-compose/.env
+    # Strata's /data on the host, which an image arm's settings backup is made from.
+    bench_strata_data: /mnt/data/strata
+    bench_rundir_prefix: /var/tmp/strata-bench-
+    bench_suffixes: [.log, .cpu.samples, .gpu.samples, .gpuq.samples, .threads.samples]
+    bench_workers: 12
+    # The decode-window profile (Strata docs/DETAILS.md, "Profiling"): the timing lines the summarizer reads.
+    bench_profile_env:
+      STRATA_DECODE_TIMING: "1"
+      STRATA_VERIFY_PROFILE: "1"
+    # Names an arm's env may not set. The profiling switches and the cap belong to this playbook, and STRATA_SET merges
+    # into the preset, where it outlives the restore.
+    bench_owned_env: [STRATA_DECODE_TIMING, STRATA_VERIFY_PROFILE, STRATA_PCIE_SHARE_MAX, STRATA_SET]
+    bench_arm_keys: [what, tail_skip, adapt_mid, env, cap, image, expect, fence_cpus, host_switch]
+    # media-01's hypervisor, and media-01's VM there, for the host switches. The two paths are the host's own; the
+    # harness passes its fake sysfs.
+    bench_host: nas-host-01
+    bench_host_vmid: 201
+    bench_host_sysfs: /sys
+    bench_host_qemu: /var/run/qemu-server
+    bench_host_script: "{{ playbook_dir }}/files/nas-host-01/strata-bench/host-switch.py"
+    bench_host_args: "{{ bench_host_vmid | quote }} {{ bench_host_sysfs | quote }} {{ bench_host_qemu | quote }}"
+    # The env names the state read shows: deploy-check.sh's, and every name an arm sets, so that a variable left behind
+    # shows.
+    bench_state_env: >-
+      {{ (['STRATA_POOL_CORES', 'STRATA_DECODE_TIMING', 'STRATA_VERIFY_PROFILE', 'STRATA_PCIE_FRAC_DEFAULT',
+           'STRATA_PCIE_SHARE_MAX', 'STRATA_AUX_CPUS', 'PARALLEL', 'TUNE']
+          + (strata_bench_arm_defs | dict2items | map(attribute='value') | map(attribute='env', default={})
+             | map('dict2items') | flatten | map(attribute='key') | list)) | unique }}
+    # The runs in order: round by round, the arms in the given order within each round.
+    bench_labels: >-
+      {{ strata_bench_rounds | default('') | string | list | product(strata_bench_arms | default([]))
+         | map('reverse') | map('join', '') | list }}
+    # Run files already in strata_bench_out.
+    bench_taken_here: >-
+      {{ bench_labels | product(bench_suffixes) | map('join', '')
+         | map('regex_replace', '^', (strata_bench_out | default('/nonexistent')) ~ '/') | select('exists') | list }}
+  tasks:
+    - name: Assert the inputs
+      ansible.builtin.assert:
+        that:
+          - strata_bench_arms is defined and strata_bench_arms is sequence and strata_bench_arms is not string
+          - strata_bench_arms | length >= 1
+          - strata_bench_arms | unique | length == strata_bench_arms | length
+          - strata_bench_arms | reject('in', strata_bench_arm_defs) | list | length == 0
+          - strata_bench_rounds is defined and strata_bench_rounds is string
+          - strata_bench_rounds is match('^[a-z]+$')
+          - strata_bench_rounds | list | unique | length == strata_bench_rounds | length
+          - strata_bench_out is defined and strata_bench_out is string and strata_bench_out is match('^/')
+          - strata_bench_out is directory
+          - bench_taken_here | length == 0
+        fail_msg: >-
+          Pass -e '{"strata_bench_arms": [one or more of {{ strata_bench_arm_defs.keys() | join(', ') }}, no repeats],
+          "strata_bench_rounds": "<letters a-z, no repeats>"}' -e strata_bench_out=<an existing absolute directory>.
+          Runs: {{ bench_labels | join(' ') or 'none' }}. Already in strata_bench_out, which fetch would overwrite:
+          {{ bench_taken_here | join(' ') or 'none' }}.
+        success_msg: "Runs, in order: {{ bench_labels | join(' ') }}"
+
+    - name: Assert each arm's definition
+      vars:
+        bench_check: "{{ strata_bench_arm_defs[item] }}"
+        bench_check_env: "{{ bench_check.env | default({}) | dict2items }}"
+      ansible.builtin.assert:
+        that:
+          - item is match('^[a-z0-9]+$')
+          - bench_check is mapping
+          - bench_check | dict2items | map(attribute='key') | difference(bench_arm_keys) | list | length == 0
+          - bench_check.what | default('') is string and bench_check.what | default('') | length > 0
+          - bench_check.tail_skip | default('') is boolean
+          - bench_check.adapt_mid is not defined or bench_check.adapt_mid is boolean
+          - bench_check.env | default({}) is mapping
+          - bench_check_env | map(attribute='key') | reject('match', '^STRATA_[A-Z0-9_]+$') | list | length == 0
+          - bench_check_env | map(attribute='value') | reject('string') | list | length == 0
+          - bench_check_env | map(attribute='value') | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+          - bench_check_env | map(attribute='key') | select('in', bench_owned_env) | list | length == 0
+          - bench_check.cap | default('') is string and bench_check.cap | default('') is match('^([01](\.[0-9]+)?)?$')
+          - bench_check.image | default('') is string
+          - bench_check.image | default('') is match('^([A-Za-z0-9][A-Za-z0-9._-]*)?$')
+          - bench_check.image | default('') | length == 0 or bench_check.expect is defined
+          - bench_check.expect | default(strata_bench_expect) is match('^[0-9a-f]{8}:[0-9]+(\.[0-9]+)*$')
+          - bench_check.fence_cpus | default('') is string
+          - bench_check.fence_cpus | default('') is match('^([0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*)?$')
+          - bench_check.host_switch | default('') is string
+          - bench_check.host_switch | default('') is match('^(pin|clock[0-9]{3,4})?$')
+        fail_msg: >-
+          Arm {{ item }} in files/media-01/strata-bench/arms.yaml: its name is lowercase letters and digits (it begins
+          every run's label); its keys are {{ bench_arm_keys | join(', ') }};
+          what is text; tail_skip is true or false, adapt_mid true, false or absent; env maps STRATA_ names to quoted
+          plain values and sets none of {{ bench_owned_env | join(', ') }}; cap is quoted, like "0.20"; image is a tag
+          and needs expect;
+          expect is <8 hex>:<engine>; fence_cpus is a quoted CPU list, like "13-23"; host_switch is pin or clock<MHz>.
+        quiet: true
+      loop: "{{ strata_bench_arms }}"
+
+    - name: Look for the labels on media-01
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          for l in {{ bench_labels | map('quote') | join(' ') }}; do
+            for f in {{ bench_strata_data }}/bench-$l {{ bench_strata_data }}/bench-$l.log {{ bench_rundir_prefix }}$l; do
+              [ ! -e "$f" ] || echo "$f"
+            done
+          done
+      register: bench_taken_there
+      changed_when: false
+
+    - name: Assert no label is taken on media-01
+      ansible.builtin.assert:
+        that: bench_taken_there.stdout_lines | length == 0
+        fail_msg: >-
+          These exist on media-01: {{ bench_taken_there.stdout_lines | join(' ') }}. Pick round letters that no run of
+          these arms has used.
+        quiet: true
+
+    - name: Read production's state
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/files/media-01/strata-bench/production-state.sh {{ bench_override | quote }}
+          {{ bench_state_env | join(',') | quote }} {{ bench_workers | quote }}
+        executable: /bin/bash
+      register: bench_before
+      changed_when: false
+
+    - name: Read nas-host-01's state
+      delegate_to: "{{ bench_host }}"
+      ansible.builtin.script:
+        cmd: "{{ bench_host_script }} show - {{ bench_host_args }}"
+        executable: /usr/bin/python3
+      register: bench_host_before
+      changed_when: false
+
+    # ansible.builtin.script runs under a pseudo-terminal, so its lines come back ending in \r.
+    - name: Assert production is as deployed
+      vars:
+        bench_before_lines: >-
+          {{ (bench_before.stdout_lines + bench_host_before.stdout_lines) | map('regex_replace', '\r$', '') | list }}
+      ansible.builtin.assert:
+        that:
+          - "'override absent' in bench_before_lines"
+          - bench_before_lines | select('match', '^STRATA_(DECODE_TIMING|VERIFY_PROFILE)=') | list | length == 0
+        fail_msg: >-
+          Strata is not as deployed: a compose override, or a profiling switch. The profile playbook or another
+          comparison is running, or one stopped without its restore; playbook-media-01-strata-decode-profile.yaml
+          -e strata_profile=off restores production. State: {{ bench_before_lines | join(' | ') }}
+        success_msg: "Production before: {{ bench_before_lines | join(' | ') }}"
+
+    - name: Bench the runs, then restore production
+      block:
+        - name: Run the arms
+          ansible.builtin.include_tasks: files/media-01/strata-bench/run.yaml
+          loop: "{{ bench_labels }}"
+          loop_control:
+            loop_var: bench_label
+          vars:
+            bench_def: "{{ strata_bench_arm_defs[bench_label[:-1]] }}"
+            bench_envs: >-
+              {{ (bench_def.env | default({}) | dict2items | map(attribute='key')
+                  | zip(bench_def.env | default({}) | dict2items | map(attribute='value'))
+                  | map('join', '=') | join(',')) or '-' }}
+            bench_rundir: "{{ bench_rundir_prefix }}{{ bench_label }}"
+      always:
+        - name: Remove the compose override
+          ansible.builtin.file:
+            path: "{{ bench_override }}"
+            state: absent
+
+        # A no-op unless a fence arm's run stopped before its own clear: only a scope with AllowedCPUs set is changed.
+        - name: Clear any fence on the other containers
+          ansible.builtin.script:
+            cmd: "{{ playbook_dir }}/files/media-01/strata-bench/fence.sh -"
+            executable: /bin/bash
+          register: bench_unfence_all
+          changed_when: bench_unfence_all.stdout is search('cleared ')
+
+        # A no-op unless a host-switch arm's run stopped before its own clear.
+        - name: Clear any switch on nas-host-01
+          delegate_to: "{{ bench_host }}"
+          ansible.builtin.script:
+            cmd: "{{ bench_host_script }} clear - {{ bench_host_args }}"
+            executable: /usr/bin/python3
+          register: bench_host_clear_all
+          changed_when: bench_host_clear_all.stdout is not search('host clear. 0 VM threads back on all CPUs, 0 CPUs back')
+
+        - name: Recreate Strata as deployed
+          become: false
+          ansible.builtin.command:
+            cmd: "{{ bench_compose }} up --detach"
+          register: bench_restore_up
+          changed_when: >-
+            bench_restore_up.stderr_lines | select('match', ' Container.*') | reject('match', '.*(Running).*') is any
+
+        - name: Read production's state after the restore
+          ansible.builtin.script:
+            cmd: >-
+              {{ playbook_dir }}/files/media-01/strata-bench/production-state.sh {{ bench_override | quote }}
+              {{ bench_state_env | join(',') | quote }} {{ bench_workers | quote }}
+            executable: /bin/bash
+          register: bench_after
+          changed_when: false
+
+        - name: Read nas-host-01's state after the restore
+          delegate_to: "{{ bench_host }}"
+          ansible.builtin.script:
+            cmd: "{{ bench_host_script }} show - {{ bench_host_args }}"
+            executable: /usr/bin/python3
+          register: bench_host_after
+          changed_when: false
+
+        - name: Assert production is restored
+          vars:
+            bench_a: >-
+              {{ (bench_before.stdout_lines + bench_host_before.stdout_lines) | map('regex_replace', '\r$', '')
+                 | reject('match', '^health ') | list }}
+            bench_b: >-
+              {{ (bench_after.stdout_lines + bench_host_after.stdout_lines) | map('regex_replace', '\r$', '')
+                 | reject('match', '^health ') | list }}
+          ansible.builtin.assert:
+            that: bench_a == bench_b
+            fail_msg: >-
+              CHECK THE RESTORE: the state differs from the first read. Only before: {{ bench_a | difference(bench_b) }}.
+              Only after: {{ bench_b | difference(bench_a) }}.
+            success_msg: "Production restored: the state matches the first read, {{ bench_a | length }} lines."

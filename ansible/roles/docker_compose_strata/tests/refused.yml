@@ -1,0 +1,26 @@
+---
+# Included by test.yml once per bad strata_models: the role must refuse it, at its own assert and not at some later task.
+- name: "Run the role with {{ _case.what }}"
+  block:
+    - name: Run docker_compose_strata
+      ansible.builtin.include_role:
+        name: docker_compose_strata
+      vars:
+        docker_compose_dst_directory_path: "{{ _compose_dir }}"
+        docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+        strata_models: "{{ _case.models }}"
+
+    - name: Note that nothing refused it
+      ansible.builtin.set_fact:
+        _refused_by: nothing
+  rescue:
+    - name: Note the task that refused it
+      ansible.builtin.set_fact:
+        _refused_by: "{{ ansible_failed_task.name }}"
+
+- name: "Refused by the assert: {{ _case.what }}"
+  ansible.builtin.assert:
+    that:
+      - _refused_by == 'Assert strata_models is names and plain arguments'
+    fail_msg: "refused by: {{ _refused_by }}"
+    success_msg: "refused by: {{ _refused_by }}"

@@ -1,0 +1,97 @@
+---
+# Scenario: one arm, one round: a single production bench, for a measurement taken alongside it. The real playbook must
+# exit 0, with iba VALID, its 5 files fetched, and production restored. The stub's call log, reduced as in
+# verify-clean.yml, must read
+#   up bench-iba up
+# iba's recreate and bench, and the restore's up, with no fence call.
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-single.yml
+- name: Seed (single)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Empty the stub's call log
+      ansible.builtin.copy:
+        dest: /var/lib/stub/calls.log
+        content: ""
+        mode: "0644"
+
+- name: Run (single)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/single"
+    real_arms: [ib]
+    real_rounds: a
+
+  tasks:
+    - name: Start from an empty output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: absent
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Run the real playbook
+      ansible.builtin.include_tasks: run-real.yml
+
+    - name: Stat the fetched files
+      ansible.builtin.stat:
+        path: "{{ real_out }}/{{ item }}"
+      loop: [iba.log, iba.cpu.samples, iba.gpu.samples, iba.gpuq.samples, iba.threads.samples]
+      register: single_fetched
+
+    - name: Assert the run
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - "real.stdout is search('Runs, in order: iba\"')"
+          - "real.stdout_lines | select('search', '\\): == verdict: VALID') | list | length == 1"
+          - "real.stdout is search('Production restored: the state matches the first read')"
+          - "single_fetched.results | map(attribute='stat.exists') | select | list | length == 5"
+        fail_msg: "{{ real.stdout_lines[-40:] }}"
+        success_msg: "rc 0, iba VALID, 5 files fetched, production restored"
+
+- name: Check the stand-in after (single)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/state.json
+      register: single_state
+
+    - name: Read the stub's call log
+      ansible.builtin.slurp:
+        src: /var/lib/stub/calls.log
+      register: single_calls
+
+    - name: Assert the stand-in is back to production
+      vars:
+        st: "{{ single_state.content | b64decode | from_json }}"
+        calls: "{{ (single_calls.content | b64decode).splitlines() }}"
+        trace: >-
+          {{ calls
+             | map('regex_replace', '^\S+ docker compose .* up --detach( --force-recreate)?$', 'up')
+             | map('regex_replace', '^\S+ systemctl set-property --runtime docker-[0-9a-f]{64}\.scope AllowedCPUs=13-23$', 'fence')
+             | map('regex_replace', '^\S+ systemctl set-property --runtime docker-[0-9a-f]{64}\.scope AllowedCPUs=$', 'clear')
+             | map('regex_replace', '^\S+ docker exec strata sh -c .*--out /data/bench-([a-z0-9]+) .*$', 'bench-\1')
+             | select('match', '^(up|fence|clear|bench-[a-z0-9]+)$') | join(' ') }}
+      ansible.builtin.assert:
+        that:
+          - st.env == {}
+          - st.image == st.production_image
+          - st.allowed == {}
+          - trace == 'up bench-iba up'
+          - calls | select('search', ' systemctl set-property ') | list | length == 0
+        fail_msg: "env {{ st.env }}, image {{ st.image }}, allowed {{ st.allowed }}, trace '{{ trace }}'"
+        success_msg: "env and image as production, nothing fenced; trace '{{ trace }}'"

@@ -1,0 +1,71 @@
+---
+# Where a VM's vCPU threads run on nas-host-01 while something else runs, for the Strata speed task
+# (tasks/2026-12-08-strata-speed.md): whether Strata's pool vCPUs wait for a host CPU, move between CPUs, or share a core
+# with another running thread. files/nas-host-01/vcpu-placement/sample.sh samples every ~2 s for the given time, as one
+# task, and the samples come back to this machine.
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-nas-host-01-vcpu-placement.yaml \
+#     -e '{"vcpu_placement_vmid": 201, "vcpu_placement_seconds": 900}' -e vcpu_placement_label=ibo \
+#     -e vcpu_placement_out=<absolute local dir>
+# Inputs, all required:
+#   vcpu_placement_vmid     a VM running on nas-host-01.
+#   vcpu_placement_seconds  how long to sample, 4-3600. The sampling task holds the play that long.
+#   vcpu_placement_label    names the run. Its samples land in vcpu_placement_out as <label>.vcpu.samples, which is
+#                           refused if it exists.
+#   vcpu_placement_out      an existing absolute directory on this machine.
+# Read-only on the host: it reads /proc and /sys, and writes only /var/tmp/vcpu-placement-<label>, deleted once the
+# samples are here. A run that stops before then leaves that directory, holding the samples taken so far.
+# To sample during a bench, start this first, in the background, then the bench playbook. The summary
+# (tasks/2026-12-08-strata-speed/placement.py) cuts the samples to the bench's window, from the bench's own log.
+- name: VM vCPU placement
+  hosts: nas-host-01
+  become: true
+  gather_facts: false
+  vars:
+    vcpu_placement_rundir: "/var/tmp/vcpu-placement-{{ vcpu_placement_label | default('') }}"
+  tasks:
+    - name: Assert the inputs
+      ansible.builtin.assert:
+        that:
+          - vcpu_placement_vmid is defined and vcpu_placement_vmid | string is match('^[0-9]+$')
+          - vcpu_placement_seconds is defined and vcpu_placement_seconds | string is match('^[0-9]+$')
+          - vcpu_placement_seconds | int >= 4 and vcpu_placement_seconds | int <= 3600
+          - vcpu_placement_label | default('') is match('^[a-z0-9-]+$')
+          - vcpu_placement_out is defined and vcpu_placement_out is string and vcpu_placement_out is match('^/')
+          - vcpu_placement_out is directory
+          - (vcpu_placement_out ~ '/' ~ vcpu_placement_label ~ '.vcpu.samples') is not exists
+        fail_msg: >-
+          Pass -e '{"vcpu_placement_vmid": <a running VM>, "vcpu_placement_seconds": <4-3600>}'
+          -e vcpu_placement_label=<a-z0-9-> -e vcpu_placement_out=<an existing absolute directory>, where
+          <label>.vcpu.samples does not exist yet.
+        quiet: true
+
+    # The timeout is the longest sampling time plus five minutes.
+    - name: Sample the VM's vCPU threads
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/files/nas-host-01/vcpu-placement/sample.sh {{ vcpu_placement_vmid | quote }}
+          {{ vcpu_placement_seconds | quote }} {{ vcpu_placement_rundir | quote }}
+        executable: /bin/bash
+      timeout: 3900
+
+    - name: Fetch the samples
+      ansible.builtin.fetch:
+        src: "{{ vcpu_placement_rundir }}/samples"
+        dest: "{{ vcpu_placement_out }}/{{ vcpu_placement_label }}.vcpu.samples"
+        flat: true
+
+    - name: Remove the run directory
+      ansible.builtin.file:
+        path: "{{ vcpu_placement_rundir }}"
+        state: absent
+
+    - name: Report
+      vars:
+        vcpu_placement_text: "{{ lookup('ansible.builtin.file', vcpu_placement_out ~ '/' ~ vcpu_placement_label ~ '.vcpu.samples') }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ vcpu_placement_text | regex_findall('(?m)^== [0-9]') | length }} samples,
+          {{ vcpu_placement_text | regex_findall('(?m)^v ') | length }} vCPU lines,
+          {{ vcpu_placement_text | regex_findall('(?m)^topo ') | length }} host CPUs;
+          {{ vcpu_placement_text | regex_findall('(?m)^== end .*$') | first | default('no end line') }}

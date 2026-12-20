@@ -1,0 +1,3 @@
+# Fixture for /opt/docker-compose/docker-compose-strata.yaml. The docker stub never reads it; the real playbook only
+# passes its path to `docker compose`.
+services: {}

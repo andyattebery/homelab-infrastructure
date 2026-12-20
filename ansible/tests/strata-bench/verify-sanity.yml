@@ -1,0 +1,114 @@
+---
+# Scenario: sanity misses. Two arms, two rounds, with the stub giving ama one missed sanity check (11 of 12) and amb two
+# (10 of 12). The bench samples at temperature 1.0, so one miss with everything else valid is recorded as INVALID and
+# the comparison goes on; two stop it. The real playbook must:
+# - record ama as INVALID, and go on to ibb and amb;
+# - stop at amb's Report;
+# - keep all four runs' files;
+# - restore production in its `always`.
+# The stub's call log, reduced as in verify-clean.yml, must read
+#   up bench-iba up bench-ama up bench-ibb up bench-amb up
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-sanity.yml
+- name: Seed (sanity)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/state.json
+      register: sanity_state
+
+    - name: Give ama one sanity miss and amb two
+      ansible.builtin.copy:
+        dest: /var/lib/stub/state.json
+        content: >-
+          {{ sanity_state.content | b64decode | from_json
+             | combine({'faults': {'invalid_labels': [], 'restore_image': '', 'sanity': {'ama': 11, 'amb': 10}}})
+             | to_nice_json }}
+        mode: "0644"
+
+    - name: Empty the stub's call log
+      ansible.builtin.copy:
+        dest: /var/lib/stub/calls.log
+        content: ""
+        mode: "0644"
+
+- name: Run (sanity)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/sanity"
+    real_arms: [ib, am]
+    real_rounds: ab
+
+  tasks:
+    - name: Start from an empty output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: absent
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Run the real playbook
+      ansible.builtin.include_tasks: run-real.yml
+
+    - name: List the fetched files
+      ansible.builtin.find:
+        paths: "{{ real_out }}"
+      register: sanity_fetched
+
+    - name: Assert the run
+      vars:
+        names: "{{ sanity_fetched.files | map(attribute='path') | map('basename') | sort }}"
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - "real.stdout is search('iba \\(.*\\): == verdict: VALID')"
+          - "real.stdout is search('ama \\(.*\\): RECORDED, NOT VALID: one sanity miss')"
+          - "real.stdout is search('ibb \\(.*\\): == verdict: VALID')"
+          - "real.stdout is search('amb \\(.*\\): exit 0; == verdict: INVALID: sanity not 12 of 12;')"
+          - "real.stdout is search('Production restored: the state matches the first read')"
+          - "names | select('match', '^(iba|ama|ibb|amb)\\.') | list | length == 20"
+        fail_msg: "{{ real.stdout_lines[-40:] }}"
+        success_msg: "ama recorded and passed over, ibb ran, amb stopped the comparison, 20 files, production restored"
+
+- name: Check the stand-in after (sanity)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/state.json
+      register: sanity_after
+
+    - name: Read the stub's call log
+      ansible.builtin.slurp:
+        src: /var/lib/stub/calls.log
+      register: sanity_calls
+
+    - name: Assert the stand-in is back to production
+      vars:
+        st: "{{ sanity_after.content | b64decode | from_json }}"
+        calls: "{{ (sanity_calls.content | b64decode).splitlines() }}"
+        trace: >-
+          {{ calls
+             | map('regex_replace', '^\S+ docker compose .* up --detach( --force-recreate)?$', 'up')
+             | map('regex_replace', '^\S+ docker exec strata sh -c .*--out /data/bench-([a-z0-9]+) .*$', 'bench-\1')
+             | select('match', '^(up|bench-[a-z0-9]+)$') | join(' ') }}
+      ansible.builtin.assert:
+        that:
+          - st.env == {}
+          - st.image == st.production_image
+          - trace == 'up bench-iba up bench-ama up bench-ibb up bench-amb up'
+        fail_msg: "env {{ st.env }}, image {{ st.image }}, trace '{{ trace }}'"
+        success_msg: "env and image as production; trace '{{ trace }}'"

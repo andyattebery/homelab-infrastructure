@@ -1,0 +1,470 @@
+#!/usr/bin/env sh
+#
+# strata-model: switch the model Strata serves, then recreate its container.
+#
+# The choice lives in strata-model.env beside the compose file, which the compose service reads (env_file), so every
+# way of starting the stack keeps it: the role's `up`, `dc` and `dcup`. The playbook does not set the model. See the
+# role README, "Changing the model".
+#
+# Managed by Ansible: ansible/roles/docker_compose_strata/files/strata-model
+
+set -eu
+
+: "${DOCKER_COMPOSE_DIR:=/opt/docker-compose}"
+# Seconds between health checks while Strata loads. Overridable only so the tests need not sleep.
+: "${STRATA_MODEL_POLL_SECONDS:=10}"
+
+COMPOSE_FILE="$DOCKER_COMPOSE_DIR/docker-compose-strata.yaml"
+ENV_FILE="$DOCKER_COMPOSE_DIR/.env"
+MODEL_FILE="$DOCKER_COMPOSE_DIR/strata-model.env"
+# Written by the role (strata_models): a name, then the arguments it stands for, one per line.
+NAMES_FILE="$DOCKER_COMPOSE_DIR/strata-models.conf"
+SERVICE=strata
+CONTAINER=strata
+# The lines of MODEL_FILE that make up a choice.
+CHOICE='^(MODEL_PATH|FAMILY|MODEL|PRESET|CONTEXT|DRAFTING)='
+# Hugging Face's CLI, run through uvx. Its download flags (--include, --local-dir, --dry-run) were checked at this version.
+HF_HUB_SPEC=huggingface_hub==2.5.0
+
+say() { printf '%s\n' "$*"; }
+err() { printf 'strata-model: %s\n' "$*" >&2; }
+usage_error() {
+  err "$1"
+  err "run strata-model with no arguments for help"
+  exit 2
+}
+
+usage() {
+  cat <<'EOF'
+Usage:
+  strata-model                                    show the current choice, the models by name and this help
+  strata-model NAME                               one of the models by name
+  strata-model [--family F] MODEL                 a size from Strata's catalog: IQ3_XXS, --family unsloth UD-IQ4_XS, ...
+  strata-model --path NAME [--family F] [MODEL]   your own files, in <data dir>/strata-models/NAME
+  strata-model --path NAME --hf OWNER/REPO [--include PATTERN]... [--yes] [--family F] [MODEL]
+                                                  download a Hugging Face repo into that folder first, then switch
+
+Strata's own plan checks the choice first and says what it would download. The old model stops when the container is
+recreated, and the new one serves once it has loaded: minutes from disk, longer after a first download.
+
+--hf shows the download size and asks before downloading; without a terminal it needs --yes. --family is for when
+Strata can't tell the family from the size or the files. --context SIZE gives the model a window of its own, in tokens:
+131072, 128k, 1m. --drafting WORD sets what guesses ahead: mtp, dflash2 or off. --preset NAME sets the name Strata saves
+the model's settings under. Run strata-model as yourself, not with sudo.
+EOF
+}
+
+# The container's state as "status health restarts", or "missing none 0" when there is no container.
+container_state() {
+  docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}' \
+    "$CONTAINER" 2>/dev/null || printf 'missing none 0\n'
+}
+
+read_state() {
+  state=$(container_state)
+  status=${state%% *}
+  rest=${state#* }
+  health=${rest%% *}
+  restarts=${rest#* }
+}
+
+# What Strata serves, from its own /v1/models, with any aliases. It asks as the image's health check does
+# (tools/docker/healthcheck.sh): with the key in the container's environment, and only without one, the copy the entrypoint
+# keeps in /data/state/api-key, which is empty for a moment after every start. The key is read inside the container and
+# never printed. Prints nothing when Strata can't answer.
+show_served() {
+  served=$(docker exec "$CONTAINER" /opt/strata/terminal/python/bin/python3 -c '
+import json, os, urllib.request
+key = os.environ.get("API_KEY") or open("/data/state/api-key").read().strip()
+request = urllib.request.Request("http://127.0.0.1:8080/v1/models", headers={"Authorization": "Bearer " + key})
+for m in json.load(urllib.request.urlopen(request, timeout=10))["data"]:
+    print("  " + m["id"] + (" (alias of " + m["alias_of"] + ")" if "alias_of" in m else ""))
+' 2>/dev/null) || return 0
+  [ -n "$served" ] || return 0
+  say "Serving:"
+  say "$served"
+}
+
+show_current() {
+  if [ -f "$MODEL_FILE" ]; then
+    say "Chosen with strata-model ($MODEL_FILE):"
+    grep -E "$CHOICE" "$MODEL_FILE" | sed 's/^/  /'
+  else
+    say "Not chosen with strata-model: Strata starts the model saved in its preset."
+  fi
+  read_state
+  say "Strata: $status, health $health"
+  if [ "$status $health" = "running healthy" ]; then show_served; fi
+}
+
+show_names() {
+  [ -f "$NAMES_FILE" ] || return 0
+  names=$(grep -v '^#' "$NAMES_FILE") || return 0
+  say "Models by name:"
+  printf '%s\n' "$names" | sed 's/^/  /'
+}
+
+# The host folder for custom builds. Only DOCKER_DATA_DIRECTORY is read from the shared .env.
+models_dir() {
+  if [ ! -r "$ENV_FILE" ]; then
+    err "can't read $ENV_FILE: run strata-model as the user that owns it"
+    exit 2
+  fi
+  data_dir=$(sed -n 's/^DOCKER_DATA_DIRECTORY=//p' "$ENV_FILE" | tail -n 1)
+  if [ -z "$data_dir" ]; then
+    err "DOCKER_DATA_DIRECTORY is not set in $ENV_FILE"
+    exit 2
+  fi
+  printf '%s/strata-models\n' "$data_dir"
+}
+
+# The same test as the image's entrypoint (tools/docker/entrypoint.sh): model files directly in the folder.
+has_model_files() {
+  for f in "$1"/*.gguf "$1"/*.strata "$1"/*.safetensors; do
+    if [ -f "$f" ]; then return 0; fi
+  done
+  if [ -f "$1/model.safetensors.index.json" ]; then
+    for f in "$1"/tensors/*.safetensors; do
+      if [ -f "$f" ]; then return 0; fi
+    done
+  fi
+  return 1
+}
+
+# Sets container_path from --path. A folder without model files of its own may hold them in exactly one subfolder:
+# Hugging Face repos often keep each quantization in its own. Anything else stops here, because the entrypoint would
+# otherwise exit and the container restart into the same error.
+resolve_model_path() {
+  host=$MODELS_DIR/$path
+  if [ -f "$host" ]; then
+    case "$host" in
+      *.gguf | *.strata | *.safetensors) rel=$path ;;
+      *)
+        err "$host is not a .gguf, .strata or .safetensors file"
+        exit 2
+        ;;
+    esac
+  elif [ -d "$host" ]; then
+    if has_model_files "$host"; then
+      rel=$path
+    else
+      found=$(find "$host" -mindepth 1 -maxdepth 2 -type d | while IFS= read -r d; do
+        if has_model_files "$d"; then printf '%s\n' "$d"; fi
+      done)
+      if [ -z "$found" ]; then
+        err "no .gguf, .strata or .safetensors files in $host, or in the folders in it"
+        exit 2
+      fi
+      if [ "$(($(printf '%s\n' "$found" | wc -l)))" -gt 1 ]; then
+        err "model files are in more than one folder under $host. Name one with --path:"
+        printf '%s\n' "$found" | while IFS= read -r d; do printf '  %s\n' "${d#"$MODELS_DIR"/}" >&2; done
+        exit 2
+      fi
+      rel=${found#"$MODELS_DIR"/}
+    fi
+  else
+    err "no such file or folder: $host"
+    exit 2
+  fi
+  case "$rel" in
+    *[!A-Za-z0-9._/-]*)
+      err "the path $rel has characters the env file can't hold; rename it with letters, digits, . _ - and /"
+      exit 2
+      ;;
+  esac
+  container_path=/models/$rel
+}
+
+find_uvx() {
+  if command -v uvx >/dev/null 2>&1; then
+    uvx_cmd=uvx
+  elif command -v mise >/dev/null 2>&1; then
+    uvx_cmd="mise exec -- uvx"
+  else
+    err "--hf needs uv: there is no uvx on PATH, and no mise to run it through"
+    exit 2
+  fi
+}
+
+# hf download into the folder. Extra arguments (--dry-run) go last.
+hf_download() {
+  # $uvx_cmd and $include_args are split on spaces on purpose: no word in either holds a space (the --include check
+  # sees to that), and set -f keeps the patterns from expanding against the current directory.
+  set -f
+  # shellcheck disable=SC2086
+  if $uvx_cmd --from "$HF_HUB_SPEC" hf download "$repo" $include_args --local-dir "$MODELS_DIR/$path" "$@"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  set +f
+  return "$rc"
+}
+
+# A name on its own stands for its line's arguments. Anything else goes on as it was typed.
+if [ "$#" -eq 1 ] && [ -f "$NAMES_FILE" ]; then
+  while read -r name arguments; do
+    if [ "$name" = "$1" ]; then
+      # Split on spaces on purpose, with set -f so that nothing expands.
+      set -f
+      # shellcheck disable=SC2086
+      set -- $arguments
+      set +f
+      break
+    fi
+  done <"$NAMES_FILE"
+fi
+
+family="" model="" path="" preset="" context="" drafting="" repo="" include_args="" yes=false container_path=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --family | --path | --preset | --context | --drafting | --hf | --include)
+      [ "$#" -ge 2 ] || usage_error "$1 needs a value"
+      case "$1" in
+        --family) family=$2 ;;
+        --preset) preset=$2 ;;
+        --context) context=$2 ;;
+        --drafting) drafting=$2 ;;
+        --path) path=$2 ;;
+        --hf) repo=$2 ;;
+        --include)
+          case "$2" in
+            '' | *[!]A-Za-z0-9._/*?[-]*) usage_error "--include takes letters, digits, . _ - / * ? [ ]: $2" ;;
+          esac
+          include_args="$include_args --include $2"
+          ;;
+      esac
+      shift 2
+      ;;
+    --yes)
+      yes=true
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    -*) usage_error "unknown option: $1" ;;
+    *)
+      [ -z "$model" ] || usage_error "one MODEL at a time"
+      model=$1
+      shift
+      ;;
+  esac
+done
+
+# Every value ends up in an env file the compose service reads unquoted, or in a command's arguments.
+valid_word() {
+  case "$1" in
+    '' | *[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+}
+[ -z "$model" ] || valid_word "$model" || usage_error "MODEL takes letters, digits, . _ -: $model"
+[ -z "$family" ] || valid_word "$family" || usage_error "--family takes letters, digits, . _ -: $family"
+[ -z "$preset" ] || valid_word "$preset" || usage_error "--preset takes letters, digits, . _ -: $preset"
+[ -z "$drafting" ] || valid_word "$drafting" || usage_error "--drafting takes letters, digits, . _ -: $drafting"
+if [ -n "$context" ]; then
+  case "${context%[kKmM]}" in
+    '' | *[!0-9]*) usage_error "--context takes a number of tokens, or one with k or m: $context" ;;
+  esac
+fi
+if [ -n "$path" ]; then
+  case "$path" in
+    /* | *[!A-Za-z0-9._/-]*) usage_error "--path is a name under the models folder, with letters, digits, . _ - /: $path" ;;
+  esac
+  case "/$path/" in
+    */../* | */./*) usage_error "--path may not have . or .. in it: $path" ;;
+  esac
+fi
+if [ -n "$repo" ]; then
+  case "$repo" in
+    */*/* | /* | */ | *[!A-Za-z0-9._/-]*) usage_error "--hf takes OWNER/REPO: $repo" ;;
+    */*) ;;
+    *) usage_error "--hf takes OWNER/REPO: $repo" ;;
+  esac
+  [ -n "$path" ] || usage_error "--hf needs --path NAME, the folder to download into"
+else
+  [ -z "$include_args" ] || usage_error "--include goes with --hf"
+  [ "$yes" = false ] || usage_error "--yes goes with --hf"
+fi
+
+if [ -z "$model" ] && [ -z "$path" ]; then
+  [ -z "$family$preset$context$drafting" ] || usage_error "--family, --preset, --context and --drafting go with a MODEL or --path"
+  show_current
+  show_names
+  say ""
+  usage
+  exit 0
+fi
+
+if [ -n "$path" ]; then
+  MODELS_DIR=$(models_dir) || exit 2
+fi
+
+# hf download --dry-run --local-dir creates the folder and its .cache/huggingface bookkeeping even though it downloads
+# nothing (seen with huggingface_hub 2.5.0). When the script stops before the download and the folder is new, that is
+# all it holds: remove the .cache, then the folder if it is empty. A folder that was already there is left alone.
+undo_dry_run() {
+  if [ "$existed" = false ]; then
+    rm -rf -- "$MODELS_DIR/$path/.cache"
+    rmdir -- "$MODELS_DIR/$path" 2>/dev/null || true
+  fi
+}
+
+if [ -n "$repo" ]; then
+  find_uvx
+  existed=false
+  if [ -e "$MODELS_DIR/$path" ]; then existed=true; fi
+  say "Checking $repo on Hugging Face. Nothing is downloaded yet."
+  if ! hf_download --dry-run; then
+    undo_dry_run
+    err "hf download --dry-run failed; nothing was downloaded"
+    exit 1
+  fi
+  if [ "$yes" != true ]; then
+    if [ -t 0 ]; then
+      printf 'Download into %s? [y/N] ' "$MODELS_DIR/$path"
+      read -r answer || answer=""
+      case "$answer" in
+        y | Y | yes | Yes | YES) ;;
+        *)
+          undo_dry_run
+          say "Nothing downloaded."
+          exit 2
+          ;;
+      esac
+    else
+      undo_dry_run
+      err "no terminal to ask on: add --yes to download"
+      exit 2
+    fi
+  fi
+  if ! hf_download; then
+    err "the download stopped, and nothing was switched. The same command again resumes it."
+    exit 1
+  fi
+fi
+
+if [ -n "$path" ]; then
+  resolve_model_path
+fi
+
+# Strata saves each launch under a preset's name, and since 0.2.29 it refuses to start a model under a name another model
+# used: the container would restart into that refusal for good. So every model gets a name of its own. A path's comes
+# from the path, because your own files under a catalog size's name are another model to Strata.
+if [ -z "$preset" ]; then
+  if [ -n "$container_path" ]; then
+    preset=path-${container_path#/models/}
+  else
+    preset=${family:+$family-}$model
+  fi
+fi
+preset=$(printf '%s' "$preset" | tr 'A-Z./' 'a-z__')
+# Strata cuts a longer name, and two models cut to the same one would be refused in the same way.
+[ "${#preset}" -le 48 ] || usage_error "Strata keeps only 48 characters of a preset's name, and $preset is longer: give it a shorter one with --preset NAME"
+
+new_lines=""
+[ -z "$container_path" ] || new_lines="${new_lines}MODEL_PATH=$container_path
+"
+[ -z "$family" ] || new_lines="${new_lines}FAMILY=$family
+"
+[ -z "$model" ] || new_lines="${new_lines}MODEL=$model
+"
+new_lines="${new_lines}PRESET=$preset
+"
+[ -z "$context" ] || new_lines="${new_lines}CONTEXT=$context
+"
+[ -z "$drafting" ] || new_lines="${new_lines}DRAFTING=$drafting
+"
+
+read_state
+if [ -f "$MODEL_FILE" ] && [ "$status $health" = "running healthy" ] &&
+  [ "$(grep -E "$CHOICE" "$MODEL_FILE" || true)" = "$(printf '%s' "$new_lines")" ]; then
+  say "Strata already serves this choice."
+  show_current
+  exit 0
+fi
+
+if [ "$status" = running ]; then
+  set -- launch --plan --data-dir /data/Strata-data
+  [ -z "$container_path" ] || set -- "$@" --model-path "$container_path"
+  [ -z "$family" ] || set -- "$@" --family "$family"
+  [ -z "$model" ] || set -- "$@" --model "$model"
+  [ -z "$context" ] || set -- "$@" --context "$context"
+  [ -z "$drafting" ] || set -- "$@" --drafting "$drafting"
+  say "Strata's plan for this choice:"
+  restarts_before=$restarts
+  if docker exec "$CONTAINER" strata "$@"; then
+    :
+  else
+    rc=$?
+    # A model that keeps crashing takes the check down with it, and that says nothing about this choice. Docker can take a
+    # moment to notice that the container died.
+    sleep 1
+    read_state
+    if [ "$status" = running ] && [ "$restarts" = "$restarts_before" ]; then
+      err "Strata's plan refused this choice (exit $rc). Nothing changed."
+      exit "$rc"
+    fi
+    say "Strata restarted during the check, so the check says nothing about this choice. Switching anyway."
+  fi
+else
+  say "Strata is $status, so it can't check this choice first. Switching anyway."
+fi
+
+tmp=$(mktemp "$MODEL_FILE.XXXXXX")
+{
+  say "# Written by strata-model: the model Strata serves. The compose service reads this file (env_file)."
+  say "# Change it with strata-model, not by hand."
+  printf '%s' "$new_lines"
+} >"$tmp"
+chmod 0644 "$tmp"
+backup=""
+if [ -f "$MODEL_FILE" ]; then
+  backup=$(mktemp "$MODEL_FILE.previous.XXXXXX")
+  cp "$MODEL_FILE" "$backup"
+fi
+mv -f "$tmp" "$MODEL_FILE"
+
+say "Recreating Strata. The old model drains and stops first, which can take up to 2 minutes."
+if docker compose --file "$COMPOSE_FILE" --env-file "$ENV_FILE" up --detach --force-recreate "$SERVICE"; then
+  [ -z "$backup" ] || rm -f "$backup"
+else
+  rc=$?
+  if [ -n "$backup" ]; then
+    mv -f "$backup" "$MODEL_FILE"
+  else
+    rm -f "$MODEL_FILE"
+  fi
+  err "docker compose failed (exit $rc), so $MODEL_FILE is back as it was. Strata may be stopped: strata-model shows it."
+  exit 1
+fi
+
+trap 'say ""; say "Stopped waiting. The switch goes on; strata-model shows how it is doing."; exit 130' INT
+say "Waiting for Strata to load the new model. Ctrl-C stops the waiting, not the switch."
+start=$(date +%s)
+shown=0
+while :; do
+  read_state
+  if [ "$status" = running ] && [ "$health" = healthy ]; then
+    say "Strata serves the new model."
+    show_served
+    exit 0
+  fi
+  failed=false
+  case "$status/$health" in
+    exited/* | dead/* | missing/* | */unhealthy) failed=true ;;
+  esac
+  [ "$restarts" = 0 ] || failed=true
+  if [ "$failed" = true ]; then
+    err "Strata did not start on the new model: $status, health $health, $restarts restarts."
+    err "docker logs --tail 50 $CONTAINER says why. Those logs show the API key's first 10 characters, so don't share them whole."
+    exit 1
+  fi
+  minutes=$((($(date +%s) - start) / 60))
+  if [ "$minutes" -gt "$shown" ]; then
+    say "  still loading after $minutes min ($status, health $health)"
+    shown=$minutes
+  fi
+  sleep "$STRATA_MODEL_POLL_SECONDS"
+done

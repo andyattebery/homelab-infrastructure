@@ -1,0 +1,16 @@
+---
+# Removes the stand-in container. The base image stays: other harnesses use it.
+#
+#   cd ansible
+#   tests/strata-model/run.sh teardown.yml
+- name: Remove the stand-in container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Remove the container
+      community.docker.docker_container:
+        name: "{{ hostvars['media-01'].ansible_host }}"
+        state: absent
+        force_kill: true

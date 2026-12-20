@@ -1,0 +1,4 @@
+# Models by name, for strata-model. Written by Ansible from strata_models (docker_compose_strata).
+{% for name, arguments in strata_models.items() %}
+{{ name }} {{ arguments }}
+{% endfor %}

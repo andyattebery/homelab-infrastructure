@@ -1,0 +1,23 @@
+{
+  "access": "local",
+  "api_key": "harness-fake-key-0123456789",
+  "context": 131072,
+  "created": "2026-11-14",
+  "data_dir": "/data/Strata-data",
+  "extra": {
+    "--adapt-decay": "off",
+    "--adapt-every": "off",
+    "--adapt-swaps": "off",
+    "--ple-io": "direct"
+  },
+  "family": "qwen",
+  "last_used": "2026-12-09",
+  "model": "IQ3_S",
+  "name": "docker",
+  "port": 8080,
+  "schema": 1,
+  "tune": "skip",
+  "vision": "auto",
+  "draft": null,
+  "notes": ""
+}

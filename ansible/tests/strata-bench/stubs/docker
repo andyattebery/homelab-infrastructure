@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Stand-in for the docker CLI on media-01, for tests/strata-bench/.
+
+It answers exactly the calls that playbook-media-01-strata-bench.yaml, bench-run.sh and production-state.sh make on
+media-01, from /var/lib/stub/state.json, and appends every call to /var/lib/stub/calls.log. Any other call exits 1, so a
+call the stub doesn't know about fails loudly instead of passing quietly.
+
+  inspect strata --format F
+      F is one of the four formats the scripts use: the health status, StartedAt, the image ID, and the environment list.
+  compose --file BASE --env-file ENV [--file OVERRIDE] up --detach [--force-recreate]
+      Recreates when forced, or when the override's environment or image differ from the running container's. Like the
+      real engine, a recreate appends a start block to the engine log, with the switch lines the environment implies.
+      It prints compose's own lines to stderr: " Container strata  Recreated" and so on, or " Container strata  Running".
+  exec strata sh -c "taskset -c 13-23 strata bench run --url URL --out /data/bench-L > /data/bench-L.log 2>&1"
+      Writes the report and log for label L under /mnt/data/strata, and appends the bench's timing lines and PcieAuto
+      line to the engine log: 22 timing lines, or 21 when L is in faults.invalid_labels. It keeps a CPU busy for 5 s,
+      so that the samplers (every 2 s) record at least two samples inside the bench window, which a rate needs, and
+      the thread sampler sees a busy thread.
+  ps --no-trunc --format '{{.ID}} {{.Names}}'
+      The containers in the state.
+
+faults.restore_image: an image ID that an `up` without an override (the playbook's restore) starts instead of
+production's, so that the restore check has to catch it.
+faults.sanity: {label: score}, so that label's report reads "Sanity checks: **<score> of 12**."
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import shlex
+import sys
+import time
+
+import yaml
+
+STUB = "/var/lib/stub"
+STATE = f"{STUB}/state.json"
+FIX = f"{STUB}/fixtures"
+DATA = "/mnt/data/strata"
+ELOG = f"{DATA}/state/strata/launch/docker.engine.log"
+BASE_ENV = [
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "CONTEXT=131072",
+    "PARALLEL=",
+    "VISION=",
+    "TUNE=skip",
+    "STRATA_SET=ple-io=direct",
+    "STRATA_POOL_CORES=1-12",
+    "API_KEY=harness-fake-key-0123456789",
+    "XDG_CONFIG_HOME=/data/config",
+]
+
+
+def load():
+    with open(STATE) as f:
+        return json.load(f)
+
+
+def save(state):
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(state, f, indent=2)
+    os.replace(STATE + ".tmp", STATE)
+
+
+def unsupported(argv):
+    print(f"stub docker: unsupported call: docker {shlex.join(argv)}", file=sys.stderr)
+    sys.exit(1)
+
+
+def now_iso():
+    t = time.time()
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + \
+        f"{int((t % 1) * 1e9):09d}Z"
+
+
+def engine_log(lines):
+    with open(ELOG, "a") as f:
+        f.write("".join(line + "\n" for line in lines))
+
+
+def start_block(env):
+    """An engine start as the real one logs it (lines from media-01's engine log, 2026-12-09)."""
+    cap = env.get("STRATA_PCIE_SHARE_MAX", "")
+    lines = [
+        "strata: sm_86 (Ampere): 16 exact speed switches on by default (STRATA_SM86_PERF=0 turns them off; a switch "
+        "you set is kept): ADAPT_LAG CPU_IQ_ALL_EXACT1 SIDE_MIXER ATTN_DAILY GR_UP75 GU_SWIGLU QSA_ROWS B6_MMVQ_ROWS "
+        "DEQUANT_SIDE LFUSE PLE_COMPACT PLE_COPY_STREAM HC_UPMIX Q80_ROWS1 EXP_MODE PREFILL_CPU_SHARE_NT",
+        "strata generate: NVIDIA (15.6 GiB): --prefill auto stays at 8192 so prompt loans do not cannibalize hot "
+        "expert slots (#5199; STRATA_NV_CHUNK=16 or 1 raises it)",
+        "strata generate: memory guard: limit 102.2 GiB (source: meminfo), current 9.3 GiB, reclaimable cache "
+        "credited 0.0 GiB; available 92.9 GiB (MemAvailable 92.9 GiB), floor 2560 MiB",
+        "strata generate: PCIe probe: 26.2 GB/s host->device (best of 26.1 26.1 26.2 26.1) -> pcie_frac 0.55 "
+        "(default 0.55)",
+        "strata generate: KV streaming: 32768 of 131072 cells per QSA layer in VRAM, the K/V in 1.55 GiB of pinned RAM",
+        "strata generate: loaded 46.84 GiB at 1.94 GiB/s",
+        "strata generate: CPU pool tasks/phase: 39 (automatic), participating threads: 13",
+        "strata generate: 12 pool workers on logical processors 1,2,3,4,5,6,7,8,9,10,11,12, the host thread on 0",
+        "strata generate: expert cache auto: 9.81 GiB free, 700 MiB reserved (+380 MiB for the draft head, +256 MiB "
+        "for what is allocated after the cache) -> 4462 slots",
+        "strata generate: expert cache 4456 slots, 8.50 GiB of VRAM; policy is",
+        "strata generate: token graph hit path: 4456 resident experts, decided on the device",
+        "strata serve: the prompt path borrows 2160 CUDA0 cache slots (4.09 GiB)",
+        "strata verify: window up to 8 tokens, 86.6 MiB of device buffers",
+        "strata dflash2: 106299-token draft head (212.9 MiB), drafter 625 MiB of VRAM (Q4_0 weights)",
+    ]
+    if env.get("STRATA_ADAPT_MID") != "0":
+        lines.append("strata serve: #4870 mid-coverage expert cache (4456 of 24576 slots, 18.1%): adaptive defaults "
+                     "every 4 -> 2, swaps 96 -> 192, decay 0.70 -> 0.92")
+    tail = env.get("STRATA_ROUTE_TAIL_SKIP", "")
+    if tail not in ("", "0"):
+        lines.append(f"strata generate: STRATA_ROUTE_TAIL_SKIP={tail} is ON")
+    lines += [
+        "strata serve: adaptive overlap: off: not with STRATA_ADAPT_LAG / STRATA_ADAPT_NOWAIT",
+        "strata serve: 905 MiB of VRAM free with everything loaded",
+        f"strata serve: PCIe share: start {cap or '0.25'} from 12 pool workers (assumed 48 GB/s of expert bytes) "
+        "and the 26.1 GB/s link",
+    ]
+    # The engine's own start-up request: one window, one token.
+    with open(f"{FIX}/timing.log") as f:
+        timing = f.read().splitlines()
+    lines.append("strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 31.25 ms/window = adapt wait 0.02 "
+                 "+ verify 28.10 (GPU-reach wait 15.00 + per-layer host 11.00 [plan 0.10 actq 0.10 jobs 0.02 CPU 9.00] "
+                 "+ stage 2.10) + commit/emit 0.10 + draft 3.00 + adapt join 0.00 + other 0.00; per layer-window: CPU "
+                 "experts 2.00 (2.00 entries), VRAM hits 6.00, PCIe 0.50; 10.0 swaps/window")
+    lines.append(timing[1])
+    return lines
+
+
+def inspect(argv, state):
+    if len(argv) != 4 or argv[1] != "strata" or argv[2] != "--format":
+        unsupported(argv)
+    fmt = argv[3]
+    if fmt == "{{.State.Health.Status}}":
+        print(state["health"])
+    elif fmt == "{{.State.StartedAt}}":
+        print(state["started"])
+    elif fmt == "{{.Image}}":
+        print(state["image"])
+    elif fmt == "{{range .Config.Env}}{{println .}}{{end}}":
+        env = [line for line in BASE_ENV if line.split("=", 1)[0] not in state["env"]]
+        env += [f"{k}={v}" for k, v in state["env"].items()]
+        print("".join(line + "\n" for line in env))
+    else:
+        unsupported(argv)
+
+
+def compose(argv, state):
+    if "up" not in argv or "--detach" not in argv:
+        unsupported(argv)
+    files = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--file"]
+    override = files[1] if len(files) > 1 else None
+    env, image_tag = {}, ""
+    if override:
+        with open(override) as f:
+            service = (yaml.safe_load(f) or {}).get("services", {}).get("strata", {})
+        env = {str(k): str(v) for k, v in (service.get("environment") or {}).items()}
+        image_tag = service.get("image", "")
+    forced = "--force-recreate" in argv
+    if not (forced or env != state["env"] or image_tag != state["override_image"]):
+        print(" Container strata  Running", file=sys.stderr)
+        return
+    state["env"], state["override_image"] = env, image_tag
+    if image_tag:
+        state["image"] = "sha256:" + hashlib.sha256(image_tag.encode()).hexdigest()
+    elif not override and state["faults"].get("restore_image"):
+        state["image"] = state["faults"]["restore_image"]
+    else:
+        state["image"] = state["production_image"]
+    state["started"] = now_iso()
+    engine_log(start_block(env))
+    save(state)
+    for word in ("Recreate", "Recreated", "Starting", "Started"):
+        print(f" Container strata  {word}", file=sys.stderr)
+
+
+def bench(argv, state):
+    if argv[:4] != ["exec", "strata", "sh", "-c"] or len(argv) != 5:
+        unsupported(argv)
+    m = re.search(r"--out /data/bench-([a-z0-9-]+) > /data/bench-\1\.log 2>&1$", argv[4])
+    if not m or not argv[4].startswith("taskset -c 13-23 strata bench run "):
+        unsupported(argv)
+    label = m.group(1)
+    end = time.time() + 5
+    while time.time() < end:
+        pass
+    os.makedirs(f"{DATA}/bench-{label}")
+    with open(f"{FIX}/report.md") as f:
+        report = f.read()
+    score = state["faults"].get("sanity", {}).get(label)
+    if score is not None:
+        report = report.replace("Sanity checks: **12 of 12**.", f"Sanity checks: **{score} of 12**.")
+    with open(f"{DATA}/bench-{label}/README.md", "w") as out:
+        out.write(report)
+    with open(f"{DATA}/bench-{label}.log", "w") as out:
+        out.write(f"stub bench run for {label}\n")
+    with open(f"{FIX}/timing.log") as f:
+        timing = f.read().splitlines()
+    if label in state["faults"]["invalid_labels"]:
+        timing = timing[:-2]
+    lines = timing[:2]
+    if not state["env"].get("STRATA_PCIE_SHARE_MAX"):
+        lines.append("strata serve: PCIe share: the CPU pool takes 70 us per missed expert (29.3 GB/s of expert bytes), "
+                     "the link 26.1 GB/s -> pcie_frac 0.35 (was 0.25)")
+    engine_log(lines + timing[2:])
+
+
+def ps(argv, state):
+    if argv != ["ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"]:
+        unsupported(argv)
+    for c in state["containers"]:
+        print(f"{c['id']} {c['name']}")
+
+
+def main():
+    argv = sys.argv[1:]
+    with open(f"{STUB}/calls.log", "a") as f:
+        f.write(f"{time.time():.3f} docker {shlex.join(argv)}\n")
+    state = load()
+    handlers = {"inspect": inspect, "compose": compose, "exec": bench, "ps": ps}
+    if not argv or argv[0] not in handlers:
+        unsupported(argv)
+    handlers[argv[0]](argv, state)
+
+
+main()

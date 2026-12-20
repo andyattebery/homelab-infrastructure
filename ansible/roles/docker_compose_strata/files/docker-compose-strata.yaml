@@ -14,20 +14,38 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+    # The model: FAMILY, MODEL, MODEL_PATH, PRESET, CONTEXT (its window) and DRAFTING (what guesses ahead).
+    # strata-model.env is written only by strata-model on the host (README.md, "Changing the model"), and the last file
+    # wins, so it overrides the role's window in defaults.env. Without it, Strata starts the model saved in its preset.
+    # None of the six may appear under environment: below, which overrides env_file even when its value is empty.
+    env_file:
+      - path: ${DOCKER_DATA_DIRECTORY}/strata-config/defaults.env
+      - path: strata-model.env
+        required: false
     # The image's entrypoint turns these into `strata launch` flags. An empty value means "not set".
     environment:
-      FAMILY: ${STRATA_FAMILY}
-      MODEL: ${STRATA_MODEL}
-      CONTEXT: ${STRATA_CONTEXT}
       PARALLEL: ${STRATA_PARALLEL}
       VISION: ${STRATA_VISION}
       TUNE: ${STRATA_TUNE}
       STRATA_SET: ${STRATA_SET}
+      # Read by the engine from its environment, not by the entrypoint, so it is never saved in the preset: an empty value
+      # brings back the engine's own pool at the next recreate.
+      STRATA_POOL_CORES: ${STRATA_POOL_CORES}
+      # Strata's update feed, pointed at nothing. At each start of a model with an engine of its own (Qwen4), Strata would
+      # download any newer one (~700 MB) into the container, and the next recreate would throw it away.
+      STRATA_UPDATE_FEED: /nonexistent
       API_KEY: ${STRATA_API_KEY}
-    # The model files (tens of GB), presets, tuning results and the key file. Docker creates the source root-owned, which
-    # is right: the image sets no USER and runs as root.
     volumes:
+      # The model files (tens of GB), presets, tuning results and the key file. Docker creates the source root-owned,
+      # which is right: the image sets no USER and runs as root.
       - ${DOCKER_DATA_DIRECTORY}/strata:/data
+      # Model files you download for a custom build (strata-model --path, --hf). The role creates the folder as the
+      # compose user, so downloads need no sudo. Read-only: Strata uses the files where they are and never writes them.
+      - ${DOCKER_DATA_DIRECTORY}/strata-models:/models:ro
+      # Server defaults for every model, from strata_aliases. Strata reads run-defaults.json beside its launch-presets
+      # folder (the image sets XDG_CONFIG_HOME=/data/config). The role writes it outside /data so that it never touches
+      # the directories Strata created there.
+      - ${DOCKER_DATA_DIRECTORY}/strata-config/run-defaults.json:/data/config/strata/run-defaults.json:ro
     # The engine page-locks the experts it holds in RAM.
     ulimits:
       memlock: { soft: -1, hard: -1 }

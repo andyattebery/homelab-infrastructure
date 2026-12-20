@@ -1,0 +1,143 @@
+---
+# Strata's decode-window profile on media-01: where each decode window's time goes, the CPU experts' share included
+# (STRATA_DECODE_TIMING=1 and STRATA_VERIFY_PROFILE=1; Strata docs/DETAILS.md, "Profiling").
+#   on   recreate Strata with both switches in the container's environment, through a compose override that only this
+#        playbook passes. The launcher hands its environment to the engine, so Strata's saved preset is not touched.
+#        STRATA_SET would merge them into the preset, where they would outlive a restore.
+#   off  recreate Strata from the role's compose file and .env as deployed, and delete the override.
+# Nothing is pulled, so both runs use the image already on the host. The GPU profile slows decoding a little: compare
+# with it, don't measure speed.
+#
+# Optional switches for the tuning sweeps, with `on` only (tasks/2026-11-16-strata-decode-profile.md):
+#   -e strata_pool_cores=1-12        STRATA_POOL_CORES: the pool's workers on these guest CPUs; the count is the list's
+#                                    length (Strata v0.2.13 src/kernels/cpu/pool.cpp:803-806)
+#   -e strata_pcie_frac_default=old  STRATA_PCIE_FRAC_DEFAULT=old: PcieAuto off, so the PCIe share stays at the probe
+#                                    rule's value instead of following the pool's speed (src/program/generate.cpp:4773-4808)
+#   -e strata_aux_cpus=auto          STRATA_AUX_CPUS=auto: the engine's threads that are neither pool workers nor the host
+#                                    thread go to CPUs with no worker (docs/DETAILS.md, "Other threads"). Only `auto` is
+#                                    accepted: an unreadable value makes the engine exit 2 (src/program/generate.cpp:4014-4016).
+#   -e "strata_set_extra='adapt-every=1 adapt-swaps=80 adapt-decay=0.97'"
+#                                    STRATA_SET: these KEY=VALUE pairs after the role's own (`${STRATA_SET}`, which Compose
+#                                    fills from the same .env). The entrypoint passes each to `strata launch --set`, and
+#                                    they merge into the saved preset and stay there (strata_cli/launch/cmd.py:292): leaving
+#                                    one out later changes nothing. Undo one with KEY=off, which drops the flag at every
+#                                    start (strata_cli/launch/settings.py:301-326). An option the DFlash2 drafter needs,
+#                                    such as draft-conf, can't be removed that way (docs/TERMINAL_LAUNCH.md:127-128): after
+#                                    such an undo, read what the engine's argv got. Only letters, digits and _.:,- around
+#                                    the `=`, single spaces between pairs.
+#   -e strata_pcie_share_max=0.20    STRATA_PCIE_SHARE_MAX: the ceiling of the PCIe share PcieAuto picks, both its start share
+#                                    and every refinement (Strata 209be8e6 engine/include/strata/core/pcie_share_rule.hpp:59-62,
+#                                    engine/src/program/generate.cpp:3185-3208). Env only, so the preset is not touched, and
+#                                    PcieAuto stays on under the cap. A number; the engine clamps it to 0.10-1.0.
+#   -e strata_image_tag_override=0.2.13-cuda13
+#                                    Another tag of Strata's image, in the override only, so `off` returns to the deployed
+#                                    image (the role's tag, the image already on the host: nothing is pulled). Compose pulls
+#                                    this one if the host doesn't have it. Before the first such start, Strata's settings
+#                                    (config/ and install/ under its data directory, without install/third_party) are saved
+#                                    to settings_backup once, root-only: an older Strata re-saves the preset with only the
+#                                    fields it knows (strata_cli/launch/settings.py, from_dict). Nothing restores it on its own.
+#   -e '{"strata_env_extra": {"STRATA_ADAPT_MID": "0", "STRATA_ROUTE_TAIL_SKIP": "0"}}'
+#                                    More STRATA_* variables the engine reads from its environment, into the override only, so
+#                                    the preset is not touched (tasks/2026-12-08-strata-speed.md). Names are STRATA_ and
+#                                    capitals; values letters, digits and ._-. A name another switch above sets is refused.
+# A later `on` without them writes the override without them, and the recreate drops them, except the STRATA_SET pairs,
+# which the preset keeps.
+#
+# With `on` or `off`:
+#   -e '{"strata_force_recreate": true}'
+#                                    `up --force-recreate`: a fresh engine even when the override is unchanged. Since engine
+#                                    0.1.7x the conversation cache serves a second bench's prompts from the first's, which the
+#                                    bench rejects (tasks/2026-12-07-strata-x16-perf.md). Pass it as JSON, so it is a boolean.
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-media-01-strata-decode-profile.yaml -e strata_profile=on
+- name: Strata decode profile
+  hosts: media-01
+  become: true
+  gather_facts: false
+  vars:
+    # Outside files/dc's docker-compose*.y*ml glob, so dc, dcup and docker_compose_strata never load it.
+    profile_override: /opt/docker-compose/strata-decode-profile.override.yaml
+    # docker_compose's base command for this stack (roles/docker_compose/vars/main.yaml), on the deployed file and .env.
+    profile_compose: docker compose --file /opt/docker-compose/docker-compose-strata.yaml --env-file /opt/docker-compose/.env
+    # Strata's /data on the host (the role's ${DOCKER_DATA_DIRECTORY}/strata), and where strata_image_tag_override saves its
+    # settings first. The backup holds the API key (the preset), hence root-only.
+    strata_data: /mnt/data/strata
+    settings_backup: "/opt/docker-compose/strata-settings-before-{{ strata_image_tag_override | default('') }}.tar"
+    profile_env:
+      STRATA_DECODE_TIMING: "1"
+      STRATA_VERIFY_PROFILE: "1"
+    sweep_env: >-
+      {{ ({'STRATA_POOL_CORES': strata_pool_cores} if strata_pool_cores | default('') | length > 0 else {})
+         | combine({'STRATA_PCIE_FRAC_DEFAULT': strata_pcie_frac_default}
+                   if strata_pcie_frac_default | default('') | length > 0 else {})
+         | combine({'STRATA_AUX_CPUS': strata_aux_cpus} if strata_aux_cpus | default('') | length > 0 else {})
+         | combine({'STRATA_SET': '${STRATA_SET} ' ~ strata_set_extra}
+                   if strata_set_extra | default('') | length > 0 else {})
+         | combine({'STRATA_PCIE_SHARE_MAX': strata_pcie_share_max | string}
+                   if strata_pcie_share_max | default('') | string | length > 0 else {})
+         | combine(dict(strata_env_extra | default({}) | dict2items | map(attribute='key')
+                        | zip(strata_env_extra | default({}) | dict2items | map(attribute='value') | map('string')))) }}
+    # The names the switches above own; strata_env_extra may not set them.
+    switch_env_names: [STRATA_DECODE_TIMING, STRATA_VERIFY_PROFILE, STRATA_POOL_CORES, STRATA_PCIE_FRAC_DEFAULT,
+                       STRATA_AUX_CPUS, STRATA_SET, STRATA_PCIE_SHARE_MAX]
+  tasks:
+    - name: Assert the switch
+      ansible.builtin.assert:
+        that:
+          - strata_profile | default('') in ['on', 'off']
+          - strata_pool_cores | default('') is match('^([0-9]+(-[0-9]+)?)?$')
+          - strata_pcie_frac_default | default('') in ['', 'old']
+          - strata_aux_cpus | default('') in ['', 'auto']
+          - strata_set_extra | default('') is match('^([A-Za-z0-9_.:,-]+=[A-Za-z0-9_.:,-]+( |$))*$')
+          - strata_pcie_share_max | default('') | string is match('^([01](\.[0-9]+)?)?$')
+          - strata_force_recreate | default(false) is boolean
+          - strata_image_tag_override | default('') is match('^([A-Za-z0-9][A-Za-z0-9._-]*)?$')
+          - strata_env_extra | default({}) is mapping
+          - strata_env_extra | default({}) | dict2items | map(attribute='key') | reject('match', '^STRATA_[A-Z0-9_]+$') | list
+            | length == 0
+          - strata_env_extra | default({}) | dict2items | map(attribute='value') | map('string')
+            | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+          - strata_env_extra | default({}) | dict2items | map(attribute='key') | select('in', switch_env_names) | list
+            | length == 0
+        fail_msg: >-
+          Pass -e strata_profile=on or off; strata_pool_cores is a range like 1-12; strata_pcie_frac_default is old;
+          strata_aux_cpus is auto; strata_set_extra is KEY=VALUE pairs separated by single spaces; strata_pcie_share_max
+          is a number like 0.20; strata_force_recreate is a JSON boolean; strata_image_tag_override is a tag like
+          0.2.13-cuda13; strata_env_extra maps STRATA_ names to plain values and doesn't set a name another switch owns.
+        quiet: true
+
+    - name: Save Strata's settings before another image starts
+      when: strata_profile == 'on' and strata_image_tag_override | default('') | length > 0
+      ansible.builtin.shell:
+        cmd: >-
+          umask 077 && tar --create --file {{ settings_backup }} --directory {{ strata_data }}
+          --exclude=install/third_party config install
+        creates: "{{ settings_backup }}"
+
+    - name: Write the compose override
+      when: strata_profile == 'on'
+      ansible.builtin.copy:
+        dest: "{{ profile_override }}"
+        mode: "0644"
+        content: |
+          # Written by playbook-media-01-strata-decode-profile.yaml (on); its off run deletes it.
+          {{ {'services': {'strata': {'environment': profile_env | combine(sweep_env)}
+                                      | combine({'image': 'ghcr.io/niko1221/strata:' ~ strata_image_tag_override}
+                                                if strata_image_tag_override | default('') | length > 0 else {})}}
+             | to_nice_yaml(indent=2) }}
+
+    - name: Remove the compose override
+      when: strata_profile == 'off'
+      ansible.builtin.file:
+        path: "{{ profile_override }}"
+        state: absent
+
+    - name: Recreate Strata
+      become: false
+      ansible.builtin.command:
+        cmd: >-
+          {{ profile_compose }}{{ ' --file ' ~ profile_override if strata_profile == 'on' else '' }} up
+          --detach{{ ' --force-recreate' if strata_force_recreate | default(false) else '' }}
+      register: profile_up
+      changed_when: profile_up.stderr_lines | select('match', ' Container.*') | reject('match', '.*(Running).*') is any

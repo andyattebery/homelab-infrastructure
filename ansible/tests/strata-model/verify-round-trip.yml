@@ -1,0 +1,56 @@
+---
+# Scenario: the two real runs, as they are typed: Qwen4 with a benchmark, then Flash-Next with one. Both must exit 0 and do
+# exactly "plan up bench-<label>", and each must leave its own choice on the host, its window included, owned by the plain
+# user. The benchmark's speeds, window and expert slots must be in the output, and the rest of its report must not. On the
+# way there, the file Strata keeps its API key in is empty, as it is for a moment after every start. That must not matter.
+#
+#   cd ansible
+#   tests/strata-model/run.sh setup.yml verify-round-trip.yml
+- name: There and back
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Switch to Qwen4
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: round-trip-qwen4
+        real_vars: {strata_model: qwen4, strata_bench_label: qwen4-a}
+        real_faults: {empty_key: [qwen4]}
+
+    - name: Qwen4 is on, benchmarked, and chosen
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_trace == 'plan up bench-qwen4-a'
+          - real_stops == []
+          - "real_choice == ['FAMILY=qwen4-35b-a3b', 'MODEL=UD-Q4_K_XL', 'PRESET=qwen4-35b-a3b-ud-q4_k_xl', 'CONTEXT=1048576', 'DRAFTING=mtp']"
+          - real_owner == 'deploy'
+          - "'| prompt-16k | 2823.5 (2771.6-2882.8) n=3 | 100.8 (79.9-103.7) n=3 |' in real.stdout"
+          - "'- Context 1048576 tokens' in real.stdout"
+          - "'Sanity checks: **10 of 12**.' in real.stdout"
+          - "'expert cache 4983 slots, 9.69 GiB of VRAM' in real.stdout"
+          - "'qwen4-35b-a3b-ud-q4_k_xl' in (real.stdout | split('TASK [Report what Strata serves]') | last)"
+          - "'Xeon' not in real.stdout"
+        fail_msg: "owner {{ real_owner }}; {{ real.stdout_lines[-45:] }}"
+
+    - name: Switch back to Flash-Next
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: round-trip-qwen3.8
+        real_vars: {strata_model: qwen3.8, strata_bench_label: qwen38-a}
+
+    - name: Flash-Next is on, benchmarked, and chosen
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_trace == 'plan up bench-qwen38-a'
+          - real_stops == []
+          - "real_choice == ['FAMILY=qwen', 'MODEL=IQ3_S', 'PRESET=docker', 'CONTEXT=256k']"
+          - real_owner == 'deploy'
+          - "'| prompt-16k | 1707.7 (1675.1-1776.4) n=3 | 47.8 (43.9-49.7) n=3 |' in real.stdout"
+          - "'- Context 131072 tokens' in real.stdout"
+          - "'expert cache 4456 slots, 8.50 GiB of VRAM' in real.stdout"
+          - "'qwen3.8-flash-next-iq3_s' in (real.stdout | split('TASK [Report what Strata serves]') | last)"
+        fail_msg: "owner {{ real_owner }}; {{ real.stdout_lines[-45:] }}"

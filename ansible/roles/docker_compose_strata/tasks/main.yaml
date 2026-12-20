@@ -12,18 +12,69 @@
     fail_msg: "strata_api_key must be 16 or more letters and digits (its value is not printed)."
     quiet: true
 
+# The list goes into the same unquoted .env. Strata does not stop on a list it cannot read: it logs it and keeps its
+# default placement, so a typo that got this far would go unnoticed.
+- name: Assert strata_pool_cores is a list of logical processors
+  ansible.builtin.assert:
+    that:
+      - strata_pool_cores is match('^[0-9,:-]*$')
+    fail_msg: "strata_pool_cores is a list like 1-12, 0,2,4,6 or 2-14:2 (digits, commas, hyphens, colons), or empty."
+    quiet: true
+
+# Each entry becomes a line of strata-models.conf, which strata-model splits on spaces.
+- name: Assert strata_models is names and plain arguments
+  ansible.builtin.assert:
+    that:
+      - strata_models is mapping
+      - strata_models | dict2items | rejectattr('key', 'match', '^[A-Za-z0-9][A-Za-z0-9._-]*$') | length == 0
+      - strata_models | dict2items | rejectattr('value', 'match', '^[A-Za-z0-9._/ -]+$') | length == 0
+    fail_msg: >-
+      strata_models maps names (letters, digits, dots, underscores, hyphens) to strata-model arguments (those, slashes
+      and spaces).
+    quiet: true
+
 - name: Deploy Strata with docker_compose
   vars:
     docker_compose_src_file_path: files/docker-compose-strata.yaml
     docker_compose_envs:
       STRATA_IMAGE_TAG: "{{ strata_image_tag }}"
-      STRATA_FAMILY: "{{ strata_family }}"
-      STRATA_MODEL: "{{ strata_model }}"
-      STRATA_CONTEXT: "{{ strata_context }}"
       STRATA_PARALLEL: "{{ strata_parallel }}"
       STRATA_VISION: "{{ strata_vision }}"
       STRATA_TUNE: "{{ strata_tune }}"
       STRATA_SET: "{{ strata_set }}"
+      STRATA_POOL_CORES: "{{ strata_pool_cores }}"
       STRATA_API_KEY: "{{ strata_api_key }}"
+    # The bind-mount source for custom-build downloads, created before `up` so Docker never makes it root-owned.
+    docker_compose_data_dirs:
+      - dst_relative_dir_path: strata-models
+    docker_compose_src_config_files:
+      # An env_file of the service. No restart: `up` recreates the container when what it holds changes.
+      - src_file_path: templates/strata-defaults.env.j2
+        dst_relative_file_path: strata-config/defaults.env
+      # Mounted read-only into Strata's config directory. Strata reads it only at start, hence the restart.
+      - src_file_path: templates/run-defaults.json.j2
+        dst_relative_file_path: strata-config/run-defaults.json
+        service_name_to_restart: strata
   ansible.builtin.include_role:
     name: docker_compose
+
+# The role no longer sets these: strata-model owns the model, and strata-config/defaults.env has the window. The shared
+# .env never drops a variable on its own (docker_compose README, "The shared .env"), so without this the old values
+# would stay there, unread and misleading.
+- name: Remove STRATA_CONTEXT, STRATA_FAMILY and STRATA_MODEL from the shared .env
+  ansible.builtin.lineinfile:
+    path: "{{ (docker_compose_dst_directory_path, '.env') | path_join }}"
+    regexp: "^STRATA_(CONTEXT|FAMILY|MODEL)="
+    state: absent
+
+- name: Write the models strata-model knows by name
+  ansible.builtin.template:
+    src: strata-models.conf.j2
+    dest: "{{ (docker_compose_dst_directory_path, 'strata-models.conf') | path_join }}"
+    mode: "0644"
+
+- name: Install strata-model
+  ansible.builtin.copy:
+    src: strata-model
+    dest: "{{ strata_model_script_path }}"
+    mode: "0755"

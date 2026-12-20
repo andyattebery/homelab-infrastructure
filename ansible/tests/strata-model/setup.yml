@@ -1,0 +1,135 @@
+---
+# Creates the container that stands in for media-01, and lays out what the real playbook meets there:
+# - strata-model, the real script, and strata-models.conf, rendered by the role's own template from the names in
+#   playbook-media-01.yaml. So a change to the script or to the names is tested here too;
+# - a stub for docker, and fixtures cut from real benchmark reports;
+# - Strata's and Hermes's paths, with Strata's readable only by root, as its container leaves a benchmark's.
+# Recreated from scratch on every run: each scenario starts from Strata on Flash-Next, healthy, with no choice made.
+#
+#   cd ansible
+#   tests/strata-model/run.sh setup.yml verify-round-trip.yml
+- name: Create the stand-in container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Pull the base image
+      community.docker.docker_image:
+        name: "{{ hostvars['media-01'].strata_model_image }}"
+        source: pull
+        pull:
+          platform: "{{ hostvars['media-01'].strata_model_platform }}"
+
+    # strata-model looks at Strata every 10 s while it loads. Here, every second.
+    - name: Create the container
+      community.docker.docker_container:
+        name: "{{ hostvars['media-01'].ansible_host }}"
+        image: "{{ hostvars['media-01'].strata_model_image }}"
+        platform: "{{ hostvars['media-01'].strata_model_platform }}"
+        command: sleep infinity
+        init: true
+        env:
+          STRATA_MODEL_POLL_SECONDS: "1"
+        state: started
+        recreate: true
+        detach: true
+
+- name: Lay out media-01 in the container
+  hosts: strata_model
+  gather_facts: false
+  vars:
+    ansible_user: root
+    setup_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    setup_role: "{{ setup_root }}/roles/docker_compose_strata"
+    # The names media-01 really gets: strata_models, from the role's entry in the host's playbook.
+    strata_models: >-
+      {{ (lookup('ansible.builtin.file', setup_root ~ '/playbook-media-01.yaml') | from_yaml)[0].roles | select('mapping')
+         | selectattr('role', 'eq', 'docker_compose_strata') | map(attribute='vars.strata_models') | first }}
+
+  tasks:
+    # raw: there is no python3 for a module yet.
+    - name: Install python3 and sudo
+      ansible.builtin.raw: >-
+        apt-get update -qq &&
+        apt-get install -y -qq --no-install-recommends python3 sudo
+      changed_when: true
+
+    - name: Create the plain user
+      ansible.builtin.user:
+        name: deploy
+        create_home: true
+
+    - name: Let it sudo without a password
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/deploy
+        content: "deploy ALL=(ALL) NOPASSWD: ALL\n"
+        mode: "0440"
+
+    - name: Create root's directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /var/lib/stub/fixtures, mode: "0755"}
+        - {path: /mnt/data/strata, mode: "0755"}
+        - {path: /mnt/data/strata/state/strata/launch, mode: "0700"}
+        # Inside Strata's container, really: where its entrypoint keeps the API key.
+        - {path: /data/state, mode: "0700"}
+
+    - name: Create the compose directory
+      ansible.builtin.file:
+        path: /opt/docker-compose
+        state: directory
+        owner: deploy
+        group: deploy
+        mode: "0755"
+
+    - name: Install the docker stub
+      ansible.builtin.copy:
+        src: stubs/docker
+        dest: /usr/local/bin/docker
+        mode: "0755"
+
+    - name: Install the real strata-model
+      ansible.builtin.copy:
+        src: "{{ setup_role }}/files/strata-model"
+        dest: /usr/local/bin/strata-model
+        mode: "0755"
+
+    - name: Write the real names
+      ansible.builtin.template:
+        src: "{{ setup_role }}/templates/strata-models.conf.j2"
+        dest: /opt/docker-compose/strata-models.conf
+        mode: "0644"
+
+    - name: Install the fixtures
+      ansible.builtin.copy:
+        src: "fixtures/{{ item }}"
+        dest: "/var/lib/stub/fixtures/{{ item }}"
+        mode: "0644"
+      loop: [report-qwen3.8.md, report-qwen4.md]
+
+    # strata-model only checks that it can be read, and reads DOCKER_DATA_DIRECTORY for --path.
+    - name: Write the shared .env
+      ansible.builtin.copy:
+        dest: /opt/docker-compose/.env
+        content: |
+          DOCKER_DATA_DIRECTORY=/mnt/data
+          STRATA_API_KEY=harness-fake-key-0123456789
+        owner: deploy
+        group: deploy
+        mode: "0600"
+
+    - name: Start Strata on Flash-Next
+      ansible.builtin.command:
+        cmd: docker logs --tail 200 strata
+      changed_when: true
+
+    - name: Check the stub shows the start of the key, as Strata's log does
+      ansible.builtin.command:
+        cmd: docker logs --tail 200 strata
+      register: setup_log
+      changed_when: false
+      failed_when: "'harness-fa' not in setup_log.stdout"

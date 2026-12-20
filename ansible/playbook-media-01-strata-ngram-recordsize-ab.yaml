@@ -1,0 +1,211 @@
+---
+# A/B test of the ZFS recordsize under Strata's n-gram table (shard 2, read in 4 KiB O_DIRECT pages) on media-01.
+# One arm per run, chosen with -e strata_ngram_arm:
+#   16K, 4K  copy the table onto its own dataset, data/strata-ngram-<size>, and recreate Strata with the copy bound
+#            read-only over the downloaded file, through a compose override that only this playbook passes.
+#   64K      production: recreate Strata from the role's compose file and .env as deployed, delete the override and
+#            destroy every copy. Run it after the last B arm, and after anything fails.
+# A recordsize applies only to files written after it is set (zfsprops(7)), hence a copy per size. One copy at a time: a B
+# arm refuses while a copy of another size exists. Nothing is pulled, so every arm runs the image already on the host.
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-media-01-strata-ngram-recordsize-ab.yaml -e strata_ngram_arm=16K
+- name: Strata n-gram table recordsize A/B
+  hosts: media-01
+  become: true
+  gather_facts: false
+  vars:
+    ab_table: Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf
+    ab_source: "/mnt/data/strata/{{ ab_table }}"
+    # Never under data/strata: overlay is on by default on Linux, so that dataset would mount over the 81 GB in
+    # /mnt/data/strata. The size is in the name, so a copy never sits in a dataset of another recordsize.
+    ab_dataset: "data/strata-ngram-{{ strata_ngram_arm | lower }}"
+    # Outside files/dc's docker-compose*.y*ml glob, so dc, dcup and docker_compose_strata never load it.
+    ab_override: /opt/docker-compose/strata-ngram-ab.override.yaml
+    # docker_compose's base command for this stack (roles/docker_compose/vars/main.yaml), on the deployed file and .env.
+    ab_compose: docker compose --file /opt/docker-compose/docker-compose-strata.yaml --env-file /opt/docker-compose/.env
+  tasks:
+    - name: Assert the arm
+      ansible.builtin.assert:
+        that: strata_ngram_arm | default('') in ['64K', '16K', '4K']
+        fail_msg: Pass -e strata_ngram_arm=64K, 16K or 4K.
+        quiet: true
+
+    - name: List the datasets under data
+      ansible.builtin.command:
+        cmd: zfs list -H -o name -d 1 data
+      register: ab_list
+      changed_when: false
+
+    - name: Read the copies' mountpoints
+      ansible.builtin.command:
+        cmd: zfs get -H -o value mountpoint {{ item }}
+      loop: "{{ ab_list.stdout_lines | select('match', '^data/strata-ngram-[0-9]+k$') | list }}"
+      register: ab_copies
+      changed_when: false
+
+    - name: Production arm (64K)
+      when: strata_ngram_arm == '64K'
+      block:
+        - name: Recreate Strata from the role's compose file
+          become: false
+          ansible.builtin.command:
+            cmd: "{{ ab_compose }} up --detach"
+          register: ab_up
+          changed_when: ab_up.stderr_lines | select('match', ' Container.*') | reject('match', '.*(Running).*') is any
+
+        - name: Remove the compose override
+          ansible.builtin.file:
+            path: "{{ ab_override }}"
+            state: absent
+
+        - name: Read the Strata container's bind sources
+          ansible.builtin.command:
+            cmd: "docker inspect strata {% raw %}--format='{{range .Mounts}}{{.Source}} {{end}}'{% endraw %}"
+          register: ab_binds
+          changed_when: false
+
+        - name: Assert no copy is still bound
+          ansible.builtin.assert:
+            that: (item.stdout ~ '/') not in ab_binds.stdout
+            fail_msg: "{{ item.item }} is still bound into Strata, so it is not destroyed."
+            quiet: true
+          loop: "{{ ab_copies.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+        # No -r or -R: a dataset with snapshots or other dependents is refused, not taken with it.
+        - name: Destroy the copies
+          ansible.builtin.command:
+            cmd: zfs destroy {{ item.item }}
+          loop: "{{ ab_copies.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+        # The space comes back in the background; the next benchmark must not run beside that I/O.
+        - name: Wait for the pool to finish freeing
+          ansible.builtin.command:
+            cmd: zpool get -Hp -o value freeing data
+          register: ab_freeing
+          until: ab_freeing.stdout == '0'
+          retries: 120
+          delay: 5
+          changed_when: false
+
+    - name: Copy arm (16K or 4K)
+      when: strata_ngram_arm != '64K'
+      block:
+        - name: Assert no copy of another size exists
+          ansible.builtin.assert:
+            that: item.item == ab_dataset
+            fail_msg: "{{ item.item }} exists: run -e strata_ngram_arm=64K first (one copy at a time)."
+            quiet: true
+          loop: "{{ ab_copies.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+        - name: Stat the downloaded table
+          ansible.builtin.stat:
+            path: "{{ ab_source }}"
+            get_checksum: false
+          register: ab_source_stat
+
+        - name: Assert the downloaded table is there
+          ansible.builtin.assert:
+            that: ab_source_stat.stat.isreg | default(false)
+            fail_msg: "{{ ab_source }} is not a regular file."
+            quiet: true
+
+        - name: Create the copy's dataset
+          community.general.zfs:
+            name: "{{ ab_dataset }}"
+            state: present
+            extra_zfs_properties:
+              recordsize: "{{ strata_ngram_arm }}"
+
+        - name: Read the copy's mountpoint
+          ansible.builtin.command:
+            cmd: zfs get -H -o value mountpoint {{ ab_dataset }}
+          register: ab_mountpoint
+          changed_when: false
+
+        - name: Assert the dataset is mounted at a path
+          ansible.builtin.assert:
+            that: ab_mountpoint.stdout is match('^/')
+            fail_msg: "{{ ab_dataset }} has mountpoint {{ ab_mountpoint.stdout }}."
+            quiet: true
+
+        - name: Set the copy's path
+          ansible.builtin.set_fact:
+            ab_copy: "{{ ab_mountpoint.stdout }}/{{ ab_table | basename }}"
+
+        - name: Stat the copy
+          ansible.builtin.stat:
+            path: "{{ ab_copy }}"
+            get_checksum: false
+          register: ab_copy_stat
+
+        - name: Read the space the dataset has
+          when: not ab_copy_stat.stat.exists
+          ansible.builtin.command:
+            cmd: zfs get -Hp -o value available {{ ab_dataset }}
+          register: ab_available
+          changed_when: false
+
+        - name: Assert the copy fits with 10% to spare
+          when: not ab_copy_stat.stat.exists
+          ansible.builtin.assert:
+            that: ab_available.stdout | int >= (ab_source_stat.stat.size * 1.1) | int
+            fail_msg: "{{ ab_dataset }} has {{ ab_available.stdout }} bytes free for a {{ ab_source_stat.stat.size }}-byte table."
+            quiet: true
+
+        # Through a pipe, so nothing can be block-cloned. cp reflinks by default (FICLONE, then copy_file_range), and with
+        # zfs_bclone_enabled=1 ZFS clones across datasets: the copy gets the source's 64K blocks whatever this dataset's
+        # recordsize. Seen here on 2026-11-15: stat %o 65536 on the copy, bcloneused 26.8G, pool alloc unchanged.
+        # Not ansible.builtin.copy either: with remote_src it hashes the source (sha1 and md5) on every run before it
+        # looks at the destination. Into .partial first, so an interrupted copy is never bound.
+        - name: Copy the table onto the dataset
+          ansible.builtin.shell:
+            cmd: set -o pipefail && cat -- {{ ab_source }} | cat > {{ ab_copy }}.partial
+            executable: /bin/bash
+            creates: "{{ ab_copy }}"
+
+        - name: Move the finished copy into place
+          ansible.builtin.command:
+            cmd: mv -- {{ ab_copy }}.partial {{ ab_copy }}
+            creates: "{{ ab_copy }}"
+
+        - name: Stat the finished copy
+          ansible.builtin.stat:
+            path: "{{ ab_copy }}"
+            get_checksum: false
+          register: ab_copy_done
+
+        # A clone, or a copy written before the recordsize was set, keeps other blocks: then this arm measures nothing.
+        - name: Assert the copy is written in the arm's records
+          ansible.builtin.assert:
+            that:
+              - ab_copy_done.stat.size == ab_source_stat.stat.size
+              - ab_copy_done.stat.block_size == (strata_ngram_arm | replace('K', '') | int) * 1024
+            fail_msg: >-
+              {{ ab_copy }} is {{ ab_copy_done.stat.size }} bytes in {{ ab_copy_done.stat.block_size }}-byte blocks; expected
+              {{ ab_source_stat.stat.size }} bytes in {{ strata_ngram_arm }} records. Run -e strata_ngram_arm=64K to remove it.
+            quiet: true
+
+        - name: Write the compose override
+          ansible.builtin.copy:
+            dest: "{{ ab_override }}"
+            mode: "0644"
+            content: |
+              # Written by playbook-media-01-strata-ngram-recordsize-ab.yaml (a B arm); its 64K arm deletes it.
+              services:
+                strata:
+                  volumes:
+                    - {{ ab_copy }}:/data/{{ ab_table }}:ro
+
+        - name: Recreate Strata with the copy bound over the table
+          become: false
+          ansible.builtin.command:
+            cmd: "{{ ab_compose }} --file {{ ab_override }} up --detach"
+          register: ab_up
+          changed_when: ab_up.stderr_lines | select('match', ' Container.*') | reject('match', '.*(Running).*') is any

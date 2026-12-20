@@ -1,0 +1,133 @@
+---
+# Scenario: a clean comparison with a fence. The real playbook runs fn, then ib, for one round. It must exit 0, with
+# both runs VALID, their 10 files fetched, the override gone and production restored, and no `systemctl revert` anywhere.
+# fn runs first, so that ib's gate depends on fn's fence being cleared after fn's bench. The stub's call log, reduced to
+# recreates, fence calls and benches, must read
+#   up fence fence fence bench-fna clear clear clear up bench-iba up
+# fna's recreate, the fence on the three other containers, fna's bench, the fence cleared, iba's recreate and bench with
+# no fence call, and the restore's up. Strata's own scope is never touched, and nothing is fenced at the end.
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-clean.yml
+- name: Seed (clean)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Empty the stub's call log
+      ansible.builtin.copy:
+        dest: /var/lib/stub/calls.log
+        content: ""
+        mode: "0644"
+
+- name: Run (clean)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/clean"
+    real_arms: [fn, ib]
+    real_rounds: a
+    clean_labels: "{{ real_arms | map('regex_replace', '$', 'a') | list }}"
+
+  tasks:
+    - name: Start from an empty output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: absent
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Run the real playbook
+      ansible.builtin.include_tasks: run-real.yml
+
+    - name: Stat the fetched files
+      ansible.builtin.stat:
+        path: "{{ real_out }}/{{ item }}"
+      loop: "{{ clean_labels | product(['.log', '.cpu.samples', '.gpu.samples', '.gpuq.samples', '.threads.samples']) | map('join', '') | list }}"
+      register: clean_fetched
+
+    - name: Assert the run
+      vars:
+        fna_log: "{{ lookup('ansible.builtin.file', real_out ~ '/fna.log') }}"
+        iba_log: "{{ lookup('ansible.builtin.file', real_out ~ '/iba.log') }}"
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - "real.stdout is search('Runs, in order: ' ~ (clean_labels | join(' ')))"
+          - "real.stdout_lines | select('search', '\\): == verdict: VALID') | list | length == clean_labels | length"
+          - "real.stdout is search('fna \\(.*\\): == verdict: VALID \\|.* fence: 13-23, ')"
+          - "real.stdout is search('iba \\(.*\\): == verdict: VALID \\|.* fence: none, ')"
+          - "real.stdout is search('Production restored: the state matches the first read')"
+          - "clean_fetched.results | map(attribute='stat.exists') | select | list | length == 10"
+          - "fna_log is search('(?m)^== verdict: VALID$')"
+          - "fna_log is search('(?m)^fence: 13-23, the EffectiveCPUs of all 3 other containers; Strata.s scope unfenced$')"
+          - "iba_log is search('(?m)^fence: none, AllowedCPUs unset on all 4 containers$')"
+          # The CPU sampler records every vCPU's line, not only the total.
+          - "lookup('ansible.builtin.file', real_out ~ '/fna.cpu.samples') is search('(?m)^cpu0 ')"
+          # The thread sampler names the containers, and sees the stub bench's busy thread: 1 s or more of CPU ticks.
+          - "lookup('ansible.builtin.file', real_out ~ '/fna.threads.samples') is search('(?m)^c a1a1a1a1a1a1 strata$')"
+          - "lookup('ansible.builtin.file', real_out ~ '/fna.threads.samples') is search('(?m)^t [0-9]+ [0-9]+ [1-9][0-9][0-9] ')"
+        fail_msg: "{{ real.stdout_lines[-40:] }}"
+        success_msg: "rc 0, {{ clean_labels | join(' and ') }} VALID with their fence lines, 10 files fetched, production restored"
+
+- name: Check the stand-in after (clean)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/state.json
+      register: clean_state
+
+    - name: Read the stub's call log
+      ansible.builtin.slurp:
+        src: /var/lib/stub/calls.log
+      register: clean_calls
+
+    - name: Stat the compose override
+      ansible.builtin.stat:
+        path: /opt/docker-compose/strata-decode-profile.override.yaml
+      register: clean_override
+
+    - name: Assert the stand-in is back to production
+      vars:
+        st: "{{ clean_state.content | b64decode | from_json }}"
+        calls: "{{ (clean_calls.content | b64decode).splitlines() }}"
+        ups: "{{ calls | select('search', ' docker compose .* up --detach') | list }}"
+        sets: "{{ calls | select('search', ' systemctl set-property ') | list }}"
+        # Here, not in `that`: in ansible-core 2.21 a conditional reads the replacement's \1 as the character \x01, and
+        # a template reads it as a group reference.
+        set_ids: "{{ sets | map('regex_replace', '^.* docker-([0-9a-f]{64})\\.scope .*$', '\\1') | unique | sort }}"
+        others: "{{ st.containers | rejectattr('name', 'eq', 'strata') | map(attribute='id') | sort }}"
+        # The calls that change Strata or the fence, in order, one word each.
+        trace: >-
+          {{ calls
+             | map('regex_replace', '^\S+ docker compose .* up --detach( --force-recreate)?$', 'up')
+             | map('regex_replace', '^\S+ systemctl set-property --runtime docker-[0-9a-f]{64}\.scope AllowedCPUs=13-23$', 'fence')
+             | map('regex_replace', '^\S+ systemctl set-property --runtime docker-[0-9a-f]{64}\.scope AllowedCPUs=$', 'clear')
+             | map('regex_replace', '^\S+ docker exec strata sh -c .*--out /data/bench-([a-z0-9]+) .*$', 'bench-\1')
+             | select('match', '^(up|fence|clear|bench-[a-z0-9]+)$') | join(' ') }}
+      ansible.builtin.assert:
+        that:
+          - not clean_override.stat.exists
+          - st.env == {}
+          - st.image == st.production_image
+          - st.allowed == {}
+          - trace == 'up fence fence fence bench-fna clear clear clear up bench-iba up'
+          - sets | length == 6
+          - set_ids == others
+          - ups | select('search', '--force-recreate$') | list | length == 2
+          - "ups[-1] is not search('override')"
+          - ups[-1] is not search('--force-recreate')
+          - calls | select('search', ' systemctl revert') | list | length == 0
+        fail_msg: "env {{ st.env }}, image {{ st.image }}, allowed {{ st.allowed }}, trace '{{ trace }}', sets {{ sets }}"
+        success_msg: >-
+          override gone, env and image as production, nothing fenced; trace '{{ trace }}'; the fence calls only on the
+          three other containers

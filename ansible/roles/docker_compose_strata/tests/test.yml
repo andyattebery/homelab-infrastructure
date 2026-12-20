@@ -1,0 +1,232 @@
+---
+# Exercises docker_compose_strata against a throwaway directory: the whole role, on localhost. It pulls nothing, starts
+# nothing and contacts no host. It needs a running Docker daemon, because the role asks it for a container to restart
+# (docker_compose's restart_container.yaml).
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose_strata/tests/inventory \
+#       roles/docker_compose_strata/tests/test.yml
+#
+# What it is for: the role and strata-model meet in files. The role writes the names strata-model reads
+# (strata-models.conf) and the window of a model that has none of its own (defaults.env), and the compose file must let
+# strata-model's choice (strata-model.env) win over that. test_strata_model.py covers the script's own half.
+- name: Test docker_compose_strata
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # group_vars/all is not loaded under `-i <file>`, and these four are what docker_compose writes into every .env.
+    # Literals: no vault, no real domain.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    # Play vars, which outrank role defaults. Each turns off a docker_compose step that needs root, a docker group, a
+    # registry or the model itself, as in docker_compose_wyoming_faster_whisper's test.
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_copy_scripts: false
+    docker_compose_should_pull: false
+    docker_compose_should_run_up: false
+
+    strata_api_key: NotARealKey0123456789
+    strata_context: 128k
+    strata_model_script_path: "{{ _tmp.path }}/strata-model"
+
+    # Two directories, as on a host that keeps its data elsewhere, so that a file written to the wrong one is missed.
+    _compose_dir: "{{ _tmp.path }}/compose"
+    _data_dir: "{{ _tmp.path }}/data"
+    _config: >-
+      docker compose --file {{ _compose_dir }}/docker-compose-strata.yaml --env-file {{ _compose_dir }}/.env
+      config --format json
+    _names:
+      qwen3.8: "--preset docker --family qwen IQ3_S"
+      qwen4: "--family qwen4-35b-a3b --context 1048576 --drafting mtp UD-Q4_K_XL"
+
+  tasks:
+    # Up front, so a stopped daemon reads as that rather than as a failure inside the role.
+    - name: Check the Docker daemon answers
+      ansible.builtin.command:
+        cmd: docker info
+      changed_when: false
+
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: strata-tests
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        # ---------- 1. deploy, over a .env an earlier version of the role left behind ----------
+        - name: Create the compose directory
+          ansible.builtin.file:
+            path: "{{ _compose_dir }}"
+            state: directory
+            mode: "0755"
+
+        - name: Leave an old .env there
+          ansible.builtin.copy:
+            dest: "{{ _compose_dir }}/.env"
+            content: |
+              SOME_OTHER_ROLE=keep
+              STRATA_CONTEXT=64k
+              STRATA_FAMILY=old
+              STRATA_MODEL=old
+            mode: "0600"
+
+        - name: Deploy with two names
+          ansible.builtin.include_role:
+            name: docker_compose_strata
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+            strata_models: "{{ _names }}"
+
+        - name: The old variables are gone from the .env, and nothing else is
+          vars:
+            _env: "{{ lookup('ansible.builtin.file', _compose_dir ~ '/.env').splitlines() }}"
+          ansible.builtin.assert:
+            that:
+              - _env | select('match', 'STRATA_(CONTEXT|FAMILY|MODEL)=') | length == 0
+              - "'SOME_OTHER_ROLE=keep' in _env"
+              - "'STRATA_API_KEY=NotARealKey0123456789' in _env"
+            success_msg: "{{ _env | length }} lines"
+
+        # ---------- 2. the names ----------
+        - name: The names are in strata-models.conf, under a comment
+          vars:
+            _lines: "{{ lookup('ansible.builtin.file', _compose_dir ~ '/strata-models.conf').splitlines() }}"
+          ansible.builtin.assert:
+            that:
+              - _lines | length == 3
+              - _lines[0] is match('#')
+              - _lines[1] == 'qwen3.8 --preset docker --family qwen IQ3_S'
+              - _lines[2] == 'qwen4 --family qwen4-35b-a3b --context 1048576 --drafting mtp UD-Q4_K_XL'
+            fail_msg: "{{ _lines }}"
+            success_msg: "{{ _lines }}"
+
+        - name: Stat the script
+          ansible.builtin.stat:
+            path: "{{ strata_model_script_path }}"
+          register: _script
+
+        - name: The script is installed and executable
+          ansible.builtin.assert:
+            that:
+              - _script.stat.exists
+              - _script.stat.mode == '0755'
+
+        # The two halves together: the installed script, reading the file the role wrote. With no arguments it only
+        # reads.
+        - name: Run the installed script with no arguments
+          ansible.builtin.command:
+            cmd: "{{ strata_model_script_path }}"
+          environment:
+            DOCKER_COMPOSE_DIR: "{{ _compose_dir }}"
+          register: _listing
+          changed_when: false
+
+        - name: The script lists the names the role wrote
+          ansible.builtin.assert:
+            that:
+              - "'Models by name:' in _listing.stdout_lines"
+              - "'  qwen3.8 --preset docker --family qwen IQ3_S' in _listing.stdout_lines"
+              - "'  qwen4 --family qwen4-35b-a3b --context 1048576 --drafting mtp UD-Q4_K_XL' in _listing.stdout_lines"
+            fail_msg: "{{ _listing.stdout_lines }}"
+
+        # ---------- 3. what the container gets, with no choice made ----------
+        - name: Render the stack without a choice
+          ansible.builtin.command:
+            cmd: "{{ _config }}"
+          register: _bare
+          changed_when: false
+
+        - name: Without a choice, the role's window and no model
+          vars:
+            _environment: "{{ (_bare.stdout | from_json).services.strata.environment }}"
+          ansible.builtin.assert:
+            that:
+              - _environment.CONTEXT == '128k'
+              - _environment.STRATA_UPDATE_FEED == '/nonexistent'
+              - _environment.keys() | intersect(['FAMILY', 'MODEL', 'MODEL_PATH', 'PRESET', 'DRAFTING']) | length == 0
+            fail_msg: "{{ _environment | to_json }}"
+
+        # ---------- 4. and with one ----------
+        - name: Choose a model, as strata-model writes it
+          ansible.builtin.copy:
+            dest: "{{ _compose_dir }}/strata-model.env"
+            content: |
+              MODEL_PATH=/models/mine
+              FAMILY=qwen4-35b-a3b
+              MODEL=UD-Q4_K_XL
+              PRESET=qwen4-35b-a3b-ud-q4_k_xl
+              CONTEXT=1048576
+              DRAFTING=mtp
+            mode: "0644"
+
+        - name: Render the stack with that choice
+          ansible.builtin.command:
+            cmd: "{{ _config }}"
+          register: _chosen
+          changed_when: false
+
+        - name: The choice reaches the container, its window included
+          vars:
+            _environment: "{{ (_chosen.stdout | from_json).services.strata.environment }}"
+          ansible.builtin.assert:
+            that:
+              - _environment.MODEL_PATH == '/models/mine'
+              - _environment.FAMILY == 'qwen4-35b-a3b'
+              - _environment.MODEL == 'UD-Q4_K_XL'
+              - _environment.PRESET == 'qwen4-35b-a3b-ud-q4_k_xl'
+              - _environment.CONTEXT == '1048576'
+              - _environment.DRAFTING == 'mtp'
+            fail_msg: "{{ _environment | to_json }}"
+
+        # ---------- 5. no names ----------
+        - name: Deploy again with no names
+          ansible.builtin.include_role:
+            name: docker_compose_strata
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+
+        - name: The names are gone, and the choice is still there
+          vars:
+            _lines: "{{ lookup('ansible.builtin.file', _compose_dir ~ '/strata-models.conf').splitlines() }}"
+            _choice: "{{ lookup('ansible.builtin.file', _compose_dir ~ '/strata-model.env') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines | length == 1
+              - _lines[0] is match('#')
+              - "'MODEL=UD-Q4_K_XL' in _choice"
+            fail_msg: "{{ _lines }} {{ _choice }}"
+
+        # ---------- 6. what the role refuses ----------
+        - name: Try each bad strata_models
+          ansible.builtin.include_tasks:
+            file: refused.yml
+          loop:
+            - what: a name with a space
+              models: {"qwen 4": "UD-Q4_K_XL"}
+            - what: an argument with a semicolon
+              models: {"qwen4": "UD-Q4_K_XL; reboot"}
+            - what: a name with no arguments
+              models: {"qwen4": ""}
+            - what: a list
+              models: ["qwen4"]
+          loop_control:
+            loop_var: _case
+            label: "{{ _case.what }}"
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

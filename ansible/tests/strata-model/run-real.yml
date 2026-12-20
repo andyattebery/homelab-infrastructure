@@ -1,0 +1,104 @@
+---
+# Included by the verify playbooks, on localhost. Runs the REAL playbook-media-01-strata-model.yaml against the stand-in, as a
+# command: the same entry point as on media-01, with run.sh's environment. Takes:
+#   real_name    a name for this run, for its saved output (out/<real_name>.log)
+#   real_vars    its extra vars, as a dict
+#   real_faults  what goes wrong meanwhile, as a dict (stubs/docker). Absent: nothing.
+# With STRATA_MODEL_PLAYBOOK in the environment, it runs that file instead: a copy broken on purpose, to see a scenario fail.
+# It never fails on the run's own result. It sets, for the verify playbook's asserts:
+#   real         the run (rc, stdout)
+#   real_trace   what it did to Strata, in order: plan, up, restart, bench-<label>, logs. Looks are left out.
+#   real_stops   the tasks that failed, in order
+#   real_choice  strata-model.env's lines, without comments, or none
+#   real_owner   that file's owner, or none
+# It asserts one thing itself, for every run: the API key's first 10 characters, which Strata's log shows, aren't printed.
+- name: "Set what goes wrong ({{ real_name }})"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.copy:
+    dest: /var/lib/stub/faults.json
+    content: "{{ real_faults | default({}) | to_json }}"
+    mode: "0644"
+
+- name: "Empty the stub's call log ({{ real_name }})"
+  delegate_to: media-01
+  become: true
+  ansible.builtin.copy:
+    dest: /var/lib/stub/calls.log
+    content: ""
+    mode: "0644"
+
+- name: "Run the real playbook ({{ real_name }})"
+  ansible.builtin.command:
+    argv:
+      - .venv/bin/ansible-playbook
+      - -i
+      - tests/strata-model/inventory.ini
+      - "{{ lookup('ansible.builtin.env', 'STRATA_MODEL_PLAYBOOK') | default('playbook-media-01-strata-model.yaml', true) }}"
+      - -e
+      - "{{ {'switch_poll': 1, 'switch_looks': 5} | combine(real_vars) | to_json }}"
+    chdir: "{{ (playbook_dir ~ '/../..') | realpath }}"
+  register: real
+  failed_when: false
+  changed_when: true
+
+- name: "Create the output directory ({{ real_name }})"
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/out"
+    state: directory
+    mode: "0755"
+
+- name: "Save its output ({{ real_name }})"
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/out/{{ real_name }}.log"
+    content: "{{ real.stdout }}\n{{ real.stderr }}\n"
+    mode: "0644"
+
+- name: "Read the stub's call log ({{ real_name }})"
+  delegate_to: media-01
+  ansible.builtin.slurp:
+    src: /var/lib/stub/calls.log
+  register: real_calls
+
+- name: "Look for a choice ({{ real_name }})"
+  delegate_to: media-01
+  ansible.builtin.stat:
+    path: /opt/docker-compose/strata-model.env
+  register: real_env
+
+- name: "Read it ({{ real_name }})"
+  when: real_env.stat.exists
+  delegate_to: media-01
+  ansible.builtin.slurp:
+    src: /opt/docker-compose/strata-model.env
+  register: real_env_file
+
+- name: "Work out what it did ({{ real_name }})"
+  vars:
+    lines: "{{ (real_calls.content | b64decode).splitlines() }}"
+  ansible.builtin.set_fact:
+    real_trace: >-
+      {{ lines | map('regex_replace', '^docker exec strata strata launch --plan .*$', 'plan')
+         | map('regex_replace', '^docker compose .* up --detach --force-recreate strata$', 'up')
+         | map('regex_replace', '^docker restart strata$', 'restart')
+         | map('regex_replace', '^docker exec strata sh -c .*--out /data/(bench-[a-z0-9-]+) .*$', '\1')
+         | map('regex_replace', '^docker logs .*$', 'logs')
+         | select('match', '^(plan|up|restart|logs|bench-[a-z0-9-]+)$') | join(' ') }}
+    # A task's name, for each time a fatal: or failed: line follows its header before the next one does.
+    real_stops: >-
+      {{ real.stdout | regex_findall('TASK \[([^\]]+)\][^\n]*\n(?:(?!TASK \[)[^\n]*\n)*?(?:fatal|failed): ') }}
+    real_choice: >-
+      {{ (real_env_file.content | b64decode).splitlines() | reject('match', '#') | list if real_env.stat.exists else [] }}
+    real_owner: "{{ real_env.stat.pw_name if real_env.stat.exists else 'none' }}"
+
+- name: "Show what it did ({{ real_name }})"
+  ansible.builtin.debug:
+    msg: "exit {{ real.rc }}; did: {{ real_trace or 'nothing' }}; failed: {{ real_stops | join(', ') or 'nothing' }}; choice: {{ real_choice | join(' ') or 'none' }}"
+
+- name: "The API key's first 10 characters aren't in its output ({{ real_name }})"
+  ansible.builtin.assert:
+    that:
+      - real.stdout | length > 0
+      - "'harness-fa' not in real.stdout"
+      - "'harness-fa' not in real.stderr"
+    quiet: true

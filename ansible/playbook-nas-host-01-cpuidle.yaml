@@ -1,0 +1,51 @@
+---
+# A runtime switch for one CPU idle state on nas-host-01, for a timed test (tasks/2026-12-08-strata-speed.md): the cpuidle
+# state with this name is disabled, or enabled again, on every CPU through sysfs. The kernel's documentation
+# (Documentation/admin-guide/pm/cpuidle.rst, v7.0): with `disable` at 1 "the governor will never select it for this
+# particular CPU", and "it must be disabled for all of them in order to never be asked for by any of them".
+# Nothing persists: a reboot enables every state again. A disabled state costs idle power and saves wake-up time.
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-nas-host-01-cpuidle.yaml -e cpuidle_state=C2 -e '{"cpuidle_disable": true}'
+#   .venv/bin/ansible-playbook playbook-nas-host-01-cpuidle.yaml -e cpuidle_state=C2 -e '{"cpuidle_disable": false}'
+# cpuidle_disable is a JSON boolean, so it is a boolean. The state's name is one of
+# /sys/devices/system/cpu/cpu0/cpuidle/state*/name (POLL, C1, C2 on this host, 2026-12-08). It prints how many CPUs have the
+# state and how many it changed; a name no CPU has fails without changing anything.
+- name: CPU idle state switch
+  hosts: nas-host-01
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Assert the switch
+      ansible.builtin.assert:
+        that:
+          - cpuidle_state | default('') is match('^[A-Z][A-Z0-9]*$')
+          - cpuidle_disable is defined and cpuidle_disable is boolean
+        fail_msg: >-
+          Pass -e cpuidle_state=C2 (a name from /sys/devices/system/cpu/cpu0/cpuidle/state*/name) and cpuidle_disable as a
+          JSON boolean.
+        quiet: true
+
+    - name: Set the idle state on every CPU
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          want={{ '1' if cpuidle_disable else '0' }}
+          n=0
+          changed=0
+          for s in /sys/devices/system/cpu/cpu[0-9]*/cpuidle/state[0-9]*; do
+            [ "$(cat "$s/name")" = {{ cpuidle_state | quote }} ] || continue
+            n=$((n + 1))
+            if [ "$(cat "$s/disable")" != "$want" ]; then
+              echo "$want" > "$s/disable"
+              changed=$((changed + 1))
+            fi
+          done
+          [ "$n" -gt 0 ] || { echo "no idle state named {{ cpuidle_state }}"; exit 1; }
+          echo "cpus $n changed $changed disable $want"
+      register: cpuidle_set
+      changed_when: cpuidle_set.stdout is not search('changed 0 ')
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ cpuidle_set.stdout }}"

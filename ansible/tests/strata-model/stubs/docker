@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Stand-in for the docker CLI on media-01, for tests/strata-model/.
+
+It answers exactly the calls that strata-model and playbook-media-01-strata-model.yaml make, for one container, strata. Any
+other call exits 1, so a call it doesn't know fails loudly. Every call is appended to /var/lib/stub/calls.log.
+
+  inspect --format F strata                strata-model's state line. After a start, the first look finds it loading.
+  exec strata strata launch --plan ...     Strata's check of a choice.
+  exec strata .../python3 -c CODE          runs CODE, the script's own, against a server that wants the API key.
+  exec strata sh -c "taskset -c 13-23 strata bench run ... --out /data/bench-L > /data/bench-L.log 2>&1"
+                                           a benchmark, exit 0 when complete and 6 when not. A second one on the same engine
+                                           start isn't: the real one finds its prompts in the conversation cache.
+  compose --file F --env-file E up --detach --force-recreate strata
+                                           starts the model strata-model.env names, Flash-Next without that file.
+  restart strata                           starts the same model again.
+  logs --tail 200 strata                   the container's log. Like the real one, it shows the API key's first 10 characters.
+
+/var/lib/stub/faults.json sets what goes wrong. Each is a list of models, qwen4 or qwen3.8:
+  refuse     Strata's check refuses it.
+  empty_key  the file Strata keeps its key in is empty, as it is for a moment after every start.
+  crash      it keeps dying, from its next start on. A check that runs meanwhile dies with it: exit 137.
+  no_draft   its engine starts without its draft layer.
+  no_room    the same, and the engine's log says the card is too full for it.
+  no_alias   Strata doesn't answer to "strata" while it serves it.
+  bench      its benchmark ends incomplete.
+  bench_crash  its engine dies during the benchmark. Strata starts it again, one request fails, and the benchmark is complete.
+  unhealthy  it never finishes loading. Unlike the others, this is read at every look.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+# Docker's daemon acts as root, whoever asks.
+if os.geteuid() != 0:
+    os.execvp("sudo", ["sudo", "-n", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+
+STUB = "/var/lib/stub"
+DATA = "/mnt/data/strata"
+COMPOSE_DIR = "/opt/docker-compose"
+STATE_FORMAT = "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}"
+UP = ["compose", "--file", f"{COMPOSE_DIR}/docker-compose-strata.yaml", "--env-file", f"{COMPOSE_DIR}/.env",
+      "up", "--detach", "--force-recreate", "strata"]
+KEY = "harness-fake-key-0123456789"
+KEY_FILE = "/data/state/api-key"
+# The engine lines are from real engine logs: media-01's of 2026-12-09, and another A4000's (Strata issue 8710).
+MODELS = {
+    "qwen3.8": {
+        "id": "qwen3.8-flash-next-iq3_s",
+        "draft": "strata dflash2: 106299-token draft head (212.9 MiB), drafter 625 MiB of VRAM (Q4_0 weights)",
+        "cache": "strata generate: expert cache 4456 slots, 8.50 GiB of VRAM; policy is",
+    },
+    "qwen4": {
+        "id": "qwen4-35b-a3b-ud-q4_k_xl",
+        "draft": "strata mtp: draft layer loaded (native Q8_0/Q8_0), 928 MiB of VRAM (experts 816, dense 66), files read in "
+                 "2.56 s (344 MiB/s)",
+        "cache": "strata generate: expert cache 4983 slots, 9.69 GiB of VRAM; policy is",
+    },
+}
+
+
+def read_json(name, default):
+    path = f"{STUB}/{name}"
+    if not os.path.exists(path):
+        return default
+    with open(path) as f:
+        return json.load(f)
+
+
+FAULTS = read_json("faults.json", {})
+
+
+def fault(name, model):
+    return model in FAULTS.get(name, [])
+
+
+def unsupported(argv):
+    print(f"stub docker: unsupported call: docker {shlex.join(argv)}", file=sys.stderr)
+    sys.exit(1)
+
+
+def choice():
+    """(model, preset) from strata-model.env, as the real service reads it."""
+    path = f"{COMPOSE_DIR}/strata-model.env"
+    if not os.path.exists(path):
+        return "qwen3.8", "docker"
+    with open(path) as f:
+        env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+    for model, want in (("qwen4", ("qwen4-35b-a3b", "UD-Q4_K_XL")), ("qwen3.8", ("qwen", "IQ3_S"))):
+        if (env.get("FAMILY"), env.get("MODEL")) == want:
+            return model, env["PRESET"]
+    print(f"stub docker: no such model: {env}", file=sys.stderr)
+    sys.exit(1)
+
+
+def start(state):
+    """A new engine."""
+    model, preset = choice()
+    state.update(model=model, preset=preset, loading=1, restarts=0, benched=False, crashing=fault("crash", model))
+    if state["crashing"]:
+        return
+    launch = f"{DATA}/state/strata/launch"
+    os.makedirs(launch, mode=0o700, exist_ok=True)
+    lines = [f"[strata] {time.strftime('%Y-%m-%d %H:%M:%S')} engine started: /opt/strata/strata --serve --model {model}"]
+    if fault("no_room", model):
+        lines.append("strata generate: short of GPU memory: 1.40 GiB is free, and the draft layer (0.90 GiB), the head (0.39 GiB) and "
+                     "a working cache need about 2.21 GiB: this start runs without the draft layer (decode is slower; "
+                     "STRATA_MTP_KEEP=1 keeps it)")
+    elif not fault("no_draft", model):
+        lines.append(MODELS[model]["draft"])
+    lines.append(MODELS[model]["cache"])
+    with open(f"{launch}/{preset}.engine.log", "a") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def inspect(argv, state):
+    if argv != ["inspect", "--format", STATE_FORMAT, "strata"]:
+        unsupported(argv)
+    if state["crashing"]:
+        print(f"running starting {state['restarts']}")
+        state["restarts"] += 1
+    elif state["loading"] or fault("unhealthy", state["model"]):
+        print("running starting 0")
+        state["loading"] = 0
+    else:
+        print("running healthy 0")
+
+
+def bench(label, state):
+    out = f"{DATA}/bench-{label}"
+    os.makedirs(out, mode=0o700)
+    bad = state["benched"] or fault("bench", state["model"])
+    with open(f"{STUB}/fixtures/report-{state['model']}.md") as f:
+        report = f.read()
+    if fault("bench_crash", state["model"]):
+        report = report.replace("- No request failed.", "- sanity-R1 failed: server_error (the engine stopped unexpectedly (process "
+                                "exited; status unavailable))").replace("**10 of 12**", "**9 of 12**")
+    with open(f"{out}/README.md", "w") as f:
+        f.write(report.replace("**Status: complete.**", "**Status: nonconforming.**") if bad else report)
+    with open(f"{out}.log", "w") as f:
+        f.write(f"stub bench, with {KEY} in its log\n")
+    state["benched"] = True
+    return 6 if bad else 0
+
+
+def served(code, state):
+    """Runs the script's own Python as Strata's container would: the key in API_KEY, and in the file the entrypoint keeps."""
+    model = MODELS[state["model"]]["id"]
+    data = [{"id": model}] + ([] if fault("no_alias", state["model"]) else [{"id": "strata", "alias_of": model}])
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            good = self.path == "/v1/models" and self.headers["Authorization"] == f"Bearer {KEY}"
+            self.send_response(200 if good else 401)
+            self.end_headers()
+            self.wfile.write(json.dumps({"data": data} if good else {}).encode())
+
+        def log_message(self, *args):
+            pass
+
+    with open(f"{KEY_FILE}", "w") as f:
+        f.write("" if fault("empty_key", state["model"]) else KEY + "\n")
+    with HTTPServer(("127.0.0.1", 8080), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return subprocess.run([sys.executable, "-c", code], env={**os.environ, "API_KEY": KEY}).returncode
+
+
+def execute(argv, state):
+    command = argv[2:]
+    if command[:3] == ["strata", "launch", "--plan"]:
+        if state["crashing"]:
+            return 137
+        if fault("refuse", "qwen4" if "qwen4-35b-a3b" in command else "qwen3.8"):
+            print("strata: this is the stub refusing a choice", file=sys.stderr)
+            return 2
+        print("Plan for 'stub':\n  tuning    skip    access this computer, port 8080    API key on\nNothing was changed.")
+        return 0
+    if command[:2] == ["/opt/strata/terminal/python/bin/python3", "-c"]:
+        return 1 if state["crashing"] else served(command[2], state)
+    m = re.fullmatch(r"taskset -c 13-23 strata bench run --url http://127\.0\.0\.1:8080 --out /data/bench-([a-z0-9-]+)"
+                     r" > /data/bench-\1\.log 2>&1", command[2]) if command[:2] == ["sh", "-c"] and len(command) == 3 else None
+    if not m:
+        unsupported(argv)
+    return bench(m.group(1), state)
+
+
+def logs(state):
+    print(f"Starting Strata: {state['model']} (preset '{state['preset']}').")
+    if state["crashing"]:
+        sys.stdout.flush()
+        print("    the engine's last lines\nstrata: The engine stopped before the model was loaded.\n"
+              "[X] strata launch stopped with code 6 (the lines above say why). The container ends.", file=sys.stderr)
+    else:
+        print(f"Strata is serving.\n  API key        {KEY[:10]}...   (show it: strata launch --show-key)")
+
+
+def main():
+    argv = sys.argv[1:]
+    with open(f"{STUB}/calls.log", "a") as f:
+        f.write(f"docker {shlex.join(argv)}\n")
+    state = read_json("state.json", None)
+    if state is None:
+        state = {}
+        start(state)
+        state["loading"] = 0
+    rc = 0
+    if argv[:1] == ["inspect"]:
+        inspect(argv, state)
+    elif argv[:2] == ["exec", "strata"]:
+        rc = execute(argv, state)
+    elif argv == UP:
+        start(state)
+        print(" Container strata  Recreated\n Container strata  Started", file=sys.stderr)
+    elif argv == ["restart", "strata"]:
+        start(state)
+        print("strata")
+    elif argv == ["logs", "--tail", "200", "strata"]:
+        logs(state)
+    else:
+        unsupported(argv)
+    with open(f"{STUB}/state.json.tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(f"{STUB}/state.json.tmp", f"{STUB}/state.json")
+    sys.exit(rc)
+
+
+main()

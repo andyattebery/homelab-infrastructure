@@ -1,0 +1,240 @@
+---
+# Scenario: failures after the switch began. Whatever the cause, Strata must end on Flash-Next and the play must fail, saying
+# why. If nothing was switched, because Strata refused the model or was on it already, it must be left alone. Then Flash-Next
+# can't come back either, which must be said and nothing else tried. Last, the way out of that: the playbook again, for qwen3.8.
+#
+#   cd ansible
+#   tests/strata-model/run.sh setup.yml verify-fail.yml
+- name: Failures
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    flash_next: ['FAMILY=qwen', 'MODEL=IQ3_S', 'PRESET=docker', 'CONTEXT=256k']
+    qwen4: ['FAMILY=qwen4-35b-a3b', 'MODEL=UD-Q4_K_XL', 'PRESET=qwen4-35b-a3b-ud-q4_k_xl', 'CONTEXT=1048576', 'DRAFTING=mtp']
+
+  tasks:
+    - name: Strata's check refuses Qwen4
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-refused
+        real_vars: {strata_model: qwen4, strata_bench_label: refused}
+        real_faults: {refuse: [qwen4]}
+
+    - name: Nothing changed, so there was nothing to go back from
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Switch the model', 'Stop']
+          - real_trace == 'plan logs'
+          - real_choice == []
+          - "'this is the stub refusing a choice' in real.stdout"
+          - "'Strata was left as it is.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    # It keeps dying, and Strata's check of Flash-Next dies with it, which must not stop the way back.
+    - name: Qwen4 doesn't start
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-start
+        real_vars: {strata_model: qwen4, strata_bench_label: start}
+        real_faults: {crash: [qwen4]}
+
+    - name: Strata is back on Flash-Next, and its error was printed
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Switch the model', 'Stop']
+          - real_trace == 'plan up logs plan up'
+          - real_choice == flash_next
+          - "'strata: The engine stopped before the model was loaded.' in real.stdout"
+          - "'[X] strata launch stopped with code 6' in real.stdout"
+          - "'Strata is back on qwen3.8.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    - name: Qwen4 starts without its draft layer
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-draft
+        real_vars: {strata_model: qwen4, strata_bench_label: draft}
+        real_faults: {no_draft: [qwen4]}
+
+    - name: It wasn't benchmarked, and Strata is back on Flash-Next
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Assert the draft layer loaded', 'Stop']
+          - real_trace == 'plan up logs plan up'
+          - real_choice == flash_next
+          - "'qwen4 started without its draft layer' in real.stdout"
+          - "'run this again' in real.stdout"
+          - "'Strata is back on qwen3.8.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    - name: Qwen4 starts without its draft layer, because the card is too full for it
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-room
+        real_vars: {strata_model: qwen4, strata_bench_label: room}
+        real_faults: {no_room: [qwen4]}
+
+    - name: It says that, and doesn't say to run it again
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Assert the draft layer loaded', 'Stop']
+          - real_choice == flash_next
+          - "'short of GPU memory: 1.40 GiB is free' in real.stdout"
+          - "'run this again' not in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    # The same start, with no benchmark to mislead: that is only a switch, and it counts.
+    - name: Qwen4 starts without its draft layer, and no benchmark is asked for
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-draft-unbenched
+        real_vars: {strata_model: qwen4}
+        real_faults: {no_draft: [qwen4]}
+
+    - name: It is switched to
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_trace == 'plan up'
+        fail_msg: "{{ real.stdout_lines[-30:] }}"
+
+    # An earlier start of the same model did have the layer, and the log still says so. Only the last start counts.
+    - name: Qwen4 had its draft layer once, and now starts without it
+      block:
+        - name: Give it the layer again
+          ansible.builtin.include_tasks: run-real.yml
+          vars:
+            real_name: fail-draft-had-it
+            real_vars: {strata_model: qwen4, strata_bench_label: had-it}
+
+        - name: Take it away
+          ansible.builtin.include_tasks: run-real.yml
+          vars:
+            real_name: fail-draft-lost-it
+            real_vars: {strata_model: qwen4, strata_bench_label: lost-it}
+            real_faults: {no_draft: [qwen4]}
+
+    - name: The earlier start doesn't count, and Strata stays on Qwen4, where it was before
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Assert the draft layer loaded', 'Stop']
+          - real_trace == 'restart logs'
+          - real_choice == qwen4
+          - "'Strata was left as it is.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    - name: Back to Flash-Next, for the next case
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-reset
+        real_vars: {strata_model: qwen3.8}
+
+    - name: Qwen4's benchmark doesn't finish
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-bench
+        real_vars: {strata_model: qwen4, strata_bench_label: bench}
+        real_faults: {bench: [qwen4]}
+
+    - name: Its report was printed, and Strata is back on Flash-Next
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Assert the benchmark finished', 'Stop']
+          - real_trace == 'plan up bench-bench logs plan up'
+          - real_choice == flash_next
+          - "'**Status: nonconforming.**' in real.stdout"
+          - "'strata bench run exited 6. Its output' in real.stdout"
+          - "'Strata is back on qwen3.8.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    # Strata calls this one complete, and exits 0.
+    - name: Qwen4's engine dies during its benchmark
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-bench-crash
+        real_vars: {strata_model: qwen4, strata_bench_label: crash}
+        real_faults: {bench_crash: [qwen4]}
+
+    - name: The failed request was printed, and Strata is back on Flash-Next
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Assert the benchmark finished', 'Stop']
+          - real_trace == 'plan up bench-crash logs plan up'
+          - real_choice == flash_next
+          - "'- sanity-R1 failed: server_error' in real.stdout"
+          - "'strata bench run exited 0, but a request failed.' in real.stdout"
+          - "'Strata is back on qwen3.8.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    - name: Strata doesn't answer to Hermes's name on Qwen4
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-alias
+        real_vars: {strata_model: qwen4, strata_bench_label: alias}
+        real_faults: {no_alias: [qwen4]}
+
+    - name: It wasn't benchmarked, and Strata is back on Flash-Next
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ["Assert Strata answers to Hermes's name", 'Stop']
+          - real_trace == 'plan up logs plan up'
+          - real_choice == flash_next
+          - "'Strata is back on qwen3.8.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}', choice {{ real_choice }}; {{ real.stdout_lines[-30:] }}"
+
+    - name: Qwen4 doesn't start, and nor does Flash-Next
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-both
+        real_vars: {strata_model: qwen4}
+        real_faults: {crash: [qwen4, qwen3.8]}
+
+    - name: Both were said, and nothing else was tried
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Switch the model', 'Stop']
+          - real_trace == 'plan up logs plan up'
+          - "'Going back to qwen3.8 failed too' in real.stdout"
+          - "'Strata is back on' not in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}'; {{ real.stdout_lines[-30:] }}"
+
+    - name: Flash-Next is asked for while it is still dying, and doesn't start
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-home
+        real_vars: {strata_model: qwen3.8}
+        real_faults: {crash: [qwen3.8]}
+
+    - name: It failed, and nothing else was tried
+      ansible.builtin.assert:
+        that:
+          - real.rc != 0
+          - real_stops == ['Switch the model', 'Stop']
+          - real_trace == 'plan up logs'
+          - "'Strata was left as it is.' in real.stdout"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}'; {{ real.stdout_lines[-30:] }}"
+
+    - name: Flash-Next is asked for while it is still dying, and starts
+      ansible.builtin.include_tasks: run-real.yml
+      vars:
+        real_name: fail-way-out
+        real_vars: {strata_model: qwen3.8}
+
+    - name: Strata is on Flash-Next
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - real_trace == 'plan up'
+          - real_choice == flash_next
+          - "'qwen3.8-flash-next-iq3_s' in (real.stdout | split('TASK [Report what Strata serves]') | last)"
+        fail_msg: "stopped at {{ real_stops }}, did '{{ real_trace }}'; {{ real.stdout_lines[-30:] }}"

@@ -1,0 +1,71 @@
+---
+# One refusal of verify-refuse.yml (refuse_case: name, task, seed_local, seed_remote, and optionally extra and
+# assertion, a regex the output must match). It seeds the condition, runs the real playbook, asserts the refusal and a
+# call log free of state changes, then removes the seed.
+- name: "Start from an empty output directory ({{ refuse_case.name }})"
+  ansible.builtin.file:
+    path: "{{ real_out }}"
+    state: absent
+
+- name: "Create the output directory ({{ refuse_case.name }})"
+  ansible.builtin.file:
+    path: "{{ real_out }}"
+    state: directory
+    mode: "0755"
+
+- name: "Seed a local label file ({{ refuse_case.name }})"
+  when: refuse_case.seed_local
+  ansible.builtin.copy:
+    dest: "{{ real_out }}/iba.log"
+    content: "an earlier run's log\n"
+    mode: "0644"
+
+- name: "Seed the path on the stand-in ({{ refuse_case.name }})"
+  when: refuse_case.seed_remote | length > 0
+  delegate_to: media-01
+  ansible.builtin.copy:
+    dest: "{{ refuse_case.seed_remote }}"
+    content: "seeded by verify-refuse.yml\n"
+    mode: "0644"
+
+- name: "Empty the stub's call log ({{ refuse_case.name }})"
+  delegate_to: media-01
+  ansible.builtin.copy:
+    dest: /var/lib/stub/calls.log
+    content: ""
+    mode: "0644"
+
+- name: "Run the real playbook ({{ refuse_case.name }})"
+  vars:
+    real_extra: "{{ refuse_case.extra | default({}) }}"
+    real_log: "{{ real_out }}-{{ refuse_case.name }}.playbook.log"
+  ansible.builtin.include_tasks: run-real.yml
+
+- name: "Read the stub's call log ({{ refuse_case.name }})"
+  delegate_to: media-01
+  ansible.builtin.slurp:
+    src: /var/lib/stub/calls.log
+  register: refuse_calls
+
+- name: "Assert the refusal ({{ refuse_case.name }})"
+  vars:
+    calls: "{{ (refuse_calls.content | b64decode).splitlines() }}"
+    # The task whose header comes last before the first fatal: or failed: line (a looped assert prints failed:).
+    fatal_task: >-
+      {{ real.stdout | regex_findall('TASK \[([^\]]+)\][^\n]*\n(?:(?!TASK \[)[^\n]*\n)*?(?:fatal|failed): ')
+         | first | default('') }}
+  ansible.builtin.assert:
+    that:
+      - real.rc != 0
+      - fatal_task == refuse_case.task
+      - refuse_case.assertion is not defined or real.stdout is search(refuse_case.assertion)
+      - calls | select('search', ' up --detach| exec strata | set-property ') | list | length == 0
+    fail_msg: "fatal at '{{ fatal_task }}', calls {{ calls }}, tail {{ real.stdout_lines[-20:] }}"
+    success_msg: "refused at '{{ fatal_task }}', no state-changing call ({{ calls | length }} calls in all)"
+
+- name: "Remove the seed on the stand-in ({{ refuse_case.name }})"
+  when: refuse_case.seed_remote | length > 0
+  delegate_to: media-01
+  ansible.builtin.file:
+    path: "{{ refuse_case.seed_remote }}"
+    state: absent

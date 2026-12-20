@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Stand-in for systemctl on media-01, for tests/strata-bench/: the container scopes' CPU fence only.
+
+  set-property --runtime docker-<id>.scope AllowedCPUs=<cpus>
+      Stores the value in /var/lib/stub/state.json ("allowed"). An empty value clears it, as on systemd 259 (checked on
+      a scratch scope, tasks/2026-12-08-strata-speed.md, Task 1). Without --runtime it is refused: the fence must never
+      persist.
+  show docker-<id>.scope -p AllowedCPUs [-p EffectiveCPUs] [--value]
+      EffectiveCPUs is the allowed value, or 0-23 when none is set (media-01 has 24 vCPUs).
+  revert ...
+      Refused, always. On media-01 every container scope carries runc's own runtime drop-ins (DeviceAllow, DevicePolicy,
+      and on one container CPUQuota and MemoryMax), and revert would delete them too.
+
+Every call is appended to /var/lib/stub/calls.log. Anything else exits 1.
+"""
+import json
+import os
+import re
+import shlex
+import sys
+import time
+
+STUB = "/var/lib/stub"
+STATE = f"{STUB}/state.json"
+
+
+def fail(msg):
+    print(f"stub systemctl: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def main():
+    argv = sys.argv[1:]
+    with open(f"{STUB}/calls.log", "a") as f:
+        f.write(f"{time.time():.3f} systemctl {shlex.join(argv)}\n")
+    with open(STATE) as f:
+        state = json.load(f)
+    ids = {c["id"] for c in state["containers"]}
+
+    def unit_id(unit):
+        m = re.fullmatch(r"docker-([0-9a-f]{64})\.scope", unit)
+        if not m or m.group(1) not in ids:
+            fail(f"Unit {unit} not loaded.")
+        return m.group(1)
+
+    if not argv:
+        fail("no command")
+    if argv[0] == "revert":
+        fail("revert refused: it would delete runc's runtime drop-ins on a container scope")
+    if argv[0] == "set-property":
+        if "--runtime" not in argv:
+            fail("set-property without --runtime refused: the fence must not persist")
+        args = [a for a in argv[1:] if a != "--runtime"]
+        if len(args) != 2 or not args[1].startswith("AllowedCPUs="):
+            fail(f"unsupported: systemctl {shlex.join(argv)}")
+        cid = unit_id(args[0])
+        value = args[1].split("=", 1)[1]
+        if value and not re.fullmatch(r"[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*", value):
+            fail(f"Failed to parse CPU set: {value}")
+        if value:
+            state["allowed"][cid] = value
+        else:
+            state["allowed"].pop(cid, None)
+        with open(STATE + ".tmp", "w") as f:
+            json.dump(state, f, indent=2)
+        os.replace(STATE + ".tmp", STATE)
+        return
+    if argv[0] == "show":
+        args = argv[1:]
+        value_only = "--value" in args
+        args = [a for a in args if a != "--value"]
+        if not args:
+            fail("show needs a unit")
+        cid = unit_id(args[0])
+        props = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "-p"]
+        if not props or len(props) * 2 + 1 != len(args):
+            fail(f"unsupported: systemctl {shlex.join(argv)}")
+        allowed = state["allowed"].get(cid, "")
+        values = {"AllowedCPUs": allowed, "EffectiveCPUs": allowed or "0-23"}
+        for p in props:
+            if p not in values:
+                fail(f"unsupported property {p}")
+            print(values[p] if value_only else f"{p}={values[p]}")
+        return
+    fail(f"unsupported: systemctl {shlex.join(argv)}")
+
+
+main()

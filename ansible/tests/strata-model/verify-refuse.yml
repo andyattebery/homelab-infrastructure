@@ -1,0 +1,50 @@
+---
+# Scenario: everything the playbook refuses before it changes anything. Each must stop it at its own task, with Strata not
+# checked, recreated, restarted or benchmarked.
+#
+#   cd ansible
+#   tests/strata-model/run.sh setup.yml verify-refuse.yml
+- name: Refusals
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    refuse_cases:
+      - name: no-model
+        task: Assert the inputs
+        vars: {strata_bench_label: a}
+      - name: bad-label
+        task: Assert the inputs
+        vars: {strata_model: qwen4, strata_bench_label: "Q4 a"}
+      - name: not-deployed
+        task: Read the models strata-model knows
+        vars: {strata_model: qwen4}
+        remove: /opt/docker-compose/strata-models.conf
+      - name: unknown-model
+        task: Assert strata_model is one of them
+        vars: {strata_model: qwen5}
+        says: "strata_model is qwen5, and must be one of: qwen3.8, qwen4."
+      - name: label-used
+        task: Assert nothing is in the way
+        vars: {strata_model: qwen4, strata_bench_label: used}
+        make: /mnt/data/strata/bench-used
+      - name: label-used-log
+        task: Assert nothing is in the way
+        vars: {strata_model: qwen4, strata_bench_label: used}
+        make: /mnt/data/strata/bench-used.log
+      - name: override
+        task: Assert nothing is in the way
+        vars: {strata_model: qwen4}
+        make: /opt/docker-compose/strata-decode-profile.override.yaml
+      - name: unhealthy
+        task: Wait until Strata is healthy
+        vars: {strata_model: qwen4}
+        faults: {unhealthy: [qwen3.8]}
+
+  tasks:
+    - name: Run each refusal
+      ansible.builtin.include_tasks: refuse-case.yml
+      loop: "{{ refuse_cases }}"
+      loop_control:
+        loop_var: refuse_case
+        label: "{{ refuse_case.name }}"

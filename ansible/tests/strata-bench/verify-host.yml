@@ -1,0 +1,105 @@
+---
+# Scenario: the host switches. The real playbook runs ck, pn and ib for one round, with the stand-in doubling as
+# nas-host-01: a fake sysfs (16 cores, CPUs n and n+16 on core n, four L3 groups) and fake QEMU processes for VMs 200,
+# 201 and 203. ck runs first so that pn's check depends on ck's clear, and pn before ib so that ib's check depends on
+# pn's. It must exit 0 with all three VALID, and:
+# - cka's check shows every CPU's scaling_max_freq at 2800000;
+# - pna's check shows VM 201's vCPUs 0-12 on CPUs 0,4,8,12,1,5,9,13,2,6,10,14,3, each its core's first CPU dealt
+#   round-robin over the L3 groups, and every other VM thread on the cores left over, 7,11,15,23,27,31;
+# - iba's check shows production;
+# - at the end every thread is back on 0-31 and every CPU at 3202938, and production is restored.
+# The stub's call log, reduced to recreates, benches and the taskset calls that set a list, must read
+#   up bench-cka pin up bench-pna unpin up bench-iba up
+# ("pin" a run of calls that set a list other than 0-31, "unpin" a run that set 0-31).
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-host.yml
+- name: Seed (host)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Empty the stub's call log
+      ansible.builtin.copy:
+        dest: /var/lib/stub/calls.log
+        content: ""
+        mode: "0644"
+
+- name: Run (host)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/host"
+    real_arms: [ck, pn, ib]
+    real_rounds: a
+
+  tasks:
+    - name: Start from an empty output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: absent
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Run the real playbook
+      ansible.builtin.include_tasks: run-real.yml
+
+    - name: Assert the run
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - "real.stdout is search('Runs, in order: cka pna iba')"
+          - "real.stdout_lines | select('search', '\\): == verdict: VALID') | list | length == 3"
+          - "real.stdout is search('cka \\(.*\\): == verdict: VALID .*host: clock2800: scaling_max_freq 2800000 on all 32 CPUs')"
+          - "real.stdout is search('pna \\(.*\\): == verdict: VALID .*host: pin: VM 201 vCPUs 0-12 on CPUs 0,4,8,12,1,5,9,13,2,6,10,14,3; [0-9]+ other VM threads on 7,11,15,23,27,31')"
+          - "real.stdout is search('iba \\(.*\\): == verdict: VALID .*host: production')"
+          - "real.stdout is search('Production restored: the state matches the first read')"
+        fail_msg: "{{ real.stdout_lines[-40:] }}"
+        success_msg: "rc 0, cka, pna and iba VALID with their host lines, production restored"
+
+- name: Check the stand-in after (host)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Read the stub's call log
+      ansible.builtin.slurp:
+        src: /var/lib/stub/calls.log
+      register: host_calls
+
+    - name: Read the stub's affinity state
+      ansible.builtin.slurp:
+        src: /var/lib/stub/affinity.json
+      register: host_affinity
+
+    - name: Read the fake sysfs's scaling_max_freq
+      ansible.builtin.shell:
+        cmd: cat /var/lib/stub/sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq | sort | uniq -c
+      register: host_freq
+      changed_when: false
+
+    - name: Assert the host is back to production
+      vars:
+        calls: "{{ (host_calls.content | b64decode).splitlines() }}"
+        lists: "{{ (host_affinity.content | b64decode | from_json).values() | unique | list }}"
+        trace: >-
+          {{ calls
+             | map('regex_replace', '^\S+ docker compose .* up --detach( --force-recreate)?$', 'up')
+             | map('regex_replace', '^\S+ docker exec strata sh -c .*--out /data/bench-([a-z0-9]+) .*$', 'bench-\1')
+             | map('regex_replace', '^\S+ taskset -pc 0-31 [0-9]+$', 'unpin')
+             | map('regex_replace', '^\S+ taskset -pc [0-9,-]+ [0-9]+$', 'pin')
+             | select('match', '^(up|pin|unpin|bench-[a-z0-9]+)$') | join(' ')
+             | regex_replace('\b(pin|unpin)( \1\b)+', '\1') }}
+      ansible.builtin.assert:
+        that:
+          - trace == 'up bench-cka pin up bench-pna unpin up bench-iba up'
+          - lists == ['0-31']
+          - host_freq.stdout_lines | map('trim') | list == ['32 3202938']
+        fail_msg: "trace '{{ trace }}', lists {{ lists }}, freq {{ host_freq.stdout_lines }}"
+        success_msg: "trace '{{ trace }}'; every thread back on 0-31, every CPU at 3202938"

@@ -1,0 +1,104 @@
+---
+# The arms of playbook-media-01-strata-bench.yaml: each entry is one configuration of Strata on media-01 that a comparison
+# can bench. A run's label is the arm's name plus the round's letter (ib + d = ibd). A new setting is a new entry here, not
+# new code.
+#   what       what the arm is, printed with each run.
+#   tail_skip  true: the engine start must log "STRATA_ROUTE_TAIL_SKIP=N is ON"; false: it must not.
+#   adapt_mid  true: the start must log the "#4870 mid-coverage expert cache" line; false: it must not; absent: no
+#              check, for a switch whose effect on that line isn't known.
+#   env        STRATA_* variables for the container, through the compose override only, so the preset is not touched.
+#              Absent: none beyond the two profiling switches. Values are quoted strings. Refused: STRATA_DECODE_TIMING and
+#              STRATA_VERIFY_PROFILE (the playbook sets them), STRATA_PCIE_SHARE_MAX (use cap) and STRATA_SET (it merges
+#              into the saved preset and stays there after the restore).
+#   cap        the PCIe share's ceiling, STRATA_PCIE_SHARE_MAX, quoted ("0.20"): PcieAuto must start at it and still be at
+#              it when the bench ends. Absent: the variable must be unset.
+#   image      another tag of Strata's image, for this arm's runs only. Absent: the deployed image. Needs expect.
+#   expect     the Strata commit (its first 8 hex digits) and engine version the bench report must show. Absent:
+#              strata_bench_expect.
+#   fence_cpus the CPUs every other container runs on during the bench, quoted ("13-23"). Right before the bench, each
+#              running container's systemd scope except Strata's gets AllowedCPUs=<fence_cpus> (fence.sh, through
+#              systemctl set-property --runtime, lost at a reboot); right after it, and in the playbook's restore, the
+#              value is cleared. The bench checks every other scope's EffectiveCPUs against it. Absent: no container
+#              scope may have AllowedCPUs set.
+#   host_switch a switch on nas-host-01 for this arm's runs, from files/nas-host-01/strata-bench/host-switch.py: pin, or
+#              clock<MHz> like clock2800. It is set before the arm's recreate, checked right before its bench, and
+#              cleared right after it, and the playbook's restore clears it too. Runtime state only (taskset,
+#              scaling_max_freq). Absent: the host must be as in production, no VM thread pinned and no CPU capped.
+# Route tail skip changes answers, so its arm (STRATA_ROUTE_TAIL_SKIP=7) is added only on the owner's word.
+
+# The image deployed since 2026-12-10: Strata 0.2.29, commit 3f72fa28. Flash-Next's engine in it is 0.1.73.
+strata_bench_expect: "3f72fa28:0.1.73"
+
+strata_bench_arm_defs:
+  ib:
+    what: "production as deployed"
+    tail_skip: false
+    adapt_mid: true
+  # The same as ib, whose round letters were all used by 2026-12-19. Strata's image had moved on to 1503ce9f by then.
+  ic:
+    what: "production as deployed"
+    tail_skip: false
+    adapt_mid: true
+    expect: "1503ce9f:0.1.84"
+  am:
+    what: "STRATA_ADAPT_MID=0: #4870's mid-coverage adaptive defaults off"
+    env:
+      STRATA_ADAPT_MID: "0"
+    tail_skip: false
+    adapt_mid: false
+  sm:
+    what: "the PCIe share capped at 0.20"
+    cap: "0.20"
+    tail_skip: false
+    adapt_mid: true
+  bl:
+    what: "STRATA_PCIE_BALANCE=1: per-layer PCIe counts from measured costs"
+    env:
+      STRATA_PCIE_BALANCE: "1"
+    tail_skip: false
+    adapt_mid: true
+  # Strata's pool workers run on vCPUs 1-12 and its host thread on 0, and the other containers ran on 1-12 too
+  # (tasks/2026-12-08-strata-speed.md, 2026-12-09 15:26).
+  fn:
+    what: "the other containers fenced onto vCPUs 13-23, off Strata's 0-12"
+    fence_cpus: "13-23"
+    tail_skip: false
+    adapt_mid: true
+  # levers.md's platform lever 1, in its strongest form: no VM thread shares a core with Strata's 13 vCPUs.
+  pn:
+    what: "VM 201's vCPUs 0-12 pinned one per core on nas-host-01, every other VM thread on the cores left over"
+    host_switch: pin
+    tail_skip: false
+    adapt_mid: true
+  # levers.md's clock probe: decode's sensitivity to the CPUs' clock. A probe, never a setting.
+  ck:
+    what: "nas-host-01's CPUs capped at 2.8 GHz (a probe)"
+    host_switch: clock2800
+    tail_skip: false
+    adapt_mid: true
+  # levers.md's engine levers (step 4), each container env only. lp, ov and ex keep the output identical; af can shift
+  # it at the placement level (levers.md, "How answers can change"), so adopting it is the owner's call. ov and af
+  # leave adapt_mid out: either may change the adaptive tier's start-up line.
+  lp:
+    what: "STRATA_L3_PF=1: the CPU workers run the next layer's router and prefetch its experts"
+    env:
+      STRATA_L3_PF: "1"
+    tail_skip: false
+    adapt_mid: true
+  ov:
+    what: "STRATA_ADAPT_OVERLAP=1 with STRATA_ADAPT_LAG=1: the adaptive tier's copies overlap the next window"
+    env:
+      STRATA_ADAPT_OVERLAP: "1"
+      STRATA_ADAPT_LAG: "1"
+    tail_skip: false
+  ex:
+    what: "STRATA_EXPDEC=1: the faster GPU kernel for cached experts' gate/up"
+    env:
+      STRATA_EXPDEC: "1"
+    tail_skip: false
+    adapt_mid: true
+  af:
+    what: "STRATA_ADAPT_FETCH=2: experts fetched over PCIe are admitted into VRAM slots (answers can shift slightly)"
+    env:
+      STRATA_ADAPT_FETCH: "2"
+    tail_skip: false

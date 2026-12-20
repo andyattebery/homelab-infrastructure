@@ -1,0 +1,61 @@
+---
+# Scenario: five refusals. Each runs the real playbook once, and it must stop at the named assert with no
+# state-changing call in the stub's log: no `compose up`, no bench `exec`, no `set-property`.
+#   local    a label's file already in strata_bench_out   → "Assert the inputs", before any media-01 task
+#   remote   /mnt/data/strata/bench-iba exists            → "Assert no label is taken on media-01"
+#   override the compose override exists                 → "Assert production is as deployed"
+#   arm      an arm whose env name is lowercase           → "Assert each arm's definition", before any media-01 task
+#   fence    an arm whose fence_cpus is not a CPU list    → the same assert, on its fence_cpus condition
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-refuse.yml
+- name: Refusals
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/refuse"
+    real_arms: [ib, am]
+    real_rounds: a
+    refuse_cases:
+      - name: local
+        task: Assert the inputs
+        seed_local: true
+        seed_remote: ""
+      - name: remote
+        task: Assert no label is taken on media-01
+        seed_local: false
+        seed_remote: /mnt/data/strata/bench-iba
+      - name: override
+        task: Assert production is as deployed
+        seed_local: false
+        seed_remote: /opt/docker-compose/strata-decode-profile.override.yaml
+      - name: arm
+        task: Assert each arm's definition
+        seed_local: false
+        seed_remote: ""
+        extra:
+          strata_bench_arms: [ib, bad]
+          strata_bench_arm_defs:
+            ib: {what: "production as deployed", tail_skip: false, adapt_mid: true}
+            bad: {what: "a lowercase env name", tail_skip: false, adapt_mid: true, env: {strata_lower: "1"}}
+      - name: fence
+        task: Assert each arm's definition
+        # The failed condition, as the assert prints it: fence_cpus's own check, not the check on unknown keys.
+        assertion: '"assertion": "bench_check\.fence_cpus '
+        seed_local: false
+        seed_remote: ""
+        extra:
+          strata_bench_arms: [ib, bad]
+          strata_bench_arm_defs:
+            ib: {what: "production as deployed", tail_skip: false, adapt_mid: true}
+            bad: {what: "a fence that is not a CPU list", tail_skip: false, adapt_mid: true, fence_cpus: "all"}
+
+  tasks:
+    - name: Run each refusal
+      ansible.builtin.include_tasks: refuse-case.yml
+      loop: "{{ refuse_cases }}"
+      loop_control:
+        loop_var: refuse_case
+        label: "{{ refuse_case.name }}"

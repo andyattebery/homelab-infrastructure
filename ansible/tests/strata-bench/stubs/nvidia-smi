@@ -1,0 +1,21 @@
+#!/bin/bash
+# Stand-in for nvidia-smi on media-01, for tests/strata-bench/: the three calls bench-run.sh makes.
+#   --query-compute-apps=pid --format=csv,noheader    the PID of the stand-in engine process setup.yml started; its
+#                                                      argv holds the real engine's flags
+#   --query-gpu=... --format=csv,noheader -lms 2000   a line every 2 s until killed, in the real format
+#   -q -d TEMPERATURE,PERFORMANCE                      one snapshot taken from media-01
+# Every call is appended to /var/lib/stub/calls.log. Anything else exits 1.
+stub=/var/lib/stub
+echo "$(date +%s.%3N) nvidia-smi $*" >> "$stub/calls.log"
+case "$*" in
+  "--query-compute-apps=pid --format=csv,noheader")
+    cat "$stub/engine.pid" ;;
+  --query-gpu=*" --format=csv,noheader -lms 2000")
+    line=$(cut -d, -f2- "$stub/fixtures/nvidia-smi-query.csv")
+    while :; do echo "$(date +'%Y/%m/%d %H:%M:%S.%3N'),$line"; sleep 2; done ;;
+  "-q -d TEMPERATURE,PERFORMANCE")
+    cat "$stub/fixtures/nvidia-smi-q.txt" ;;
+  *)
+    echo "stub nvidia-smi: unsupported call: nvidia-smi $*" >&2
+    exit 1 ;;
+esac

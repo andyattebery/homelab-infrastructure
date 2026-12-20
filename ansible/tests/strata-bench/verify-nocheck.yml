@@ -1,0 +1,57 @@
+---
+# Scenario: an arm without adapt_mid. Its start-up line for the #4870 defaults is not checked, either way: the arm `nc`
+# here sets STRATA_ADAPT_MID=0, so the stub's engine start has no #4870 line, and a run must still pass. The real
+# playbook runs ib and nc for one round, with the arms given as extra vars (as verify-refuse.yml's arm cases do). It must
+# exit 0 with both VALID, and nca's switch lines must read "none".
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-nocheck.yml
+- name: Seed (nocheck)
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    - name: Empty the stub's call log
+      ansible.builtin.copy:
+        dest: /var/lib/stub/calls.log
+        content: ""
+        mode: "0644"
+
+- name: Run (nocheck)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bench_ansible_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+    real_out: "{{ playbook_dir }}/out/nocheck"
+    real_arms: [ib, nc]
+    real_rounds: a
+    real_extra:
+      strata_bench_arm_defs:
+        ib: {what: "production as deployed", tail_skip: false, adapt_mid: true}
+        nc: {what: "no #4870 check", tail_skip: false, env: {STRATA_ADAPT_MID: "0"}}
+
+  tasks:
+    - name: Start from an empty output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: absent
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ real_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Run the real playbook
+      ansible.builtin.include_tasks: run-real.yml
+
+    - name: Assert the run
+      ansible.builtin.assert:
+        that:
+          - real.rc == 0
+          - "real.stdout_lines | select('search', '\\): == verdict: VALID') | list | length == 2"
+          - "real.stdout is search('nca \\(no #4870 check\\): == verdict: VALID \\| switch lines: none')"
+          - "real.stdout is search('Production restored: the state matches the first read')"
+        fail_msg: "{{ real.stdout_lines[-40:] }}"
+        success_msg: "rc 0, iba and nca VALID, nca with no #4870 line and no check on it, production restored"

@@ -1,0 +1,148 @@
+---
+# Creates the container that stands in for media-01, and lays out what the real bench playbook meets there:
+# - the stubs for docker, systemctl, nvidia-smi and taskset;
+# - media-01's paths, with fixtures cut from real runs;
+# - a stand-in engine process carrying the real engine's flags;
+# - a production engine start in the engine log;
+# - for nas-host-01, in the same container: a fake sysfs and fake QEMU processes for VMs 200, 201 and 203.
+# Recreated from scratch on every run, as in tests/apt-sources/setup.yml: every scenario starts from production as
+# deployed.
+#
+#   cd ansible
+#   tests/strata-bench/run.sh setup.yml verify-clean.yml
+- name: Create the stand-in container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Pull the base image
+      community.docker.docker_image:
+        name: "{{ hostvars['media-01'].strata_bench_image }}"
+        source: pull
+        pull:
+          platform: "{{ hostvars['media-01'].strata_bench_platform }}"
+
+    - name: Create the container
+      community.docker.docker_container:
+        name: "{{ hostvars['media-01'].ansible_host }}"
+        image: "{{ hostvars['media-01'].strata_bench_image }}"
+        platform: "{{ hostvars['media-01'].strata_bench_platform }}"
+        command: sleep infinity
+        state: started
+        recreate: true
+        detach: true
+
+- name: Lay out media-01 in the container
+  hosts: strata_bench
+  gather_facts: false
+
+  tasks:
+    # raw: there is no python3 for a module yet. sudo, because the real playbook runs with become: true. python3-yaml,
+    # because the docker stub reads the compose override.
+    - name: Install python3, python3-yaml and sudo
+      ansible.builtin.raw: >-
+        apt-get update -qq &&
+        apt-get install -y -qq --no-install-recommends python3 python3-yaml sudo
+      changed_when: true
+
+    # /usr/local/bin comes before /usr/bin both on the image's PATH and on sudo's secure_path.
+    - name: Install the stubs
+      ansible.builtin.copy:
+        src: "stubs/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        mode: "0755"
+      loop: [docker, systemctl, nvidia-smi, taskset]
+
+    - name: Create media-01's directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /var/lib/stub/fixtures
+        - /opt/docker-compose
+        - /mnt/data/strata/state/strata/launch
+        - /mnt/data/strata/config/strata/launch-presets
+        - /mnt/data/strata/bench-sweep-w12pa
+
+    - name: Install the fixtures
+      ansible.builtin.copy:
+        src: "fixtures/{{ item }}"
+        dest: "/var/lib/stub/fixtures/{{ item }}"
+        mode: "0644"
+      loop: [timing.log, report.md, nvidia-smi-query.csv, nvidia-smi-q.txt, fake-qemu.py]
+
+    - name: Place the fixtures at media-01's paths
+      ansible.builtin.copy:
+        src: "fixtures/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: state.json, dest: /var/lib/stub/state.json, mode: "0644"}
+        - {src: env, dest: /opt/docker-compose/.env, mode: "0600"}
+        - {src: docker-compose-strata.yaml, dest: /opt/docker-compose/docker-compose-strata.yaml, mode: "0644"}
+        - {src: preset.json, dest: /mnt/data/strata/config/strata/launch-presets/docker.json, mode: "0600"}
+        - {src: w12pa-README.md, dest: /mnt/data/strata/bench-sweep-w12pa/README.md, mode: "0644"}
+
+    # bench-run.sh reads the engine's flags from /proc/<pid>/cmdline, taking the PID from nvidia-smi.
+    - name: Start the stand-in engine process
+      ansible.builtin.shell: >-
+        setsid nohup python3 -c 'import time; time.sleep(10**9)'
+        --kv-resident 32768 --ple-io direct --draft dflash2 --spec 6 --draft-conf 0.7
+        >/dev/null 2>&1 < /dev/null & echo $! > /var/lib/stub/engine.pid
+      changed_when: true
+
+    - name: Start production's engine, as it runs on media-01
+      ansible.builtin.command:
+        cmd: >-
+          docker compose --file /opt/docker-compose/docker-compose-strata.yaml --env-file /opt/docker-compose/.env
+          up --detach --force-recreate
+      changed_when: true
+
+    - name: Empty the stub's call log
+      ansible.builtin.copy:
+        dest: /var/lib/stub/calls.log
+        content: ""
+        mode: "0644"
+
+- name: Lay out nas-host-01 in the same container
+  hosts: strata_bench_host
+  gather_facts: false
+
+  tasks:
+    # As nas-host-01's on 2026-12-09: 32 CPUs, CPUs n and n+16 on core n, four L3 groups of four cores, and
+    # cpuinfo_max_freq = scaling_max_freq = 3202938 kHz on every CPU.
+    - name: Create the fake sysfs
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          r=/var/lib/stub/sys/devices/system/cpu
+          mkdir -p "$r"
+          echo 0-31 > "$r/online"
+          for c in $(seq 0 31); do
+            n=$((c % 16))
+            g=$((n / 4 * 4))
+            mkdir -p "$r/cpu$c/topology" "$r/cpu$c/cache/index3" "$r/cpu$c/cpufreq"
+            echo "$n,$((n + 16))" > "$r/cpu$c/topology/thread_siblings_list"
+            echo "$g-$((g + 3)),$((g + 16))-$((g + 19))" > "$r/cpu$c/cache/index3/shared_cpu_list"
+            echo 3202938 > "$r/cpu$c/cpufreq/cpuinfo_max_freq"
+            echo 3202938 > "$r/cpu$c/cpufreq/scaling_max_freq"
+          done
+      changed_when: true
+
+    # host-switch.py finds each VM's QEMU process from its pid file, and its threads by name.
+    - name: Start the fake QEMU processes
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          mkdir -p /run/qemu-server
+          for spec in "200 14" "201 24 vhost-1 iou-wrk-1 vnc_worker" "203 2"; do
+            read -r v args <<<"$spec"
+            # shellcheck disable=SC2086
+            setsid nohup python3 /var/lib/stub/fixtures/fake-qemu.py $args >/dev/null 2>&1 </dev/null &
+            echo $! > "/run/qemu-server/$v.pid"
+          done
+      changed_when: true

@@ -1,0 +1,31 @@
+{
+  "health": "healthy",
+  "image": "sha256:356a8af36cf574f022b35a8b0e483c8362636b8178f0728e09286098bdf8eb83",
+  "started": "2026-12-09T06:58:02.616293727Z",
+  "env": {},
+  "override_image": "",
+  "containers": [
+    {
+      "id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "name": "strata"
+    },
+    {
+      "id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "name": "tdarr"
+    },
+    {
+      "id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "name": "jellyfin"
+    },
+    {
+      "id": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "name": "plex"
+    }
+  ],
+  "allowed": {},
+  "faults": {
+    "invalid_labels": [],
+    "restore_image": ""
+  },
+  "production_image": "sha256:356a8af36cf574f022b35a8b0e483c8362636b8178f0728e09286098bdf8eb83"
+}

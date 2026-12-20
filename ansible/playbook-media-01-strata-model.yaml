@@ -1,0 +1,255 @@
+---
+# Switches the model Strata serves on media-01 and, given a label, benchmarks it. The switching is strata-model's, the
+# script docker_compose_strata installs there (role README, "Changing the model").
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-media-01-strata-model.yaml -e strata_model=qwen4 -e strata_bench_label=qwen4-a
+# Inputs:
+#   strata_model        required: a name from strata_models in playbook-media-01.yaml.
+#   strata_bench_label  a-z, 0-9 and hyphens. With it, the model is benchmarked once Strata serves it, into
+#                       /mnt/data/strata/bench-<label> on media-01. Without it, the model is only switched.
+# A model's first switch downloads it, inside "Switch the model": 39 GB for qwen4.
+#
+# If Strata doesn't start on the model, or the benchmark doesn't finish, the play fails, and Strata goes back to switch_home.
+# If it was on the model already, it stays. Ctrl-C, or losing media-01 during the benchmark, is different: nothing goes back,
+# and Strata stays on whatever it had reached. Running this again, with the model you want, fixes that. Losing media-01
+# during the switch, as when this machine sleeps, is only a pause: Ansible keeps trying for two hours.
+#
+# Of Strata's container log, only the launcher's error lines are printed: the log shows the first 10 characters of Strata's
+# API key. The benchmark's own output goes to a file, and only its result lines are printed.
+#
+# Test it with tests/strata-model/ before running a changed one on media-01.
+- name: Switch Strata's model
+  hosts: media-01
+  become: true
+  gather_facts: false
+  vars:
+    # The model to go back to.
+    switch_home: qwen3.8
+    switch_script: /usr/local/bin/strata-model
+    switch_names_file: /opt/docker-compose/strata-models.conf
+    # The compose override that playbook-media-01-strata-bench.yaml and -decode-profile.yaml work through. It is there while one
+    # of them runs, or after one that stopped without its restore.
+    switch_override: /opt/docker-compose/strata-decode-profile.override.yaml
+    # Strata's /data, on the host. Only root can read some of it.
+    switch_data: /mnt/data/strata
+    switch_bench: "{{ switch_data }}/bench-{{ strata_bench_label }}"
+    # The running engine's log: each preset has its own, and the newest is the one being written.
+    switch_engine_log: "$(ls -t {{ switch_data }}/state/strata/launch/*.engine.log | head -n 1)"
+    # What the engine logs at a start with the draft layer, for a model that can start without it. It writes more slowly then,
+    # so a benchmark would mislead (role README, "Drafters").
+    switch_draft_layer:
+      qwen4: "strata mtp: draft layer loaded"
+    # Seconds between looks at Strata, and how many looks it gets to be healthy: 10 minutes.
+    switch_poll: 15
+    switch_looks: 40
+
+  tasks:
+    - name: Assert the inputs
+      ansible.builtin.assert:
+        that:
+          - strata_model is defined
+          - strata_bench_label is not defined or strata_bench_label is match('^[a-z0-9][a-z0-9-]*$')
+        fail_msg: >-
+          Pass -e strata_model=<a name from strata_models in playbook-media-01.yaml> and, for a benchmark,
+          -e strata_bench_label=<a-z, 0-9 and hyphens>.
+        quiet: true
+
+    - name: Read the models strata-model knows
+      ansible.builtin.slurp:
+        src: "{{ switch_names_file }}"
+      register: switch_names
+
+    - name: Assert strata_model is one of them
+      vars:
+        switch_known: >-
+          {{ (switch_names.content | b64decode).splitlines() | reject('match', '#') | map('split') | map('first') | list }}
+      ansible.builtin.assert:
+        that: strata_model in switch_known
+        fail_msg: "strata_model is {{ strata_model }}, and must be one of: {{ switch_known | join(', ') }}."
+        quiet: true
+
+    - name: Look for anything in the way
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ [switch_override] + ([switch_bench, switch_bench ~ '.log'] if strata_bench_label is defined else []) }}"
+      register: switch_stats
+
+    - name: Assert nothing is in the way
+      vars:
+        switch_there: "{{ switch_stats.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+      ansible.builtin.assert:
+        that: switch_there | length == 0
+        fail_msg: >-
+          On media-01: {{ switch_there | join(' ') }}. A bench- path means the label has been used, so pick another. The
+          override means another Strata benchmark is running, or stopped without its restore.
+        quiet: true
+
+    # Not for switch_home, which is also the way out of a bad state.
+    - name: Wait until Strata is healthy
+      when: strata_model != switch_home
+      become: false
+      ansible.builtin.command:
+        cmd: "{{ switch_script }}"
+      register: switch_before
+      until: "'Strata: running, health healthy' in switch_before.stdout_lines"
+      retries: "{{ switch_looks }}"
+      delay: "{{ switch_poll }}"
+      changed_when: false
+
+    - name: Switch, benchmark, and go back if either fails
+      block:
+        # In the background, because a first download is long.
+        - name: Switch the model
+          become: false
+          ansible.builtin.command:
+            argv:
+              - "{{ switch_script }}"
+              - "{{ strata_model }}"
+          async: 7200
+          poll: "{{ switch_poll }}"
+          register: switch_run
+          # Neither of these two: Strata was on it already, or its check refused it.
+          changed_when: >-
+            'Strata already serves this choice.' not in switch_run.stdout | default('')
+            and 'Nothing changed.' not in switch_run.stderr | default('')
+
+        - name: Assert Strata answers to Hermes's name
+          ansible.builtin.assert:
+            that: "'  strata (alias of ' in switch_run.stdout"
+            fail_msg: >-
+              Strata doesn't answer to "strata", the name Hermes sends (strata_aliases in playbook-media-01.yaml).
+            quiet: true
+
+        # Strata's conversation cache would answer a second benchmark's prompts from the first's, and the benchmark rejects that.
+        - name: Restart Strata for the benchmark
+          when: strata_bench_label is defined and switch_run is not changed
+          ansible.builtin.command:
+            cmd: docker restart strata
+          changed_when: true
+
+        - name: Wait until Strata is healthy again
+          when: strata_bench_label is defined and switch_run is not changed
+          become: false
+          ansible.builtin.command:
+            cmd: "{{ switch_script }}"
+          register: switch_restarted
+          until: "'Strata: running, health healthy' in switch_restarted.stdout_lines"
+          retries: "{{ switch_looks }}"
+          delay: "{{ switch_poll }}"
+          changed_when: false
+
+        # "engine started" marks each start in the log, so only the last start counts. Without the layer, it prints the
+        # engine's line about a card too full for it, if there is one.
+        - name: Look for the draft layer
+          when: strata_bench_label is defined and strata_model in switch_draft_layer
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: >-
+              awk -v line={{ switch_draft_layer[strata_model] | quote }}
+              '/^\[strata\] .* engine started: / { ok = 0; full = "" } index($0, line) == 1 { ok = 1 }
+              /^strata generate: short of GPU memory: / { full = $0 } END { if (!ok) print full; exit !ok }'
+              "{{ switch_engine_log }}"
+          register: switch_drafts
+          changed_when: false
+          failed_when: false
+
+        - name: Assert the draft layer loaded
+          when: strata_bench_label is defined and strata_model in switch_draft_layer
+          ansible.builtin.assert:
+            that: switch_drafts.rc == 0
+            fail_msg: >-
+              {{ strata_model }} started without its draft layer, so a benchmark would come out too slow.
+              {{ switch_drafts.stdout | default('', true)
+                 or 'If a file is missing, Strata fetches it at a later start: run this again, twice at most.' }}
+            quiet: true
+
+        # One task that holds its connection, so nothing else logs in to media-01 while it runs. The client stays off the CPUs of
+        # Strata's pool (1-12) and host thread (0).
+        - name: Benchmark the model
+          when: strata_bench_label is defined
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - strata
+              - sh
+              - -c
+              - >-
+                taskset -c 13-23 strata bench run --url http://127.0.0.1:8080 --out /data/bench-{{ strata_bench_label }}
+                > /data/bench-{{ strata_bench_label }}.log 2>&1
+          timeout: 2700
+          register: switch_bench_run
+          changed_when: true
+          failed_when: false
+
+        - name: Read the results
+          when: strata_bench_label is defined
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              grep -E {{ switch_result_lines | quote }} {{ switch_bench }}/README.md
+              grep -ohE 'expert cache [0-9]+ slots, [0-9.]+ GiB of VRAM' "{{ switch_engine_log }}" | tail -n 1
+          vars:
+            switch_result_lines: >-
+              Status: |^- (Strata commit|GPU|OS|Model|Files|Sampling): |^- Context |^\| (short|prompt-4k|prompt-16k) \||^Sanity checks:|^- No request failed|^- .+ failed: |^- The server had answered
+          register: switch_results
+          changed_when: false
+          failed_when: false
+
+        - name: Report the results
+          when: strata_bench_label is defined
+          ansible.builtin.debug:
+            msg: "{{ switch_results.stdout_lines }}"
+
+        # Strata exits 0 for a complete benchmark only. But it calls one complete when a request failed, as when its engine died and
+        # was started again. Missed sanity checks count as neither: Qwen4 misses one or two of twelve.
+        - name: Assert the benchmark finished
+          when: strata_bench_label is defined
+          ansible.builtin.assert:
+            that:
+              - switch_bench_run.rc == 0
+              - "'- No request failed.' in switch_results.stdout_lines"
+            fail_msg: >-
+              strata bench run exited {{ switch_bench_run.rc }}{{ ', but a request failed' if switch_bench_run.rc == 0 else '' }}.
+              Its output is in {{ switch_bench }} and {{ switch_bench }}.log on media-01.
+            quiet: true
+
+      rescue:
+        # First, because going back deletes the container, and its log with it.
+        - name: Read why
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: >-
+              docker logs --tail 200 strata 2>&1 | grep -E '^(strata: |\[X\] )' | tail -n 10
+          register: switch_why
+          changed_when: false
+          failed_when: false
+
+        - name: Go back
+          when: strata_model != switch_home and switch_run is changed
+          become: false
+          ansible.builtin.command:
+            argv:
+              - "{{ switch_script }}"
+              - "{{ switch_home }}"
+          async: 1800
+          poll: "{{ switch_poll }}"
+          register: switch_back
+          changed_when: "'Strata already serves this choice.' not in switch_back.stdout | default('')"
+          failed_when: false
+
+        - name: Stop
+          vars:
+            switch_now: >-
+              {{ 'Strata was left as it is.' if switch_back is skipped
+                 else 'Strata is back on ' ~ switch_home ~ '.' if switch_back.rc | default(1) == 0
+                 else 'Going back to ' ~ switch_home ~ ' failed too: ' ~ (switch_back.stderr | default('no answer in 30 minutes')) }}
+          ansible.builtin.fail:
+            msg: >-
+              "{{ ansible_failed_task.name }}" failed: {{ ansible_failed_result.msg | default('see above') }}
+              {{ 'Strata said: ' ~ (switch_why.stdout_lines | join(' ')) if switch_why.stdout_lines | length > 0 else '' }}
+              {{ switch_now }}
+
+    - name: Report what Strata serves
+      ansible.builtin.debug:
+        msg: "{{ (switch_run.stdout | split('Serving:') | last).splitlines() | map('trim') | select | list }}"

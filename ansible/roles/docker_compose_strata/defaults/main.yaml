@@ -5,15 +5,13 @@
 # exit 3 at start.
 strata_image_tag: latest-cuda13
 
-# FAMILY. `qwen` is the ISTA-DASLab original packs (upstream docs/MODELS.md, "Provider order").
-strata_family: qwen
+# The model is not a role input: strata-model on the host chooses it (README.md, "Changing the model"). These are the ones
+# it knows by name: a name, and the strata-model arguments it stands for.
+strata_models: {}
 
-# MODEL: the size, for example IQ3_S. Empty means Strata picks one for the card and says which in its log. A different
-# value later is a new download into /data.
-strata_model: ""
-
-# CONTEXT: 32k, 64k, 128k, 256k or a number of tokens. Empty means "the largest that fits", which past the model's
-# trained 262,144 tokens is YaRN rope scaling, so set it.
+# CONTEXT, the window of every model that isn't given one of its own (strata-model --context): 32k, 64k, 128k, 256k or a
+# number of tokens. Empty means "the largest that fits", which for Qwen3.8-Flash-Next can be past the 262,144 tokens it
+# was trained on. That is YaRN rope scaling, so set it.
 strata_context: ""
 
 # PARALLEL: requests answered at once, 1 to 8. Empty means fit to the card.
@@ -29,5 +27,17 @@ strata_tune: skip
 # flag without its leading dashes (`ple-io=direct`) or a STRATA_* variable. An unknown name is a warning, not a refusal.
 # Never put " # " in the value: the shared .env is written unquoted.
 strata_set: ""
+
+# STRATA_POOL_CORES: the logical processors the engine's CPU expert pool runs on, one worker each, in Strata's list syntax
+# (`1-12`, `0,2,4,6`, `2-14:2`). The worker count is the list's length. Empty means the engine's own count and placement.
+# Digits, commas, hyphens and colons only: the shared .env is written unquoted.
+strata_pool_cores: ""
+
+# Other names every model answers to, written into run-defaults.json. A client that sends one of them keeps working when
+# strata-model loads another model; a model's own id works only while that model is loaded.
+strata_aliases: []
+
+# Where strata-model is installed.
+strata_model_script_path: /usr/local/bin/strata-model
 
 # strata_api_key is required and has no default. See README.md.
