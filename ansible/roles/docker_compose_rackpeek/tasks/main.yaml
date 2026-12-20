@@ -1,0 +1,65 @@
+---
+# Checked before anything is written. The messages name the inputs, never their values. The key and the Healthchecks URL go into the
+# host's shared .env unquoted (docker_compose's templates/env.j2), hence the narrow character sets.
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - rackpeek_api_key | default('') is match('^[A-Za-z0-9]{32,}$')
+      - rackpeek_sync_dsm_url | default('') is match('^https?://[A-Za-z0-9.-]+(:[0-9]+)?$')
+      - rackpeek_sync_prometheus_url | default('') is match('^https?://[A-Za-z0-9.-]+(:[0-9]+)?$')
+      - rackpeek_sync_healthchecks_url is match('^$|^https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9/-]+$')
+    fail_msg: >-
+      docker_compose_rackpeek needs rackpeek_api_key (32 or more letters and digits), rackpeek_sync_dsm_url and
+      rackpeek_sync_prometheus_url (http or https, with no path or slash at the end). rackpeek_sync_healthchecks_url, where it is
+      set, is a whole ping URL. Values are not printed.
+    quiet: true
+
+- name: Deploy RackPeek with docker_compose
+  vars:
+    docker_compose_src_file_path: templates/docker-compose-rackpeek.yaml.j2
+    # docker_compose doesn't strip .j2, and dc and dcup only see docker-compose*.y*ml.
+    docker_compose_dst_file_name: docker-compose-rackpeek.yaml
+    docker_compose_copy_scripts: false
+    docker_compose_envs:
+      RACKPEEK_API_KEY: "{{ rackpeek_api_key }}"
+      RACKPEEK_SYNC_HEALTHCHECKS_URL: "{{ rackpeek_sync_healthchecks_url }}"
+    # A directory and not a config file: docker_compose renders those as Jinja.
+    docker_compose_src_config_dirs:
+      - src_dir_path: files/rackpeek-sync
+        dst_relative_dir_path: rackpeek-sync
+        service_name_to_restart: rackpeek-sync
+    docker_compose_data_dirs:
+      - dst_relative_dir_path: rackpeek
+        owner: "{{ rackpeek_uid }}"
+        group: "{{ rackpeek_gid }}"
+        mode: "0700"
+      - dst_relative_dir_path: rackpeek-sync/state
+  ansible.builtin.include_role:
+    name: docker_compose
+
+- name: Bring RackPeek up to date
+  when: docker_compose_state | default('present') == 'present'
+  become: false
+  block:
+    - name: Wait until RackPeek answers
+      ansible.builtin.command:
+        cmd: docker exec rackpeek curl -fsS http://localhost:8080/health
+      register: rackpeek_health
+      until: rackpeek_health.rc == 0
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    # The job's own loop waits an hour before its first pass, so this one is the first.
+    - name: Run rackpeek-sync once
+      ansible.builtin.command:
+        cmd: docker exec rackpeek-sync python /sync/rackpeek_sync.py --once
+      register: rackpeek_sync_run
+      changed_when: >-
+        rackpeek_sync_run.rc == 0 and
+        (rackpeek_sync_run.stdout | from_json | dict2items | selectattr('key', 'in', ['added', 'updated', 'deleted'])
+        | map(attribute='value') | flatten | length > 0)
+
+    - name: Say what it did
+      ansible.builtin.debug:
+        msg: "{{ rackpeek_sync_run.stdout | from_json }}"

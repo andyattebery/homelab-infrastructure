@@ -1,0 +1,19 @@
+---
+# Sends `_body` to RackPeek at `_path`, as a browser or an MCP client would. From inside its container, because the role publishes no
+# port. The key comes from the container's own environment.
+- name: "Send to RackPeek: {{ _what }}"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - rackpeek
+      - sh
+      - -c
+      - >-
+        curl -fsS -H "X-Api-Key: $RPK_API_KEY" -H "Content-Type: application/json"
+        -H "Accept: application/json, text/event-stream" --data-binary @- http://localhost:8080/{{ _path }}
+    stdin: "{{ _body | to_json }}"
+  register: _answer
+  changed_when: true
+  failed_when: _answer.rc != 0 or '"isError":true' in _answer.stdout

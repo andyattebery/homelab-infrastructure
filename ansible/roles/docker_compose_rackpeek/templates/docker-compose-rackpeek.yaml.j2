@@ -1,0 +1,45 @@
+---
+# RackPeek (github.com/Timmoth/RackPeek), an inventory of hardware, systems and services, and the job that keeps it current.
+# Neither publishes a port: browsers come through Traefik, and the job reaches everything on the traefik network by name.
+services:
+  rackpeek:
+    container_name: rackpeek
+    image: aptacode/rackpeek:{{ rackpeek_image_tag }}
+    restart: unless-stopped
+    environment:
+      RPK_API_KEY: ${RACKPEEK_API_KEY}
+    volumes:
+      - ${DOCKER_DATA_DIRECTORY}/rackpeek:/app/config
+    networks:
+      - traefik
+    labels:
+      - traefik.enable=true
+  rackpeek-sync:
+    container_name: rackpeek-sync
+    image: python:{{ rackpeek_sync_image_tag }}
+    restart: unless-stopped
+    # Python as PID 1 ignores SIGTERM, so without init every stop would take 10 s.
+    init: true
+    # The deploy user, so what the job writes belongs to it.
+    user: "${PUID}:${PGID}"
+    command: [python, /sync/rackpeek_sync.py]
+    environment:
+      TZ: ${TZ}
+      DOMAIN_NAME: ${DOMAIN_NAME}
+      RACKPEEK_API_KEY: ${RACKPEEK_API_KEY}
+      RACKPEEK_SYNC_DSM_URL: {{ rackpeek_sync_dsm_url | to_json }}
+      RACKPEEK_SYNC_PROMETHEUS_URL: {{ rackpeek_sync_prometheus_url | to_json }}
+      RACKPEEK_SYNC_HEALTHCHECKS_URL: ${RACKPEEK_SYNC_HEALTHCHECKS_URL}
+    volumes:
+      - ${DOCKER_DATA_DIRECTORY}/rackpeek-sync:/sync
+    # Not `condition: service_healthy`: every `up` would then print that it waited, which docker_compose counts as a change. The role
+    # waits for RackPeek itself.
+    depends_on:
+      - rackpeek
+    networks:
+      - traefik
+
+networks:
+  traefik:
+    name: traefik
+    external: true

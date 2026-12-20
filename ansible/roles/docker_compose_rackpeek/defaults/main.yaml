@@ -1,0 +1,16 @@
+---
+# RackPeek's image tag: `latest` is its newest stable release.
+rackpeek_image_tag: latest
+
+# The user RackPeek's image runs as. Its data directory has to belong to it.
+rackpeek_uid: "1654"
+rackpeek_gid: "1654"
+
+# The image the job runs in. It needs Python and nothing else.
+rackpeek_sync_image_tag: 3-alpine
+
+# Gets a ping after each pass of the job in which nothing failed. Empty: none.
+rackpeek_sync_healthchecks_url: ""
+
+# Required, with no defaults (README.md, "Required inputs"): rackpeek_api_key, rackpeek_sync_dsm_url and
+# rackpeek_sync_prometheus_url.

@@ -1,0 +1,20 @@
+---
+# Sets _entries: {name: entry} of everything RackPeek holds, and _cables.
+- name: Read RackPeek
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - rackpeek
+      - sh
+      - -c
+      - 'curl -fsS -H "X-Api-Key: $RPK_API_KEY" http://localhost:8080/api/inventory'
+  register: _read
+  changed_when: false
+
+- name: Set what RackPeek holds
+  vars:
+    _document: "{{ _read.stdout | from_json }}"
+  ansible.builtin.set_fact:
+    _entries: "{{ dict(_document.resources | map(attribute='name') | zip(_document.resources)) }}"
+    _cables: "{{ _document.connections }}"

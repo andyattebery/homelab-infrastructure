@@ -155,6 +155,14 @@
             dst_relative_file_path: homepage/config/settings.yaml
             service_name_to_restart: homepage
       tags: dashboards
+    # RackPeek, the homelab's inventory, at rackpeek.<domain_name>. rackpeek-sync fills in apps, VM sizes, operating systems and
+    # addresses every hour. Hardware and purposes are entered in RackPeek itself (role README, "Where each fact comes from").
+    - role: docker_compose_rackpeek
+      vars:
+        rackpeek_sync_dsm_url: http://dashboard-services-manager:8080
+        rackpeek_sync_prometheus_url: http://prometheus:9090
+        rackpeek_sync_healthchecks_url: "{{ healthchecks_server_url }}/ping/{{ rackpeek_sync_healthchecks_uuid }}"
+      tags: rackpeek
     - role: docker_compose
       vars:
         docker_compose_src_file_path: files/docker-01/docker-compose-utilities.yml

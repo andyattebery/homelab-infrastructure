@@ -88,8 +88,9 @@ M.2 slots reported via DMI: 1× Socket 3 NVMe (x4, used), 1× Socket 1-SD (x1, W
 Same chassis class and slot constraints as vm-host-01.
 
 The node is idle by design. Guest placement moves and is recorded in
-[host-inventory.md](host-inventory.md); it does not change the table above, because no guest disk
-is local — every one is on `pve_pool`, the Ceph RBD pool that spans all three OSDs.
+[RackPeek](../ansible/roles/docker_compose_rackpeek/README.md); it does not change the table above,
+because no guest disk is local — every one is on `pve_pool`, the Ceph RBD pool that spans all three
+OSDs.
 
 ## htpc-01 (Bazzite — AMD Ryzen 5 5600GE)
 

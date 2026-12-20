@@ -1,3 +1,7 @@
 ---
 # llama-swap runs on htpc-01; nothing on this host serves a model.
 ldr_llm_endpoint_url: "https://llama-swap.htpc-01.{{ domain_name }}/v1"
+
+# docker_compose_rackpeek: the key of RackPeek's API and MCP server, and the Healthchecks check that rackpeek-sync pings.
+rackpeek_api_key: "{{ vault_rackpeek_api_key }}"
+rackpeek_sync_healthchecks_uuid: "{{ vault_rackpeek_sync_healthchecks_uuid }}"

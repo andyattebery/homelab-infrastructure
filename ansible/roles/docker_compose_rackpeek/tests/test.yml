@@ -1,0 +1,550 @@
+---
+# Runs docker_compose_rackpeek for real on this machine's Docker daemon: the real RackPeek image and the real job, with one stand-in
+# container for DSM, Prometheus, Healthchecks and the machines' DNS names. It contacts no host. The first run downloads
+# aptacode/rackpeek and python:3-alpine, about 150 MB.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose_rackpeek/tests/inventory \
+#       roles/docker_compose_rackpeek/tests/test.yml
+#
+# The job's own logic is in test_rackpeek_sync.py, with every system faked. This one is for what only the real RackPeek can show:
+# that it keeps what was entered by hand, that a repeated pass changes nothing, and that deleting over MCP works.
+- name: Test docker_compose_rackpeek
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # group_vars/all is not loaded under `-i <file>`, and these four are what docker_compose writes into every .env.
+    # Literals: no vault, no real domain.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    # Play vars, which outrank role defaults. Each turns off a docker_compose step that needs root, a docker group or a registry.
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_should_pull: false
+
+    rackpeek_api_key: NotARealKey0123456789NotARealKey0123456789
+    # Only root can give a folder to the image's own user. Docker on a Mac lets any user write to the bind mount.
+    rackpeek_uid: "{{ ansible_facts['user_uid'] }}"
+    rackpeek_gid: "{{ ansible_facts['user_gid'] }}"
+    rackpeek_sync_dsm_url: http://dsm:8000
+    rackpeek_sync_prometheus_url: http://prometheus:8000
+    rackpeek_sync_healthchecks_url: http://healthchecks:8000/ping/0f0e0d0c
+
+    docker_compose_dst_directory_path: "{{ _tmp.path }}/{{ _project }}"
+    docker_compose_dst_data_directory_path: "{{ _tmp.path }}/data"
+    _compose_file: "{{ docker_compose_dst_directory_path }}/docker-compose-rackpeek.yaml"
+    _state_file: "{{ docker_compose_dst_data_directory_path }}/rackpeek-sync/state/missing.json"
+
+    _gib: 1073741824
+    _prometheus:
+      pve_guest_info:
+        - [{id: qemu/200, name: nas-a, node: pve-a, type: qemu, template: "0"}, 1]
+        - [{id: qemu/1000, name: some-template, node: pve-a, type: qemu, template: "1"}, 1]
+      pve_cpu_usage_limit: [[{id: qemu/200}, 14], [{id: qemu/1000}, 2]]
+      pve_memory_size_bytes: [["{{ {'id': 'qemu/200'} }}", "{{ 48 * _gib }}"], ["{{ {'id': 'qemu/1000'} }}", "{{ 8 * _gib }}"]]
+      pve_node_info: [[{name: pve-a}, 1]]
+      pve_version_info: [[{instance: "pve-a.example.test:8006", version: 9.3.1}, 1]]
+      node_os_info:
+        - [{instance: "nas-a.example.test:9100", pretty_name: Ubuntu 22.04.5 LTS}, 1797499000]
+        - [{instance: "pve-a.example.test:9100", pretty_name: Debian GNU/Linux 13 (trixie)}, 1797499000]
+        - [{instance: "pi-a.example.test:9100", pretty_name: NixOS 26.05 (Yarara)}, 1797499000]
+      node_memory_MemTotal_bytes:
+        - [{instance: "nas-a.example.test:9100"}, "{{ 47 * _gib }}"]
+        - [{instance: "pve-a.example.test:9100"}, "{{ 189 * _gib }}"]
+        - [{instance: "pi-a.example.test:9100"}, "{{ 8 * _gib }}"]
+      node_cpu_seconds_total:
+        - [{instance: "nas-a.example.test:9100"}, 14]
+        - [{instance: "pve-a.example.test:9100"}, 32]
+        - [{instance: "pi-a.example.test:9100"}, 4]
+
+    _apps:
+      - {name: Grafana, hostname: nas-a, url: "https://grafana.example.test", category: monitoring}
+      - {name: PiKVM, hostname: pi-a, url: "https://pikvm.example.test", category: infrastructure}
+      - {name: Immich, hostname: nas-a, url: "https://immich.example.test", category: storage}
+
+    # What is entered by hand: hardware, purposes, a cable, a service without a web page, and two machines on one address.
+    _imported:
+      version: 5
+      resources:
+        - {kind: Server, name: pve-a, ram: {size: 192}, ports: [{type: sfp+, speed: 10, count: 2}]}
+        - {kind: System, name: pve-a-pve, runsOn: [pve-a], labels: {host: pve-a}}
+        - {kind: System, name: nas-a, labels: {host: nas-a, purpose: NAS}}
+        - {kind: Server, name: pi-a}
+        - {kind: System, name: pi-a-os, runsOn: [pi-a], labels: {host: pi-a}}
+        - {kind: Server, name: pikvm}
+        - {kind: Desktop, name: desk-a}
+        - {kind: System, name: desk-a-os, os: Windows 11 Pro, runsOn: [desk-a], labels: {host: desk-a}}
+        - {kind: System, name: wsl-a, os: Ubuntu 24.04, runsOn: [desk-a-os], labels: {host: wsl-a}}
+        - {kind: Service, name: Samba, runsOn: [nas-a], network: {port: 445, protocol: TCP}}
+        - {kind: Switch, name: rack-switch, ports: [{type: sfp+, speed: 10, count: 8}]}
+      connections:
+        - a: {resource: rack-switch, portGroup: 0, portIndex: 0}
+          b: {resource: pve-a, portGroup: 0, portIndex: 0}
+
+  tasks:
+    # Up front, so a stopped daemon reads as that rather than as a failure inside the role.
+    - name: Check the Docker daemon answers, and how many CPUs it has
+      ansible.builtin.command:
+        cmd: docker info --format {% raw %}'{{.NCPU}}'{% endraw %}
+      register: _cpus
+      changed_when: false
+
+    # The container names are fixed, so a RackPeek that already runs here would be taken over, and then removed at the end.
+    - name: Look for a RackPeek that already runs here
+      ansible.builtin.command:
+        cmd: docker ps --all --quiet --filter name=^rackpeek
+      register: _existing
+      changed_when: false
+
+    - name: Refuse to touch it
+      ansible.builtin.assert:
+        that: _existing.stdout_lines | length == 0
+        fail_msg: There are already containers named rackpeek* on this daemon. Remove them first.
+        quiet: true
+
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: rackpeek-tests
+      register: _tmp
+
+    # The stacks' directory names the Compose project. set_fact, because a `random` in vars would be drawn again at every use.
+    - name: Name the stacks' directory
+      ansible.builtin.set_fact:
+        _project: "rackpeektest{{ 999999 | random }}"
+
+    - name: See whether this daemon has a traefik network of its own
+      ansible.builtin.command:
+        cmd: docker network ls --quiet --filter name=^traefik$
+      register: _traefik
+      changed_when: false
+
+    - name: Run the suite
+      block:
+        - name: Create the traefik network
+          when: _traefik.stdout_lines | length == 0
+          ansible.builtin.command:
+            cmd: docker network create traefik
+          changed_when: true
+
+        - name: Create the stand-ins' directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}/stand-ins"
+            state: directory
+            mode: "0777"
+
+        - name: Write what DSM and Prometheus answer
+          ansible.builtin.copy:
+            content: "{{ item.value | to_json }}"
+            dest: "{{ _tmp.path }}/stand-ins/{{ item.key }}.json"
+            mode: "0644"
+          loop: "{{ {'dsm': _apps, 'prometheus': _prometheus} | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+
+        # desk-a and wsl-a share an address, as two names of one machine do.
+        - name: Start the stand-ins
+          ansible.builtin.command:
+            argv:
+              - docker
+              - run
+              - --detach
+              - --name={{ _project }}
+              - --network=traefik
+              - --network-alias=dsm
+              - --network-alias=prometheus
+              - --network-alias=healthchecks
+              - --network-alias=nas-a.example.test
+              - --network-alias=desk-a.example.test
+              - --network-alias=wsl-a.example.test
+              - --volume={{ playbook_dir }}/stand_ins.py:/stand_ins.py:ro
+              - --volume={{ _tmp.path }}/stand-ins:/data
+              - python:3-alpine
+              - python
+              - /stand_ins.py
+          changed_when: true
+
+        # ---------- 1. refused before anything is written ----------
+        - name: Deploy with a key that has a symbol in it
+          block:
+            - name: Deploy it
+              ansible.builtin.include_role:
+                name: docker_compose_rackpeek
+              vars:
+                rackpeek_api_key: "NotARealKey0123456789NotARealKey#23456789"
+
+            - name: Not reached when the role fails as it should
+              ansible.builtin.fail:
+                msg: the role took a key with a symbol in it
+          rescue:
+            - name: It failed in the role's own check, without printing the key
+              ansible.builtin.assert:
+                that:
+                  - "'rackpeek_api_key' in ansible_failed_result.msg"
+                  - "'NotARealKey' not in ansible_failed_result.msg"
+
+        - name: Stat the stack's directory
+          ansible.builtin.stat:
+            path: "{{ docker_compose_dst_directory_path }}"
+          register: _written
+
+        - name: Nothing was written
+          ansible.builtin.assert:
+            that: not _written.stat.exists
+
+        # ---------- 2. a fresh deploy ----------
+        - name: Deploy RackPeek
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: Read what RackPeek holds
+          ansible.builtin.include_tasks: read_rackpeek.yml
+
+        - name: The job filled it, and said so
+          ansible.builtin.assert:
+            that:
+              - rackpeek_sync_run is changed
+              - _entries | sort(case_sensitive=true) == ['Grafana', 'Immich', 'PiKVM', 'nas-a', 'pi-a-os', 'pve-a-pve']
+              - (rackpeek_sync_run.stdout | from_json).without_hardware | sort(case_sensitive=true) == ['pi-a-os', 'pve-a-pve']
+              - _entries['nas-a'].runsOn == ['pve-a-pve']
+
+        # ---------- 3. what is entered by hand, and the job on top of it ----------
+        # Deleted first, so that the import comes before the job, as a name clash needs it: PiKVM is an app and a machine.
+        - name: Delete the app that has a machine's name
+          ansible.builtin.include_tasks: ask_rackpeek.yml
+          vars:
+            _what: delete PiKVM
+            _path: mcp
+            _body: {jsonrpc: "2.0", id: 1, method: tools/call, params: {name: delete_resource, arguments: {name: PiKVM}}}
+
+        - name: Import what is entered by hand
+          ansible.builtin.include_tasks: ask_rackpeek.yml
+          vars:
+            _what: the import
+            _path: api/inventory
+            _body: {mode: Merge, yaml: "{{ _imported | to_yaml }}"}
+
+        - name: Run the role on the imported inventory
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: Read what RackPeek holds after the import
+          ansible.builtin.include_tasks: read_rackpeek.yml
+
+        - name: Nothing is doubled, and each has what the other knows
+          ansible.builtin.assert:
+            that:
+              - >-
+                _entries | sort(case_sensitive=true) == ['Grafana', 'Immich', 'PiKVM web', 'Samba', 'desk-a', 'desk-a-os', 'nas-a', 'pi-a', 'pi-a-os', 'pikvm',
+                'pve-a', 'pve-a-pve', 'rack-switch', 'wsl-a']
+              - _entries['pikvm'].kind == 'Server'
+              - "_entries['nas-a'].labels == {'host': 'nas-a', 'purpose': 'NAS', 'vmid': '200'}"
+              - _entries['nas-a'].ram == 48 and _entries['nas-a'].cores == 14
+              - _entries['nas-a'].os == 'Ubuntu 22.04.5 LTS'
+              - _entries['nas-a'].runsOn == ['pve-a-pve', 'pve-a']
+              - _entries['pve-a-pve'].os == 'Proxmox VE 9.3.1' and _entries['pve-a-pve'].runsOn == ['pve-a']
+              - _entries['pve-a'].ram.size == 192
+              - _entries['PiKVM web'].runsOn == ['pi-a-os']
+              - (rackpeek_sync_run.stdout | from_json).without_hardware == []
+
+        # Two systems at one address are two machines' worth of facts: RackPeek can take one address for one machine.
+        - name: Two machines on one address stay two entries
+          ansible.builtin.assert:
+            that:
+              - _entries['desk-a-os'].ip is match('^[0-9.]+$')
+              - _entries['desk-a-os'].ip == _entries['wsl-a'].ip
+              - _entries['desk-a-os'].os == 'Windows 11 Pro' and _entries['wsl-a'].os == 'Ubuntu 24.04'
+
+        # ---------- 4. nothing to do ----------
+        - name: Run the role again
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: The second run changed nothing
+          ansible.builtin.assert:
+            that:
+              - rackpeek_sync_run is not changed
+              - docker_compose_up_result is not changed
+
+        # RackPeek reads its file again at a start. A value that came back different would change on every run from then on. With a tenth
+        # of a CPU the start takes seconds, as it can on a slow host: a role that doesn't wait for it fails here.
+        - name: Slow RackPeek down, and stop it
+          ansible.builtin.command:
+            cmd: "{{ item }}"
+          loop:
+            - docker update --cpus 0.1 rackpeek
+            - docker stop rackpeek
+          changed_when: true
+
+        - name: Run the role, which starts it again
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: The run after a restart changed nothing in RackPeek
+          ansible.builtin.assert:
+            that: rackpeek_sync_run is not changed
+
+        - name: Give RackPeek its CPUs back
+          ansible.builtin.command:
+            cmd: docker update --cpus {{ _cpus.stdout }} rackpeek
+          changed_when: true
+
+        # ---------- 5. edits in RackPeek ----------
+        - name: Edit in RackPeek what the job doesn't own, and one thing it does
+          ansible.builtin.include_tasks: ask_rackpeek.yml
+          vars:
+            _what: the edits
+            _path: api/inventory
+            _body:
+              mode: Merge
+              yaml: |
+                version: 5
+                resources:
+                - {kind: System, name: nas-a, notes: my note, tags: [mine], labels: {purpose: my purpose}, ram: 1}
+                - {kind: Server, name: pve-a, ram: {size: 256}}
+                - {kind: Service, name: Grafana, notes: my other note}
+                - {kind: Server, name: my-server, ports: [{type: rj45, speed: 1, count: 1}]}
+                connections:
+                - {a: {resource: rack-switch, portGroup: 0, portIndex: 1}, b: {resource: my-server, portGroup: 0, portIndex: 0}}
+
+        - name: Rename a machine, a guest and an app
+          ansible.builtin.include_tasks: ask_rackpeek.yml
+          loop:
+            - {name: pi-a-os, newName: the little Pi}
+            - {name: nas-a, newName: the NAS}
+            - {name: Immich, newName: photos}
+          loop_control:
+            loop_var: _rename
+          vars:
+            _what: "rename {{ _rename.name }}"
+            _path: mcp
+            _body: {jsonrpc: "2.0", id: 1, method: tools/call, params: {name: rename_resource, arguments: "{{ _rename }}"}}
+
+        - name: Run the role after the edits
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: Read what RackPeek holds after the edits
+          ansible.builtin.include_tasks: read_rackpeek.yml
+
+        - name: The edits are still there, and the job's own value is back
+          ansible.builtin.assert:
+            that:
+              - >-
+                _entries | sort(case_sensitive=true) == ['Grafana', 'PiKVM web', 'Samba', 'desk-a', 'desk-a-os', 'my-server', 'photos', 'pi-a', 'pikvm', 'pve-a',
+                'pve-a-pve', 'rack-switch', 'the NAS', 'the little Pi', 'wsl-a']
+              - _entries['the NAS'].notes == 'my note' and _entries['the NAS'].tags == ['mine']
+              - _entries['the NAS'].labels.purpose == 'my purpose'
+              - _entries['the NAS'].ram == 48
+              - _entries['Grafana'].notes == 'my other note' and _entries['Grafana'].runsOn == ['the NAS']
+              - _entries['pve-a'].ram.size == 256
+              - _cables | length == 2
+
+        # ---------- 6. an app that is gone ----------
+        - name: Take Grafana off DSM's list
+          ansible.builtin.copy:
+            content: "{{ _apps | rejectattr('name', 'equalto', 'Grafana') | to_json }}"
+            dest: "{{ _tmp.path }}/stand-ins/dsm.json"
+            mode: "0644"
+
+        - name: Run the role on the day Grafana goes
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: Read the dates the job keeps
+          ansible.builtin.slurp:
+            src: "{{ _state_file }}"
+          register: _state
+
+        - name: Grafana is only noted as missing
+          ansible.builtin.assert:
+            that:
+              - rackpeek_sync_run is not changed
+              - (rackpeek_sync_run.stdout | from_json).missing.keys() | list == ['Grafana']
+              - _state.content | b64decode | from_json | length == 1
+
+        - name: Make that a week ago
+          vars:
+            _id: "{{ _state.content | b64decode | from_json | first }}"
+          ansible.builtin.copy:
+            content: "{{ {_id: '%Y-%m-%d' | strftime(ansible_facts['date_time']['epoch'] | int - 8 * 86400)} | to_json }}"
+            dest: "{{ _state_file }}"
+            mode: "0644"
+
+        - name: Run the role a week later
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: Read what RackPeek holds a week later
+          ansible.builtin.include_tasks: read_rackpeek.yml
+
+        - name: Grafana is gone, and nothing else is
+          ansible.builtin.assert:
+            that:
+              - (rackpeek_sync_run.stdout | from_json).deleted == ['Grafana']
+              - rackpeek_sync_run is changed
+              - "'Grafana' not in _entries"
+              - _entries | length == 14
+
+        # ---------- 7. a new version of the job ----------
+        # Python has read the script once, at the start. Without a restart the hourly job would go on with the old one. This comes before
+        # the next case, which changes the compose file: the run after that recreates the container, restart or no restart.
+        - name: Make the deployed script an older one
+          ansible.builtin.lineinfile:
+            path: "{{ docker_compose_dst_data_directory_path }}/rackpeek-sync/rackpeek_sync.py"
+            line: "# an older version"
+
+        - name: Read when both containers started
+          ansible.builtin.command:
+            cmd: docker inspect --format {% raw %}'{{.State.StartedAt}}'{% endraw %} rackpeek rackpeek-sync
+          register: _started_before
+          changed_when: false
+
+        - name: Run the role with the new script
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: Read again when both containers started
+          ansible.builtin.command:
+            cmd: docker inspect --format {% raw %}'{{.State.StartedAt}}'{% endraw %} rackpeek rackpeek-sync
+          register: _started_after
+          changed_when: false
+
+        - name: The job was restarted, and RackPeek wasn't
+          ansible.builtin.assert:
+            that:
+              - _started_before.stdout_lines[0] == _started_after.stdout_lines[0]
+              - _started_before.stdout_lines[1] != _started_after.stdout_lines[1]
+
+        # ---------- 8. a source that is down ----------
+        - name: Read the pings so far
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/stand-ins/pings"
+          register: _pings_before
+
+        - name: Deploy with DSM out of reach
+          block:
+            - name: Deploy it
+              ansible.builtin.include_role:
+                name: docker_compose_rackpeek
+              vars:
+                rackpeek_sync_dsm_url: http://dsm:9
+
+            - name: Not reached when the role fails as it should
+              ansible.builtin.fail:
+                msg: a source is down, and the role said nothing
+          rescue:
+            - name: The run failed and names the source
+              ansible.builtin.assert:
+                that: "\"DSM didn't answer\" in rackpeek_sync_run.stdout"
+
+        - name: Read the pings again
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/stand-ins/pings"
+          register: _pings_after
+
+        - name: Read what RackPeek holds with DSM out of reach
+          ansible.builtin.include_tasks: read_rackpeek.yml
+
+        - name: No app was deleted, and Healthchecks heard of no success
+          ansible.builtin.assert:
+            that:
+              - _entries | length == 14
+              - _pings_before.content | b64decode | length > 0
+              - _pings_after.content == _pings_before.content
+
+        # ---------- 9. what is on the host ----------
+        - name: Read the compose file
+          ansible.builtin.slurp:
+            src: "{{ _compose_file }}"
+          register: _compose
+
+        - name: List the published ports
+          ansible.builtin.command:
+            cmd: docker ps --filter name=^rackpeek(-sync)?$ --format {% raw %}'{{.Names}} {{.Ports}}'{% endraw %}
+          register: _ports
+          changed_when: false
+
+        # The .env is 0600, the compose file 0644.
+        - name: The key isn't in the compose file, and no port is published
+          ansible.builtin.assert:
+            that:
+              - rackpeek_api_key not in (_compose.content | b64decode)
+              - "'0f0e0d0c' not in (_compose.content | b64decode)"
+              - "'->' not in _ports.stdout"
+              - _ports.stdout_lines | length == 2
+
+        # ---------- 10. a guest that is replaced ----------
+        # The usual rebuild: the old VM is renamed and kept for a while, and the new one gets its name. The notes are about the name.
+        - name: Rename the guest in Proxmox, and add another with its name
+          vars:
+            _guests:
+              - [{id: qemu/200, name: nas-a-old, node: pve-a, type: qemu, template: "0"}, 1]
+              - [{id: qemu/204, name: nas-a, node: pve-a, type: qemu, template: "0"}, 1]
+          ansible.builtin.copy:
+            content: "{{ _prometheus | combine({'pve_guest_info': _guests}) | to_json }}"
+            dest: "{{ _tmp.path }}/stand-ins/prometheus.json"
+            mode: "0644"
+
+        - name: Run the role after the swap
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+
+        - name: Read what RackPeek holds after the swap
+          ansible.builtin.include_tasks: read_rackpeek.yml
+
+        - name: The new guest has the entry with the notes, and the old one gets its own
+          ansible.builtin.assert:
+            that:
+              - _entries['the NAS'].labels.vmid == '204'
+              - _entries['the NAS'].notes == 'my note'
+              - _entries['nas-a-old'].labels.vmid == '200'
+              - _entries | length == 15
+              - (rackpeek_sync_run.stdout | from_json).missing == {}
+
+        # ---------- 11. absent ----------
+        - name: Remove the stack
+          ansible.builtin.include_role:
+            name: docker_compose_rackpeek
+          vars:
+            docker_compose_state: absent
+
+        - name: List what is left
+          ansible.builtin.command:
+            cmd: docker ps --all --quiet --filter name=^rackpeek(-sync)?$
+          register: _left
+          changed_when: false
+
+        - name: Both containers are gone
+          ansible.builtin.assert:
+            that: _left.stdout_lines | length == 0
+
+      always:
+        - name: Take down whatever the suite started
+          ansible.builtin.command:
+            cmd: "{{ item }}"
+          loop:
+            - docker compose --project-name {{ _project }} down --remove-orphans
+            - docker rm --force {{ _project }}
+          changed_when: false
+          failed_when: false
+
+        - name: Remove the traefik network, if the suite created it
+          when: _traefik.stdout_lines | length == 0
+          ansible.builtin.command:
+            cmd: docker network rm traefik
+          changed_when: false
+          failed_when: false
+
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent
