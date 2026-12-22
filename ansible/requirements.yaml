@@ -59,6 +59,7 @@ roles:
   - name: geerlingguy.postfix
   - name: geerlingguy.security
   - name: ironicbadger.snapraid
+  # Over https, which needs no GitHub ssh key: claude-01 has none.
   - name: oefenweb.locales
-    src: git@github.com:Oefenweb/ansible-locales.git
+    src: https://github.com/Oefenweb/ansible-locales.git
     scm: git

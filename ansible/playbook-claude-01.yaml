@@ -13,6 +13,8 @@
 #                        must run through both moves
 #   --tags failover_away play 5's first half: vm-host-02 into node maintenance, claude-01 on vm-host-01
 #   --tags failover_home play 5's second half: maintenance off, claude-01 back on vm-host-02
+# Docker, mise, your shared Claude settings and CLAUDE.md, and Claude's own mise and git dotfiles, in
+# play 2, have no tag: only a full run applies them.
 #
 # docs/claude-01.md has the why and the traps.
 
@@ -197,7 +199,8 @@
             timeout: 900
 
 # --------------------------------------------------------------------------------------
-# Claude Code and its Remote Control server (`claude`), and the fleet baseline (`baseline`).
+# Claude Code and its Remote Control server (`claude`), the fleet baseline (`baseline`), and, with no
+# tag, Docker, mise, your shared Claude settings and CLAUDE.md, and Claude's own mise and git dotfiles.
 - name: Configure claude-01
   hosts: claude-01
   become: true
@@ -298,6 +301,18 @@
         password: "!"
         password_lock: true
 
+    # What Claude needs to run this repo from here: Docker for nix/scripts/nix-shell.sh, and mise
+    # for the Python that ansible/ uses. Docker's role also puts the account in the docker group
+    # (docker_users, host_vars). That comes before the account's user manager first starts: Claude's
+    # sessions run under it, and it keeps the groups it started with.
+    - name: Install Docker
+      ansible.builtin.import_role:
+        name: geerlingguy.docker
+
+    - name: Install mise
+      ansible.builtin.import_role:
+        name: mise
+
     # The keys the fleet trusts, so the phone (Blink, ServerCat) and the Mac can ssh in and attach to
     # the server's tmux session.
     - name: Authorize your GitHub keys for it
@@ -343,17 +358,6 @@
         - {path: "/home/{{ claude_01_user }}/.config/systemd", mode: "0755"}
         - {path: "/home/{{ claude_01_user }}/.config/systemd/user", mode: "0755"}
 
-    # The Mac's global instructions, copied on every run so the two machines' Claude follows the
-    # same rules. Settings stay yours to set on the VM: this copies no settings.json.
-    - name: Give Claude your global instructions
-      tags: [claude]
-      ansible.builtin.copy:
-        src: "{{ lookup('ansible.builtin.env', 'HOME') }}/.claude/CLAUDE.md"
-        dest: "/home/{{ claude_01_user }}/.claude/CLAUDE.md"
-        owner: "{{ claude_01_user }}"
-        group: "{{ claude_01_user }}"
-        mode: "0644"
-
     - name: Install the Remote Control restart loop
       tags: [claude]
       ansible.builtin.copy:
@@ -372,6 +376,10 @@
           # No flags, deliberately. A restart in the same directory brings back every session the
           # server was serving; --no-create-session-in-dir would make each stop archive them.
           #
+          # mise's shims go first on PATH. The server's sessions, their Bash commands and their MCP
+          # servers inherit this environment, so they find the tools in claude's mise config.
+          eval "$(mise activate bash --shims)"
+
           # Backoff: 5 s, doubling to 300 s; back to 5 s after a run that lasted over 10 minutes.
           delay=5
           while true; do
@@ -439,6 +447,84 @@
       tags: [baseline]
       ansible.builtin.import_role:
         name: configure_server
+
+    # Your shared Claude settings and global CLAUDE.md, from the dotfiles. Root's own clone, so Claude can
+    # read both and change neither. In /opt, because Claude's account can't enter /root or ansible_user's
+    # home.
+    - name: Clone your dotfiles for root
+      ansible.builtin.git:
+        repo: https://github.com/andyattebery/dotfiles.git
+        dest: /opt/dotfiles
+        recursive: false
+
+    - name: Label root a workstation for your dotfiles
+      ansible.builtin.lineinfile:
+        path: /root/.config/dotfiles/labels
+        line: workstation
+        create: true
+        mode: "0644"
+
+    # Makes /etc/claude-code/managed-settings.json, the one place Claude Code looks, a link into the clone.
+    - name: Link your dotfiles' root files
+      ansible.builtin.command:
+        cmd: ./link_dotfiles.fish --only root
+        chdir: /opt/dotfiles
+      register: claude_root_dotfiles
+      changed_when: "'ln -s' in claude_root_dotfiles.stdout"
+
+    - name: Link your global CLAUDE.md
+      ansible.builtin.file:
+        src: /opt/dotfiles/claude/dotfiles/claude/CLAUDE.md
+        dest: "/home/{{ claude_01_user }}/.claude/CLAUDE.md"
+        state: link
+        force: true
+
+    # Claude Code starts without the settings when it can't read them, and doesn't say so.
+    - name: Check that Claude can read both
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.command: test -r /etc/claude-code/managed-settings.json -a -r /home/{{ claude_01_user }}/.claude/CLAUDE.md
+      changed_when: false
+
+    # Claude's own dotfiles: a clone it can change, of which only mise and git are linked. Its labels pick
+    # its own mise list (claude) and gh's sign-in for git (gh-credential). A full run resets the clone to
+    # GitHub: "if claude-01 wants to make changes to the dotfiles, it should commit them" (you, 2026-12-20).
+    # The git task would also drop commits that aren't pushed, since it resets the branch to origin's, so
+    # those stop the run instead.
+    - name: Refuse to reset Claude's unpushed dotfiles commits
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.shell: |
+        cd /home/{{ claude_01_user }}/dotfiles 2>/dev/null || exit 0
+        git rev-list --count '@{u}..HEAD'
+      register: claude_dotfiles_ahead
+      changed_when: false
+      failed_when: "claude_dotfiles_ahead.rc != 0 or claude_dotfiles_ahead.stdout not in ['', '0']"
+
+    - name: Clone your dotfiles for Claude
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.git:
+        repo: https://github.com/andyattebery/dotfiles.git
+        dest: /home/{{ claude_01_user }}/dotfiles
+        recursive: false
+        force: true
+
+    - name: Label Claude's account for your dotfiles
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.lineinfile:
+        path: /home/{{ claude_01_user }}/.config/dotfiles/labels
+        line: "{{ item }}"
+        create: true
+        mode: "0644"
+      loop:
+        - claude
+        - gh-credential
+
+    - name: Link your mise and git dotfiles for Claude
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.command:
+        cmd: ./link_dotfiles.fish --apps mise,git
+        chdir: /home/{{ claude_01_user }}/dotfiles
+      register: claude_dotfiles_link
+      changed_when: "'ln -s' in claude_dotfiles_link.stdout"
 
 # --------------------------------------------------------------------------------------
 # On demand, never in a plain run: restart the Remote Control unit (`--tags rc_restart`, which sends

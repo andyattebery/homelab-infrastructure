@@ -20,7 +20,8 @@ closed. It is headless: no desktop, no browser. Computer use isn't available on 
 | `playbook-prod-proxmox-cluster.yaml` | `pve_api_role` | The token's PVE role, `Ansible`, including `VM.Clone`, set as root on the designated runner |
 | `playbook-prod-proxmox-cluster.yaml` | `ha` | `vm:130` and `ha-group-claude` |
 | `playbook-claude-01.yaml` | `vm` | Clone, size, cloud-init, MAC, disk and start, through the token, on whichever node holds the VM |
-| `playbook-claude-01.yaml` | `claude` | Claude Code from Anthropic's apt repo, the `andy` account, the Remote Control user unit |
+| `playbook-claude-01.yaml` | `claude` | Claude Code from Anthropic's apt repo, the `claude` account, the Remote Control user unit |
+| `playbook-claude-01.yaml` | (none) | Docker and mise, for Claude to run this repo; your shared Claude settings and `CLAUDE.md`; Claude's own mise and git dotfiles. Only a full run applies them |
 | `playbook-claude-01.yaml` | `baseline` | `configure_server` |
 | `playbook-claude-01.yaml` | `rc_restart`, `reboot`, `failover_test`, `failover_away`, `failover_home` | On demand only (`never`); see "Checks" |
 
@@ -36,14 +37,20 @@ too, while vm-host-02 is in maintenance. With vm-host-02 down, it can't run at a
 
 - **`services`** (`ansible_user`) is the playbooks' account, with passwordless sudo, as on every
   host.
-- **`andy`** is the account Claude Code runs as. It has no password and no sudo, and logs in with the
+- **`claude`** is the account Claude Code runs as. It has no password and no sudo, and logs in with the
   keys the fleet trusts (your GitHub keys and the Blink, ideapad_3, ServerCat and Steam Deck keys).
   Packages and system state belong to the playbook. A Claude that could sudo would drift the machine
   by hand.
+  - It is in the `docker` group, to run `nix/scripts/nix-shell.sh`. Docker runs as root and does what anyone in
+    that group asks, so Claude can take full control of claude-01 through it. Having no sudo keeps ordinary
+    commands from changing the machine. It doesn't stop a session that sets out to.
+  - Its sessions run under the account's user manager, which keeps the groups it started with. After adding
+    `claude` to a group, reboot (`--tags reboot`). A new VM doesn't need that: the playbook adds it to `docker`
+    before that manager first starts.
 
 ## Remote Control
 
-The server is `claude remote-control`, run by andy's systemd user unit `claude-remote-control.service`
+The server is `claude remote-control`, run by claude's systemd user unit `claude-remote-control.service`
 inside the tmux session `claude-rc`, in `~/Projects`. Lingering is on, so it starts at boot with nobody
 logged in. It makes outbound HTTPS connections only and listens on no port.
 
@@ -73,26 +80,51 @@ A restart loses only what was in flight: a running turn, a command Claude had st
 covers the repo (`origin=Anthropic,codename=stable`). After an upgrade, new sessions start on the new
 version without a restart. The server itself moves to it at its next restart.
 
-**Settings** are yours to set on the machine: `~andy/.claude/settings.json`, for example
-`permissions.defaultMode`. The playbook copies only your global `CLAUDE.md` from the Mac, on every
-run.
+**Your shared settings and global `CLAUDE.md`** come from the dotfiles repo, under `claude/`. Root has its own clone in
+`/opt/dotfiles`, so `claude` can read both and edit neither:
+- `/etc/claude-code/managed-settings.json` is a link to the settings. The dotfiles' linker makes it (`--only root`), because
+  root has the `workstation` label. Claude Code looks nowhere else for them.
+- `~claude/.claude/CLAUDE.md` is a link to yours. That folder is Claude's own, so it could replace the link. A full run puts
+  it back.
+
+A change arrives with a push and a full run, or a pull in `/opt/dotfiles`. Claude Code starts without the settings, and
+doesn't say so, when it can't read them, so a run fails if `claude` can't read one of the two files. What the settings don't
+cover is yours to set in `~claude/.claude/settings.json`.
+
+**Claude's own dotfiles** are its own clone of the dotfiles repo, `~claude/dotfiles`, with only `mise` and `git` linked
+from it (`link_dotfiles.fish --apps mise,git`). Its labels, in `~claude/.config/dotfiles/labels`, are `claude` and
+`gh-credential`:
+- **git:** your `gitconfig`, `gitconfig.user` and `gitignore`, so Claude's commits carry your name and email. Your
+  `gitconfig` includes `~/.gitconfig.local` last, and the `gh-credential` label links one that sends github.com to gh's
+  sign-in and turns your `store` helper off there. Don't run `gh auth setup-git`: it would write into `~/.gitconfig`, a
+  link into the clone.
+- **mise:** your base list and Claude's own, `mise/dotfiles.claude/config/mise/conf.d/claude.toml`. That file sends new
+  `mise use -g` tools to itself, through the link into the clone, and mise installs them at once. Keeping one is a commit
+  and push in `~claude/dotfiles`.
+
+A full run resets the clone to GitHub: a change that isn't committed is discarded, and a commit that isn't pushed stops
+the run, because the reset would drop it. The restart loop puts mise's shims first on `PATH`
+(`mise activate bash --shims`), so sessions, their commands and MCP servers find the tools. A shim fails in a folder whose
+mise config isn't trusted. On a rebuilt VM, nothing in the two lists is installed until `mise install` runs as `claude`.
 
 ## One-time sign-ins
 
-Each runs in an ssh session as `andy`. Nothing on the machine holds a browser session.
+Each runs in an ssh session as `claude`. Nothing on the machine holds a browser session.
 
-    ssh -t andy@claude-01 claude auth login        # open the URL elsewhere, paste the code back
-    ssh -t andy@claude-01 tmux attach -t claude-rc # answer the trust prompt and "Enable Remote Control?"
-    ssh -t andy@claude-01 gh auth login            # a one-time code entered at github.com/login/device
+    ssh -t claude@claude-01 claude auth login        # open the URL elsewhere, paste the code back
+    ssh -t claude@claude-01 tmux attach -t claude-rc # answer the trust prompt and "Enable Remote Control?"
+    ssh -t claude@claude-01 gh auth login            # a one-time code entered at github.com/login/device
 
-Detach from tmux with `Ctrl-b d`. Left unanswered, the trust prompt for `~/Projects` ended with the
-server exiting after about 40 seconds (seen twice), and the loop asked again.
+Detach from tmux with `Ctrl-b d`. The trust question opens with "No, cancel" selected: move to "Yes, I
+trust this folder" before you press Enter.
 
 ## Checks
 
-    sudo journalctl -t claude-rc -n 20                                   # restarts and why
-    sudo -u andy tmux capture-pane -p -t claude-rc | tail                # the server's own screen
-    sudo systemctl --machine=andy@ --user status claude-remote-control   # the unit
+    sudo journalctl -t claude-rc -n 20                                    # restarts and why
+    sudo -u claude tmux capture-pane -p -t claude-rc | tail               # the server's own screen
+    sudo systemctl --machine=claude@ --user status claude-remote-control  # the unit
+    sudo -iu claude claude doctor </dev/null | grep managed-settings.json # "Claude Code still reads it"
+    sudo -u claude git -C /home/claude/dotfiles status --short --branch  # Claude's dotfiles: anything not pushed?
 
 `systemctl is-active` alone is not health here: a tmux that started and a server that exited look
 alike. Read the pane or the journal.
