@@ -2,3 +2,9 @@
 # (Debian convention), not /usr/local/bin. Pointing at the actual install
 # path so the github_release_install idempotency check finds the binary.
 topgrade_bin_path: /usr/bin/topgrade
+
+# The release to install, as a tag. Empty installs the newest.
+# Since v18.0.0 topgrade builds its .deb on Ubuntu 24.04, so it needs glibc 2.39. Ubuntu 22.04 has
+# 2.35 ("Dependency is not satisfiable: libc6 (>= 2.39)"), so it stays on v17.17.0, the last release
+# built on 22.04. The on-host updater keeps the same pin.
+topgrade_release_tag: "{{ 'v17.17.0' if ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] == '22.04' else '' }}"

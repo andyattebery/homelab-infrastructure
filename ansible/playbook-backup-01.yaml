@@ -111,8 +111,9 @@
             recursive: true
             frequently: 0
             hourly: 0
-            daily: 30
-            monthly: 1
+            # Two dailies: what the 04:00 syncoid to offsite-nas needs. PBS keeps the history.
+            daily: 2
+            monthly: 0
             yearly: 0
 
     - name: Configure offsite-nas as a syncoid destination
