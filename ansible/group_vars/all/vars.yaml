@@ -12,7 +12,12 @@ timezone: "{{ vault_timezone }}"
 backup_01_syncoid_ssh_private_key: "{{ vault_backup_01_syncoid_ssh_private_key }}"
 backup_01_syncoid_ssh_public_key: "{{ vault_backup_01_syncoid_ssh_public_key }}"
 blink_ssh_public_key: "{{ vault_blink_ssh_public_key }}"
+# Claude logs in with this one from claude-01. Its private half is 1Password's Home Lab > "SSH Key - claude-01", which the
+# vault puts on claude-01 (host_vars/claude-01).
+claude_01_ssh_public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILoIcodTtg0WulZNlwm4e7+d+DN+k/jPkzXceM3ZB5hC
 ideapad_3_ssh_public_key: "{{ vault_ideapad_3_ssh_public_key }}"
+# Ansible logs in with this one. It is public already, on the GitHub account.
+macbook_pro_01_ssh_public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINbbqGPcNfykhW1otDDfnW5NspRaHJYbpVVu+ZpobYtb
 nas_01_syncoid_ssh_private_key: "{{ vault_nas_01_syncoid_ssh_private_key }}"
 nas_01_syncoid_ssh_public_key: "{{ vault_nas_01_syncoid_ssh_public_key }}"
 offsite_homeassistant_ssh_public_key: "{{ vault_offsite_homeassistant_ssh_public_key }}"
@@ -22,12 +27,28 @@ servercat_ssh_public_key: "{{ vault_servercat_ssh_public_key }}"
 steamdeck_ssh_public_key: "{{ vault_steamdeck_ssh_public_key }}"
 work_laptop_01_ssh_public_key: "{{ vault_work_laptop_01_ssh_public_key }}"
 
+# The keys that may log in as ansible_user, and as Claude's account on claude-01. roles/ssh_authorized_keys puts them there:
+# through configure_server, in a few playbooks by itself, and through playbook-ssh-authorized-keys.yaml on every host but eta.
+ssh_authorized_keys_present:
+  - "{{ blink_ssh_public_key }}"
+  - "{{ claude_01_ssh_public_key }}"
+  - "{{ ideapad_3_ssh_public_key }}"
+  - "{{ macbook_pro_01_ssh_public_key }}"
+  - "{{ servercat_ssh_public_key }}"
+  - "{{ steamdeck_ssh_public_key }}"
+# Keys to take off a host that still has them.
+ssh_authorized_keys_absent:
+  # Forgejo's push mirror. It is on the GitHub account, and until 2026-12-22
+  # configure_server authorized every key there.
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICeC9EaHN+zyNwdE9iE/zw13Um3u204kZdIy2bOuZYyj
+  # Older keys, still on several hosts until 2026-12-22. The first is an old one of
+  # this Mac's. None had logged in to nas-host-01 since at least 2026-06.
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMUou4k2gaMt+EFFxhTUrBNPQTjT0aYZdrGq9vPrzmSz
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICTNadaedRBM0o2z513YG0z77G8ZbAFZgWa/QKCpmwGw
+  - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCfIWRqrkVLt6CDz5iniUzMn7zymYjwaKUJ4VH8emfQUXZbM8WOakhUfK3AMZIg/xCgDUnY7EXZ9yYkp/1HQNXBhT+RB/M3BQKDavZwF8uw2BB0LlbHKbrRzXllNEsud2sSSkx/Kj/lrgBlCpHNY2bxpJzG1bPfA+YhUHFmaOuIDgyBQdJO8OIiCZS4D4hO93mhvXuAVffuepQR3lqxP/yoMcAJenrHd6MRvee2HJNfREOYbgAklNfAwPsZ+dAV4PQeQamiwCyFh6L2iP7+6XxMcIorhT5g208e1PnY90XEery1w7Bj7Y62ZEzvnJSprO7SaOqrL8gxIefmb/vIN21iBvItCMHbqEMVnOXVFJ8agG4SPa0EQoYNquq05L1njDA94SphdHZqHTLFwXSZfqzcXyag8PzEQ6xslbyk6uV30/dQdcoEVJ7d0+SgszPHH88Hj6hqeD367/6BCSAHPgIl5t/bK0jSxI28W4VeLinw2DqU8REPgnl9rUxXiBvXzn96BQ/NFpSqTTUEPXlFaRir3qd4OCGD3++23bbojSoeRVFkhqQwPU3/jMMDX6SfJcRpC/evlHBuxHz9F8L5vuLKU+lto1BnebCmHoT9zWZ/YAX7KwZ+Cm1XJtIxXp8BXIJESSJQyGD+Lm2wBIZ/4ypyVOY5y3qaYYnhAVxWDgOqyw==
+
 # hosts
 backup_01_mac_address: "{{ vault_backup_01_mac_address }}"
-
-backup_01_timemachine_path: "{{ vault_backup_01_timemachine_path }}"
-backup_01_timemachine_username: "{{ vault_backup_01_timemachine_username }}"
-backup_01_timemachine_password: "{{ vault_backup_01_timemachine_password }}"
 
 claude_01_mac_address: "{{ vault_claude_01_mac_address }}"
 
@@ -66,10 +87,6 @@ offsite_pikvm_web_password: "{{ vault_offsite_pikvm_web_password }}"
 
 pikvm_api_username: "{{ vault_pikvm_api_username }}"
 pikvm_api_password: "{{ vault_pikvm_api_password }}"
-
-pikvm_hid_api_username: "{{ vault_pikvm_hid_api_username }}"
-pikvm_hid_api_password: "{{ vault_pikvm_hid_api_password }}"
-pikvm_hid_mac_address: "{{ vault_pikvm_hid_mac_address }}"
 
 vdesktop_01_mac_address: "{{ vault_vdesktop_01_mac_address }}"
 vm_host_01_mac_address: "{{ vault_vm_host_01_mac_address }}"
@@ -326,8 +343,17 @@ security_sudoers_passwordless:
 # github_release_install
 github_release_install_github_token: "{{ vault_github_release_install_github_token }}"
 
+# prometheus.prometheus.node_exporter
+# textfile_collector makes /var/lib/node_exporter, owned by root, because its timers write there as root. node_exporter's
+# role set its own owner on the same directory, so both changed it on every run. Empty, it leaves the directory alone. Its
+# collector takes its path from the same variable, so the path is given here.
+node_exporter_textfile_dir: ""
+node_exporter_enabled_collectors:
+  - systemd
+  - textfile:
+      directory: /var/lib/node_exporter
+
 # pbs_acme
-pbs_fingerprint: "{{ vault_pbs_fingerprint }}"
 pbs_api_token_name: "{{ vault_pbs_api_token_name }}"
 pbs_api_token_value: "{{ vault_pbs_api_token_value }}"
 

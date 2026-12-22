@@ -18,6 +18,11 @@
 #   this file is copied rather than templated and so cannot reference the VIP's address.
 # - adguard_home_sync_sync_successful (built-in metrics on network-01:8080/metrics):
 #   1 if last sync succeeded, 0 if it failed. Per-replica hostname label.
+#
+# Why `(metric == 0) + 1`: Grafana alerts on a series whose value isn't 0 (stateFromVal in its
+# pkg/services/ngalert/eval/eval.go), and `metric == 0` returns the 0 itself. Written that way, the
+# rules in this file missed every real failure from May to December 2026, network-03 and the sync
+# being down for hours among them.
 apiVersion: 1
 groups:
   - orgId: 1
@@ -38,7 +43,9 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: sum(keepalived_vrrp_state == 2) == 0
+              # Peers report, and none of them is Master. If no peer reports at all, this stays quiet and
+              # dns-vip-not-resolving fires.
+              expr: count(keepalived_vrrp_state) unless count(keepalived_vrrp_state == 2)
               instant: true
               refId: A
         for: 1m
@@ -72,7 +79,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: probe_success{job="dns-probe", role="vip"} == 0
+              expr: (probe_success{job="dns-probe", role="vip"} == 0) + 1
               instant: true
               refId: A
         for: 2m
@@ -107,7 +114,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: probe_success{job="dns-probe", role="node"} == 0
+              expr: (probe_success{job="dns-probe", role="node"} == 0) + 1
               instant: true
               refId: A
         for: 5m
@@ -142,7 +149,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: min(adguard_home_sync_sync_successful) == 0
+              expr: (min(adguard_home_sync_sync_successful) == 0) + 1
               instant: true
               refId: A
         for: 10m

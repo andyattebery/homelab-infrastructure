@@ -3,9 +3,15 @@
 # DKMS. A stale meta won't pull a new kernel via state=present (no-op
 # on already-installed metas), and DKMS would end up trying to build
 # against a running kernel whose headers aren't installed. state=latest
-# forces apt to upgrade the metas and pull any new deps. If the meta
-# upgrade brings in a newer kernel binary, we reboot into it before
-# letting DKMS run, so the build sees matching headers.
+# forces apt to upgrade the metas and pull any new deps.
+#
+# A host that runs the driver is not rebooted for a newer kernel:
+# installing a kernel makes DKMS build for it, and dkms_autoinstall.yaml
+# makes sure. A play runs this on all its hosts at once, so rebooting for
+# each new kernel would take a whole cluster down together. Only when the
+# running kernel has no driver, as on a fresh install, do we reboot into
+# the newer kernel before letting DKMS run, so the build sees matching
+# headers.
 
 - name: Detect Raspberry Pi OS kernel variant (bookworm+)
   ansible.builtin.set_fact:
@@ -84,15 +90,25 @@
 
 - name: Find the latest installed kernel under /lib/modules
   ansible.builtin.shell:
-    cmd: set -o pipefail && ls /lib/modules/ | sort -V | tail -1
+    cmd: set -o pipefail && ls {{ realtek_dkms_modules_dir | quote }}/ | sort -V | tail -1
     executable: /bin/bash
   register: realtek_dkms_latest_installed_kernel
   changed_when: false
 
-- name: Reboot if a newer kernel is installed but not running
-  when: realtek_dkms_latest_installed_kernel.stdout != ansible_facts['kernel']
+# DKMS installs into updates/dkms on Debian and Ubuntu. On a fresh install
+# that directory doesn't exist yet, and find warns that it skipped it.
+- name: Find the driver in the running kernel's DKMS modules
+  ansible.builtin.find:
+    paths: "{{ realtek_dkms_modules_dir }}/{{ ansible_facts['kernel'] }}/updates/dkms"
+    patterns: "{{ realtek_dkms_module_name }}.ko*"
+  register: realtek_dkms_running_kernel_driver
+
+- name: Reboot into the newer kernel if the running one has no driver
+  when:
+    - realtek_dkms_latest_installed_kernel.stdout != ansible_facts['kernel']
+    - realtek_dkms_running_kernel_driver.matched == 0
   ansible.builtin.reboot:
-    msg: "Activating newer installed kernel ({{ realtek_dkms_latest_installed_kernel.stdout }}) so DKMS modules become loadable"
+    msg: "Activating newer installed kernel ({{ realtek_dkms_latest_installed_kernel.stdout }}): the running one has no {{ realtek_dkms_module_name }} driver"
     reboot_timeout: 600
 
 - name: Re-gather kernel facts post-reboot

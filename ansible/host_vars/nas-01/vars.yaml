@@ -15,7 +15,7 @@ karakeep_meili_master_key: "{{ vault_karakeep_meili_master_key }}"
 # This system's own hub token, not the universal one in group_vars/all. Its hub entry was added for
 # SSH, and its own token lets the agent take that entry over, with its history, rather than register a
 # second system (roles/beszel_agent/README.md).
-beszel_token: "{{ vault_beszel_nas_01_token }}"
+beszel_token: "{{ vault_beszel_token }}"
 
 # One Samba share per media data disk, appended to the one-off shares in playbook-nas-01.yaml.
 # Derived from storage_media_data_disks (group_vars/all/vars.yaml) so this host, media-01 and

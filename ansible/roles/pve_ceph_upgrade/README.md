@@ -105,7 +105,9 @@ Do not `ceph osd unset noout` by hand mid-way.
   `playbook-prod-proxmox-cluster.yaml --limit <node>` afterwards; `pve_node_ceph` forgets the
   stale state and creates it, now that `min_mon_release` allows the new release.
 - **Rebooting** into a kernel that `apt full-upgrade` pulled in. `packages.yaml` reports
-  `/var/run/reboot-required`; the main playbook reboots one node at a time on its next run.
+  `/var/run/reboot-required`. The main playbook doesn't reboot for it either
+  ([realtek_dkms](../realtek_dkms/README.md#kernel-upgrades)): reboot the nodes yourself,
+  one at a time.
 - **Choosing the release.** That is `pve_ceph_release`.
 - **Migrating cephx keys off the `aes` cipher.** Ceph 20.2.4 adds `AUTH_INSECURE_*` health
   checks that this playbook does not clear and is not affected by — two of them are

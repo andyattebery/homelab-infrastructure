@@ -1,26 +1,19 @@
 ---
-# - name: Remove symlinks to ~/settings
-#   become: false
-#   ansible.builtin.file:
-#     path: "{{ dotfile_to_remove }}"
-#     state: absent
-#   loop:
-#     - ~/.config/fish/config.fish
-#     - ~/.config/fish/fish_plugins
-#     - ~/.gitconfig
-#     - ~/.gitconfig.user
-#     - ~/.gitignore
-#     - ~/.tmux.conf
-#     - ~/.vimrc
-#   loop_control:
-#     loop_var: dotfile_to_remove
+# Over https: the repo is public, so a run needs no GitHub key, whichever machine starts it.
 - name: Clone dotfiles repository # noqa latest[git]
   become: false
   ansible.builtin.git:
-    repo: git@github.com:andyattebery/dotfiles.git
-    accept_newhostkey: true
+    repo: https://github.com/andyattebery/dotfiles.git
     dest: ~/dotfiles
     recursive: false
+# A push from the host still goes over ssh, with the key your ssh agent forwards.
+- name: Send your dotfiles clone's pushes over ssh
+  become: false
+  community.general.git_config:
+    name: remote.origin.pushurl
+    repo: ~/dotfiles
+    scope: local
+    value: git@github.com:andyattebery/dotfiles.git
 - name: Link dotfiles
   become: false
   ansible.builtin.command:

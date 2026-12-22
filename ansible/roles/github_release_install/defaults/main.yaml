@@ -74,7 +74,7 @@ github_release_install_github_token: ""
 # nothing structural prevents it -- see the README. It is not generated from these tasks.
 
 # Names the env file: <config_dir>/<name>.env. The basename is unique per host across every
-# current caller: the ten call sites in this repo never use one basename twice on a host, so no
+# current caller: this repo's call sites never use one basename twice on a host, so no
 # two can collide. Override if you add a caller whose basename another one on its host already uses.
 #
 # Wrong value: two installs share an env file and the second overwrites the first, so one binary
@@ -114,12 +114,20 @@ github_release_install_topgrade_dropin_dir: "~/.config/topgrade.d"
 # already known.
 github_release_install_binary_in_archive_pattern: "{{ github_release_install_binary_in_archive | default('') }}"
 
+# The systemd unit that runs this binary, if one does. A running process keeps the old program until it restarts, so the role
+# and the script both restart the unit onto a new binary. A stopped unit stays stopped.
+#
+# Wrong value: the role finds no process, restarts nothing and doesn't say so. The script says so: after it has replaced the
+# binary, its restart fails with "Unit ... not found", and so does its run.
+github_release_install_service: ""
+
 # Run by the script through `sh -c`, and ONLY when the binary's bytes actually changed.
 #
-# Empty by default, and empty is right for most callers: a consumer that spawns the binary per
-# job picks up a replacement on its own. Set it where the consumer holds the old binary open --
-# a service reading it from a read-only bind mount will not see a new build until it restarts,
-# and nothing on the host would otherwise tell it.
+# Empty, the script restarts _service if that is set; a command here replaces that restart. Empty is
+# right for most callers: a consumer that spawns the binary per job picks up a replacement on its
+# own. Set it where the consumer holds the old binary open -- a service reading it from a read-only
+# bind mount will not see a new build until it restarts, and nothing on the host would otherwise
+# tell it.
 #
 # Prefer a form that does nothing to a stopped unit (`systemctl try-restart`), so a service
 # someone turned off on purpose is not started behind their back.

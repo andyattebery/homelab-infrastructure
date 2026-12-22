@@ -7,6 +7,12 @@
   when: power_saving_configure_hard_drives and (power_saving_hard_drives is defined and power_saving_hard_drives | length > 0)
   ansible.builtin.include_tasks:
     file: configure_hard_drives.yaml
+# Its service writes /etc/sysfs.d/*.conf to /sys at every boot. The next two rely on it.
+- name: Install sysfsutils
+  when: power_saving_configure_pcie or power_saving_configure_sata
+  ansible.builtin.package:
+    name: sysfsutils
+    state: present
 - name: Run configure_pcie
   when: power_saving_configure_pcie
   ansible.builtin.include_tasks:

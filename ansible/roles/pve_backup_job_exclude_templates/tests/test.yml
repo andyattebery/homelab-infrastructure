@@ -1,0 +1,69 @@
+---
+# Exercises pve_backup_job_exclude_templates against a stub pvesh. Runs on localhost, leaves nothing behind.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/pve_backup_job_exclude_templates/tests/inventory \
+#     roles/pve_backup_job_exclude_templates/tests/test.yml
+- name: Test pve_backup_job_exclude_templates
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    pve_backup_job_exclude_templates_pvesh_command: "{{ playbook_dir }}/stub-pvesh.py"
+    # As pvesh prints them. Proxmox leaves `template` out for a guest whose node is down.
+    _guests:
+      - { vmid: 102, type: qemu, template: 0 }
+      - { vmid: 120, type: lxc, template: 0 }
+      - { vmid: 200, type: qemu, status: unknown }
+      - { vmid: 1002, type: qemu, template: 1 }
+      - { vmid: 1000, type: qemu, template: 1 }
+    _cases:
+      - name: Jobs that exclude nothing yet
+        guests: "{{ _guests }}"
+        jobs: [{ id: a, all: 1, node: node-a }, { id: b, all: 1, node: node-b }]
+        want: [{ id: a, all: 1, node: node-a, exclude: "1000,1002" }, { id: b, all: 1, node: node-b, exclude: "1000,1002" }]
+        writes: 2
+      - name: Already right, in another order
+        guests: "{{ _guests }}"
+        jobs: [{ id: a, all: 1, exclude: "1002, 1000" }]
+        want: [{ id: a, all: 1, exclude: "1002, 1000" }]
+        writes: 0
+      - name: A deleted template and a running guest are excluded
+        guests: "{{ _guests }}"
+        jobs: [{ id: a, all: 1, exclude: "102,1000,1001,1002" }]
+        want: [{ id: a, all: 1, exclude: "1000,1002" }]
+        writes: 1
+      - name: A job that lists its guests is left alone
+        guests: "{{ _guests }}"
+        jobs: [{ id: a, vmid: "102,1000" }]
+        want: [{ id: a, vmid: "102,1000" }]
+        writes: 0
+      - name: The last template is gone
+        guests: "{{ _guests | rejectattr('vmid', 'ge', 1000) | list }}"
+        jobs: [{ id: a, all: 1, exclude: "1000" }]
+        want: [{ id: a, all: 1 }]
+        writes: 1
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pve-backup-job-exclude-templates-tests
+      register: _tmp
+
+    - name: Run the cases
+      environment:
+        STUB_PVESH_DIR: "{{ _tmp.path }}"
+      block:
+        - name: One case
+          ansible.builtin.include_tasks: case.yml
+          loop: "{{ _cases }}"
+          loop_control:
+            loop_var: case
+            label: "{{ case.name }}"
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

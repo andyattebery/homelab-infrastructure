@@ -216,8 +216,8 @@ pending entries. Without persistence, a restart drops them and every affected ru
 It runs as `${PUID}:${PGID}` so the data directory this role creates is writable as-is. The
 alternative — letting the image's entrypoint take ownership of `/data` on every start while Ansible
 chowns it back on every apply — is exactly the ownership flip this repo avoids elsewhere.
-`docker_compose_metrics` runs grafana, influxdb and prometheus the same way. The fixture test
-asserts a second apply changes neither `mtime` nor `ctime` on anything the role wrote.
+The fixture test asserts a second apply changes neither `mtime` nor `ctime` on anything the role
+wrote.
 
 Redis is **not** on the `traefik` network. It does not need to be, and keeping it off means the
 defaultRule can never invent a router for it. It does need the stack's own internal network: a

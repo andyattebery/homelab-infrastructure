@@ -1,14 +1,13 @@
 ---
-# Configures SATA Active Link Power Management
-- name: Copy power_saving_sata.rule
-  when: (power_saving_sata_all_devices_enabled) or (power_saving_sata_devices is defined and power_saving_sata_devices | length > 0)
-  ansible.builtin.template:
-    src: templates/10-power-saving-sata.rules.j2
-    dest: /etc/udev/rules.d/10-power-saving-sata.rules
-    mode: "0644"
+# SATA Active Link Power Management, for every SATA port.
 - name: Set SATA Link Power Management Policy to med_power_with_dipm
-  when: (power_saving_sata_all_devices is defined and power_saving_sata_all_devices)
+  when: power_saving_sata_all_devices_enabled
   ansible.builtin.copy:
     dest: /etc/sysfs.d/power_saving_sata.conf
     content: "class/scsi_host/host*/link_power_management_policy = med_power_with_dipm"
     mode: "0644"
+# Until 2026-12-22 the role made the setting a second time, as a udev rule. The rule named an attribute that doesn't exist.
+- name: Remove the udev rule that never worked
+  ansible.builtin.file:
+    path: /etc/udev/rules.d/10-power-saving-sata.rules
+    state: absent

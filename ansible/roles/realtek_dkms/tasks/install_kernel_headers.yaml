@@ -14,9 +14,8 @@
 
 # Skip when the kernel-meta install above already pulled the matching
 # headers (PVE / RPi). For vanilla Debian/Ubuntu the meta tracks
-# *latest*, not running — after the preflight reboot they're equal,
-# but install linux-headers-$(uname -r) explicitly anyway as a safety
-# net for the rare host where the reboot was skipped.
+# *latest*, not running, and a host that has the driver isn't rebooted
+# into the latest. So install linux-headers-$(uname -r) explicitly.
 - name: Install kernel headers for the running kernel (vanilla Debian/Ubuntu only)
   when:
     - ansible_facts['distribution'] in ['Debian', 'Ubuntu']

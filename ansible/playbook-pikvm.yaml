@@ -2,7 +2,6 @@
 - name: Configure all pikvms
   hosts:
     - pikvm
-    - pikvm-hid
     - offsite-pikvm
   gather_facts: false # Gathering facts will fail because of the readonly filesystem
   vars:
@@ -22,6 +21,8 @@
       tags: always
 
   roles:
+    # Who may log in: the fleet's key lists in group_vars/all. Here, between pre_tasks' rw and post_tasks' ro.
+    - role: ssh_authorized_keys
     - role: pikvm
       tags: kvm_switch # renders override.yaml, which holds the KVM switch buttons
     - role: remote_power_control
@@ -31,18 +32,12 @@
         remote_power_control_client_private_key: "{{ pikvm_kvmd_ssh_private_key }}"
     - pikvm_tailscale_exit_node
     - role: pikvm_certbot_dns_cloudflare # Creating cert for local DNS name
-      when: inventory_hostname == 'pikvm' or inventory_hostname == 'pikvm-hid'
+      when: inventory_hostname == 'pikvm'
       vars:
         pikvm_certbot_dns_cloudflare_cert_domain: "{{ inventory_hostname }}.{{ domain_name }}"
     - role: pikvm_tailscale_certificate # Creating cert for tailscale DNS name
       when: inventory_hostname == 'offsite-pikvm'
       tags: tailscale_certificate
-    - role: pikvm_hid_kvm_switch_input
-      when: inventory_hostname == 'pikvm'
-      vars:
-        pikvm_hid_username: "{{ pikvm_hid_api_username }}"
-        pikvm_hid_password: "{{ pikvm_hid_api_password }}"
-        pikvm_hid_hostname: "pikvm-hid.{{ domain_name }}"
     - role: pikvm_ch9329_kvm_switch_input
       when: inventory_hostname == 'pikvm'
       tags: kvm_switch
@@ -55,11 +50,6 @@
       ansible.builtin.systemd_service:
         name: prometheus-node-exporter.service
         state: restarted
-    - name: Disable WiFi power save
-      vars:
-        wifi_interface: "{{ ansible_facts['interfaces'] | map('extract', ansible_facts) | selectattr('macaddress', 'defined') | selectattr('macaddress', '==', pikvm_hid_mac_address | lower) | map(attribute='device') | first }}"
-      ansible.builtin.command:
-        cmd: "/usr/bin/iw dev {{ wifi_interface }} set power_save off"
 
   tasks:
     - name: Install prometheus-node-exporter
@@ -98,17 +88,3 @@
     - name: Set timezone
       community.general.timezone:
         name: "{{ timezone }}"
-    - name: Gather network facts for the WiFi power save handler
-      ansible.builtin.setup:
-        gather_subset: [network]
-      when: inventory_hostname == 'pikvm-hid'
-      tags: wifi_power_save
-    - name: Copy WiFi power save off udev rule
-      ansible.builtin.copy:
-        content: |
-          ACTION=="add", SUBSYSTEM=="net", ATTR{address}=="{{ pikvm_hid_mac_address | lower }}", RUN+="/usr/bin/iw dev $name set power_save off"
-        dest: /etc/udev/rules.d/10-wifi-power-save-off.rules
-        mode: "0644"
-      when: inventory_hostname == 'pikvm-hid' # WiFi (brcmfmac) drops and fails to rejoin with power save on
-      notify: Disable WiFi power save
-      tags: wifi_power_save

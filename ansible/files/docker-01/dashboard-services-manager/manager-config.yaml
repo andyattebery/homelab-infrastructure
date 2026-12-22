@@ -34,7 +34,7 @@ ServiceDefaultOptions:
     frigate:
       Category: smart home
     kohya ss:
-      NameWithHostnameFormatString: koyha-ss
+      NameWithHostnameFormatString: kohya-ss
       Category: ai
     local deep research:
       Category: information
@@ -53,7 +53,7 @@ ServiceDefaultOptions:
       Category: storage
       Icon: sh-pgsty-silo
     stirling pdf:
-      NameWithHostnameFormatString: Stiring PDF
+      NameWithHostnameFormatString: Stirling PDF
       Category: utilities
     swarmui:
       NameWithHostnameFormatString: SwarmUI

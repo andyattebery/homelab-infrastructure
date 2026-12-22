@@ -1,0 +1,51 @@
+---
+# One run of the role's kernel tasks, on a host whose running kernel is case.running. The facts are set
+# under the names the setup module stores them by, so they replace what it gathers on this Mac: a plain
+# `kernel` and the gathered `ansible_kernel` both become ansible_facts['kernel'], and the later one wins.
+- name: "{{ case.name }}, {{ pass }} run: the host's kernel facts"
+  ansible.builtin.set_fact:
+    ansible_kernel: "{{ case.running }}"
+    ansible_architecture: x86_64
+    cacheable: true
+
+- name: "{{ case.name }}, {{ pass }} run: preflight"
+  block:
+    - name: "{{ case.name }}, {{ pass }} run: kernel_preflight.yaml"
+      ansible.builtin.include_role:
+        name: realtek_dkms
+        tasks_from: kernel_preflight.yaml
+
+    - name: "{{ case.name }}, {{ pass }} run: no reboot"
+      ansible.builtin.set_fact:
+        _rebooted: false
+  rescue:
+    - name: "{{ case.name }}, {{ pass }} run: what failed was the reboot, refused on the control node"
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.action == 'ansible.builtin.reboot'
+          - ansible_failed_result.msg is search('would reboot the control node')
+        fail_msg: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.msg }}"
+        quiet: true
+
+    - name: "{{ case.name }}, {{ pass }} run: it rebooted"
+      ansible.builtin.set_fact:
+        _rebooted: true
+
+- name: "{{ case.name }}, {{ pass }} run: build"
+  when: not _rebooted
+  block:
+    # kernel_preflight.yaml ends by gathering kernel facts again, and on this Mac those are the Mac's.
+    - name: "{{ case.name }}, {{ pass }} run: the host's kernel facts again"
+      ansible.builtin.set_fact:
+        ansible_kernel: "{{ case.running }}"
+        ansible_architecture: x86_64
+        cacheable: true
+
+    - name: "{{ case.name }}, {{ pass }} run: dkms_autoinstall.yaml"
+      ansible.builtin.include_role:
+        name: realtek_dkms
+        tasks_from: dkms_autoinstall.yaml
+
+- name: "{{ case.name }}, {{ pass }} run: record it"
+  ansible.builtin.set_fact:
+    _passes: "{{ _passes + [{'rebooted': _rebooted, 'changed': (not _rebooted) and realtek_dkms_autoinstall.changed}] }}"

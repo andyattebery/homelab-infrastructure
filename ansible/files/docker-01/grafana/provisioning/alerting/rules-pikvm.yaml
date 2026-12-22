@@ -1,0 +1,49 @@
+# Certificates of the two PiKVMs, from the pikvm-cert job in prometheus.yml.
+#
+# Each PiKVM renews its own once less than 30 days are left: offsite-pikvm through Tailscale
+# (roles/pikvm_tailscale_certificate), pikvm through certbot (roles/pikvm_certbot_dns_cloudflare).
+# So 14 days left means about two weeks of failed tries. offsite-pikvm's certificate expired on
+# 2026-12-02 that way, and nothing said so.
+#
+# It fires on the expiry only. blackbox reports an expiry only when the TLS handshake worked, so a
+# PiKVM that is off or can't be reached has no series, and the rule stays quiet.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: pikvm
+    folder: Infrastructure
+    interval: 5m
+    rules:
+      - uid: pikvm-cert-expiring
+        title: PiKVM certificate expiring
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: (probe_ssl_earliest_cert_expiry{job="pikvm-cert"} - time()) < (14 * 86400)
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: pikvm
+        annotations:
+          summary: 'Certificate of {{ $labels.instance }} {{ if gt $value 0.0 }}expires in {{ $value | humanizeDuration }}{{ else }}has expired{{ end }}'
+          description: |
+            {{ $labels.instance }} renews it by itself with 30 days left, so about two weeks of
+            tries have failed. On the PiKVM, start one now and read what it says:
+              systemctl start {{ $labels.renewed_by }}
+              journalctl -u {{ $labels.renewed_by }}
+            The known causes are in that role's README (pikvm_tailscale_certificate for
+            offsite-pikvm, pikvm_certbot_dns_cloudflare for pikvm). For pikvm, also check that the
+            Cloudflare token on it is still valid: its role writes the token only once.

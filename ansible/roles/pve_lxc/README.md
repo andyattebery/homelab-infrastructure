@@ -90,10 +90,15 @@ Test seams:
   path it destroys a container, which is why the role refuses to write a file with no
   `key: value` option line in its main section.
 
-Optional bootstrap:
+Optional bootstrap of a login account:
 
-- `pve_lxc_bootstrap_user`, `_bootstrap_keys_url`, `_bootstrap_shell` (default `/bin/bash`),
-  `_bootstrap_sudo` (default `true`). Unset user skips the whole file.
+- `pve_lxc_bootstrap_user` — default empty, which skips all of it.
+- `pve_lxc_bootstrap_ssh_public_keys` — default `[]`. The public keys that may log in as that user,
+  as they stand in an `authorized_keys` file. Needed with a user: an empty list, or an entry that
+  isn't a key, fails the run before the account exists. The role writes them only while the account
+  has no keys, so a change to the list doesn't reach a container that was made earlier.
+- `pve_lxc_bootstrap_shell` (default `/bin/bash`), `pve_lxc_bootstrap_sudo` (default `true`,
+  passwordless).
 
 ## Example
 
@@ -117,6 +122,8 @@ Optional bootstrap:
     pve_lxc_devices:
       - path: /dev/dri/renderD128
         group: render
+    pve_lxc_bootstrap_user: "{{ ansible_user }}"
+    pve_lxc_bootstrap_ssh_public_keys: "{{ ssh_authorized_keys_present }}"
 ```
 
 ## Raw `lxc.*` lines are a file edit, and the file has sections
@@ -218,6 +225,10 @@ A VM built from a cloud image gets its login account from cloud-init. A containe
 without `pve_lxc_bootstrap_user` the first playbook run against the new host has no account to
 connect as.
 
+The keys are a list and not an address to fetch them from. A GitHub account's `.keys` page also
+holds keys that programs use for GitHub, and each of those could then log in to the container, with
+passwordless sudo.
+
 It is done through `pct exec` from the node rather than over ssh, because at that moment the
 container has no ssh account and possibly no address. The Debian LXC template also ships **no
 sudo at all**, so `/etc/sudoers.d` does not exist; the role installs it before writing there.
@@ -228,6 +239,10 @@ sudo at all**, so `/etc/sudoers.d` does not exist; the role installs it before w
 once with the container's gid, that an identical declaration a second time writes nothing,
 that a bind mount renders in `mp` syntax rather than `dev` syntax and is likewise idempotent,
 and that a group the container does not have is refused before anything is written.
+
+For the login account: that its `authorized_keys` ends up with exactly the listed keys, that a second
+run leaves the file alone when something else has changed it since, and that an empty list, or one
+with something that isn't a key in it, is refused before the account exists.
 
 For the raw-`lxc.*` half it seeds a config with the shape that matters — a `[pre-uinput]`
 snapshot section and an `=`-form raw line — and compares the result **byte for byte**, because
@@ -242,7 +257,7 @@ list, not a dict, so duplicate keys survive; everything from the first `[name]` 
 carried through untouched; and the section order on write is PVE's. A stub that reshaped the
 file would hide the bugs this half can have.
 
-Eight of the cases are controls that construct a broken **caller** — never a broken role — so
+Ten of the cases are controls that construct a broken **caller** — never a broken role — so
 they stay runnable after the bug is fixed.
 
 It proves **nothing** about the API half — no fixture can answer a Proxmox API — nor about

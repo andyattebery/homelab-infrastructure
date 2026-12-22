@@ -238,10 +238,11 @@ The ones that do: `add_host`, `assert`, `async_status`, `debug`, `fail`, `fetch`
 `include*`, `meta`, `pause`, `raw`, `script`, `set_fact`, `set_stats`, `setup`, `slurp`, `template`,
 `wait_for_connection`. Everything else needs a `win_*` equivalent.
 
-**No SSH multiplexing.** Win32-OpenSSH lists "Client ControlMaster" among the features "scoped out
-and will not work on Windows yet". `ansible/ansible.cfg` already sets `ssh_args = -o ControlMaster=no`
-globally, so this is handled — but do not add `ControlPersist` back for the Linux hosts without
-excluding Windows.
+**SSH multiplexing stays on.** Win32-OpenSSH lists "Client ControlMaster" among the features "scoped out
+and will not work on Windows yet". That is about Windows' own `ssh.exe` as the client. Here the client is
+the Mac's, so Ansible's default `ssh_args`, with `ControlMaster=auto` and `ControlPersist=60s`, applies to
+the Windows hosts as well. To change it, set `ssh_args` in the `[ssh_connection]` section of
+`ansible.cfg`: Ansible ignores it anywhere else.
 
 ## Reference
 

@@ -2,8 +2,8 @@
 # As root on the freshly installed node (password from --ask-pass, through the builtin
 # ssh connection's SSH_ASKPASS mechanism). Leaves exactly what the main playbook needs
 # to connect: the automation user with the bootstrap key and passwordless sudo.
-# geerlingguy.security adds its own sudoers line and the GitHub keys later; both are
-# harmless next to these.
+# geerlingguy.security adds its own sudoers line later, and configure_server the listed SSH
+# keys; both are harmless next to these.
 
 # A fresh PVE install points at the enterprise repository, which answers 401 without a
 # subscription, so `apt-get update` exits non-zero even though the Debian lists it also

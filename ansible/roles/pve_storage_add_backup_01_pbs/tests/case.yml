@@ -1,0 +1,53 @@
+---
+# One case, included by test.yml. Lays out the cluster, runs the role twice, and adds what it saw to `results`. The role runs as a
+# command of its own, because no secret may show anywhere in a run's output, however verbose.
+- name: "Lay out the cluster ({{ case.name }})"
+  ansible.builtin.copy:
+    dest: "{{ scratch.path }}/{{ item.file }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - {file: namespaces.json, content: "{{ case.namespaces | to_json }}"}
+    - {file: storages.json, content: "{{ case.storages | to_json }}"}
+    - {file: calls.log, content: ""}
+  loop_control:
+    label: "{{ item.file }}"
+
+- name: "Run the role twice ({{ case.name }})"
+  ansible.builtin.command:
+    argv:
+      - .venv/bin/ansible-playbook
+      - -vvv
+      - -i
+      - "{{ playbook_dir }}/inventory"
+      - "{{ playbook_dir }}/role.yml"
+      - -e
+      - "{{ case.vars | default({}) | to_json }}"
+    chdir: "{{ (playbook_dir ~ '/../../..') | realpath }}"
+  environment:
+    PATH: "{{ scratch.path }}/bin:{{ lookup('ansible.builtin.env', 'PATH') }}"
+    STUB_DIR: "{{ scratch.path }}"
+  loop: [first, second]
+  register: case_runs
+  changed_when: false
+  failed_when: false
+
+- name: "Read the calls ({{ case.name }})"
+  ansible.builtin.slurp:
+    src: "{{ scratch.path }}/calls.log"
+  register: case_calls
+
+- name: "Take down what happened ({{ case.name }})"
+  vars:
+    log: "{{ case_calls.content | b64decode }}"
+    calls: "{{ log.splitlines() | map('from_json') | list }}"
+    output: "{{ (case_runs.results | map(attribute='stdout') | join) ~ (case_runs.results | map(attribute='stderr') | join) }}"
+  ansible.builtin.set_fact:
+    results: >-
+      {{ results | default([]) + [{
+           'name': case.name,
+           'rcs': case_runs.results | map(attribute='rc') | list,
+           'calls': calls | length,
+           'writes': (calls | select('contains', 'create') | list) + (calls | select('contains', 'add') | list),
+           'message_shown': case.message | default('') in output,
+           'secrets_shown': ['token-secret', 'user-password'] | select('in', log ~ output) | list}] }}

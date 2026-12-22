@@ -1,0 +1,34 @@
+---
+# Included by verify.yml, on localhost. Runs roles.yml against the container as a command, so that its output can be read, and
+# saves it in out/<run_name>.log. Never fails on the run's own result. Adds to `runs`, under run_name: rc, changed (the tasks and
+# handlers that changed something, in order) and failed.
+- name: "Run the roles ({{ run_name }})"
+  ansible.builtin.command:
+    argv: [.venv/bin/ansible-playbook, -i, tests/service-roles/inventory.ini, tests/service-roles/roles.yml]
+    chdir: "{{ (playbook_dir ~ '/../..') | realpath }}"
+  register: run
+  changed_when: true
+  failed_when: false
+
+- name: "Create the output directory ({{ run_name }})"
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/out"
+    state: directory
+    mode: "0755"
+
+- name: "Save its output ({{ run_name }})"
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/out/{{ run_name }}.log"
+    content: "{{ run.stdout }}\n{{ run.stderr }}\n"
+    mode: "0644"
+
+# A name, for each time such a line follows its header before the next header does.
+- name: "Work out what it did ({{ run_name }})"
+  vars:
+    after_header: '(?:TASK|HANDLER) \[([^\]]+)\][^\n]*\n(?:(?!(?:TASK|RUNNING HANDLER) \[)[^\n]*\n)*?'
+  ansible.builtin.set_fact:
+    runs: >-
+      {{ runs | default({}) | combine({run_name: {
+           'rc': run.rc,
+           'changed': run.stdout | regex_findall(after_header ~ 'changed: '),
+           'failed': run.stdout | regex_findall(after_header ~ '(?:fatal|failed): ')}}) }}

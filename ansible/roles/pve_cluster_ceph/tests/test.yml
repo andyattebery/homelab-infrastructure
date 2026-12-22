@@ -1,0 +1,74 @@
+---
+# Runs the role on localhost against a stand-in for ceph and pveceph (stub.py). Contacts nothing.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/pve_cluster_ceph/tests/inventory \
+#     roles/pve_cluster_ceph/tests/test.yml
+- name: Test pve_cluster_ceph
+  hosts: localhost
+  gather_facts: false
+  vars:
+    create_pool: [pveceph, pool, create, pve_pool, --pg_num, "32", --pg_autoscale_mode, "on", --add_storages]
+    create_fs: [pveceph, fs, create, --add-storage]
+    cases:
+      # The live cluster's own answer.
+      - name: the pool and the file system are there
+        pools: [pve_pool, cephfs_data, cephfs_metadata, .mgr]
+        changed: [0, 0]
+        writes: []
+      - name: a new cluster has neither
+        pools: [.mgr]
+        changed: [2, 0]
+        writes: ["{{ create_pool }}", "{{ create_fs }}"]
+      - name: another pool's name only contains pve_pool
+        pools: [pve_pool2, cephfs_data, cephfs_metadata, .mgr]
+        changed: [1, 0]
+        writes: ["{{ create_pool }}"]
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pve-cluster-ceph-test
+      register: scratch
+
+    - name: Create its bin directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/bin"
+        state: directory
+        mode: "0755"
+
+    - name: Put the stand-ins there
+      ansible.builtin.copy:
+        src: stub.py
+        dest: "{{ scratch.path }}/bin/{{ item }}"
+        mode: "0755"
+      loop: [ceph, pveceph]
+
+    - name: Run every case
+      ansible.builtin.include_tasks: case.yml
+      loop: "{{ cases }}"
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+
+    # The writes are both runs' together, so a second run that changes something again shows.
+    - name: What must hold
+      vars:
+        seen: "{{ results | selectattr('name', 'equalto', item.name) | first }}"
+      ansible.builtin.assert:
+        that:
+          - seen.rcs == [0, 0]
+          - seen.changed == item.changed
+          - seen.writes == item.writes
+        fail_msg: "{{ item.name }}. Got: {{ seen }}"
+        success_msg: "{{ item.name }}"
+      loop: "{{ cases }}"
+      loop_control:
+        label: "{{ item.name }}"

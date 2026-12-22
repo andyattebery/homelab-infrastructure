@@ -1,0 +1,19 @@
+---
+# Restarts the service when its process still runs a binary that has since been replaced. Linux then shows the process's
+# /proc/<pid>/exe as "<path> (deleted)". A stopped or missing service has no process (MainPID 0) and is left alone.
+- name: Find the process of {{ github_release_install_service }}
+  ansible.builtin.command:
+    argv: [systemctl, show, --property, MainPID, --value, "{{ github_release_install_service }}"]
+  register: github_release_install_service_pid
+  changed_when: false
+
+- name: Read which binary it runs
+  ansible.builtin.stat:
+    path: "/proc/{{ github_release_install_service_pid.stdout }}/exe"
+  register: github_release_install_service_exe
+
+- name: Restart {{ github_release_install_service }} onto the new binary
+  when: (github_release_install_service_exe.stat.lnk_target | default('')).endswith(' (deleted)')
+  ansible.builtin.systemd_service:
+    name: "{{ github_release_install_service }}"
+    state: restarted

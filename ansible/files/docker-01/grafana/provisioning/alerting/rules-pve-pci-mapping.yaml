@@ -5,12 +5,12 @@
 #   reports nothing for the mapping, 0 when PVE would refuse to start a VM using it (address,
 #   id or IOMMU group no longer match the device). One series per mapping on the node.
 # - pve_pci_mapping_bmc_kcs_ok: 1 when the kernel's first IPMI exchange this boot found the
-#   BMC. 0 marks a boot that started before the BMC was ready — the condition under which the
-#   BIOS did not apply "Onboard LAN Disabled" and the enumeration shifted.
+#   BMC. 0 marks a boot that started before the BMC was ready.
 #
 # The first two rules are filtering comparisons: a healthy node returns no samples, so
 # noDataState is OK (see rules-ipmi.yaml for why). The third uses absent() to catch the
-# collector itself going missing, which the first two cannot express.
+# collector itself going missing, which the first two cannot express. + 1 in the first two, because
+# Grafana takes the value 0 for normal (rules-dns.yaml).
 apiVersion: 1
 groups:
   - orgId: 1
@@ -31,7 +31,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: pve_pci_mapping_check_ok == 0
+              expr: (pve_pci_mapping_check_ok == 0) + 1
               instant: true
               refId: A
         for: 5m
@@ -62,7 +62,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: pve_pci_mapping_bmc_kcs_ok == 0
+              expr: (pve_pci_mapping_bmc_kcs_ok == 0) + 1
               instant: true
               refId: A
         for: 5m
@@ -75,10 +75,10 @@ groups:
         annotations:
           summary: 'BMC was not ready when {{ $labels.instance }} booted'
           description: |
-            The kernel's first IPMI exchange on {{ $labels.instance }} failed this boot. On this
-            hardware that is the boot on which a cold power-on skips "Onboard LAN Disabled" and
-            the PCI enumeration shifts. Expect the stale-mapping alert alongside; check
-            `ipmitool sel elist` for the BMC restart or THERMTRIP that preceded it.
+            The kernel's first IPMI exchange on {{ $labels.instance }} failed this boot, so its BMC
+            was still starting. The BMC had just restarted: by itself, or because the power was
+            cut. `sudo ipmitool sel elist` on the host shows what came before.
+            The PCI addresses don't depend on this, so passthrough is not affected.
       - uid: pve-pci-mapping-collector-missing
         title: PCI mapping collector missing
         condition: A

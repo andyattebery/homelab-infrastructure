@@ -392,8 +392,9 @@ fighting `prometheus.prometheus.node_exporter` over `/var/lib/node_exporter`, an
 `oefenweb.locales : set default locale`. Both come from `configure_server`, which this playbook
 deliberately does not run (see "How it is built"), so neither applies here.
 
-They are still real on the six other playbooks that do include `textfile_collector`; the record
-of that belongs with those hosts, not with this one.
+The first is fixed for every host: `group_vars/all` leaves the directory to `textfile_collector`. The second changed nothing in
+the second full runs of backup-01 and offsite-nas on 2026-12-20, or of the three Proxmox nodes, docker-01 and backup-01 on
+2026-12-22.
 
 ## The performance problem — SOLVED 2026-09-14
 

@@ -1,0 +1,3 @@
+---
+# Bare because the play runs with `become`, whose PATH has /usr/bin. tests/test.yml points it at a stub.
+pve_backup_job_exclude_templates_pvesh_command: pvesh

@@ -3,9 +3,6 @@ vault_backup_01_mac_address: {{ op://Home Lab/backup-01/hardware/mac address }}
 vault_backup_01_syncoid_ssh_private_key: |
 {{ op://Home Lab/backup-01 - syncoid - SSH Key/add more/indented private key }}
 vault_backup_01_syncoid_ssh_public_key: {{ op://Home Lab/backup-01 - syncoid - SSH Key/public key }} backup-01_syncoid
-vault_backup_01_timemachine_password: {{ op://Home Lab/backup-01/time machine/password }}
-vault_backup_01_timemachine_path: {{ op://Home Lab/backup-01/time machine/path }}
-vault_backup_01_timemachine_username: {{ op://Home Lab/backup-01/time machine/username }}
 vault_beszel_key: {{ op://Home Lab/Beszel/config/key }}
 vault_beszel_universal_token: {{ op://Home Lab/Beszel/config/universal token }}
 vault_beszel_username: {{ op://Home Lab/Beszel/email }}
@@ -140,16 +137,12 @@ vault_paperless_db_name: "{{ op://Home Lab/Paperless-ngx/database/name }}"
 vault_paperless_db_user: "{{ op://Home Lab/Paperless-ngx/database/username }}"
 vault_paperless_db_password: "{{ op://Home Lab/Paperless-ngx/database/password }}"
 vault_paperless_secret_key: "{{ op://Home Lab/Paperless-ngx/config/secret key }}"
-vault_pbs_fingerprint: {{ op://Home Lab/backup-01/add more/fingerprint }}
 vault_pbs_api_token_name: {{ op://Home Lab/backup-01/api/token name }}
 vault_pbs_api_token_value: {{ op://Home Lab/backup-01/api/token value }}
 vault_pdu_rack_network_snmp_address: {{ op://Home Lab/6fs74ljrpryzuwseq3if2pmwuq/config/address }}
 vault_pdu_rack_network_snmp_read_write_community: {{ op://Home Lab/6fs74ljrpryzuwseq3if2pmwuq/snmp v1/read write community }}
 vault_pikvm_api_username: {{ op://Home Lab/a2ttpo3a7lr576kodz7yz7bnka/username }}
 vault_pikvm_api_password: {{ op://Home Lab/a2ttpo3a7lr576kodz7yz7bnka/password }}
-vault_pikvm_hid_api_username: {{ op://Home Lab/pq4deawt5ojibg6irq6mu7vmpe/username }}
-vault_pikvm_hid_api_password: {{ op://Home Lab/pq4deawt5ojibg6irq6mu7vmpe/password }}
-vault_pikvm_hid_mac_address: {{ op://Home Lab/pikvm-hid/hardware/mac address }}
 vault_pikvm_kvmd_ssh_private_key: |
 {{ op://Home Lab/pikvm - kvmd - SSH Key/add more/indented private key }}
 vault_pikvm_kvmd_ssh_public_key: {{ op://Home Lab/pikvm - kvmd - SSH Key/public key }}

@@ -1,0 +1,141 @@
+---
+# Verifies pve_config and pbs_config: whatever Proxmox's installers and older versions of the roles left behind, one source for the
+# no-subscription repository remains, and apt accepts it.
+#
+#   cd ansible
+#   tests/apt-sources/run.sh setup.yml verify-proxmox.yml
+- name: Verify Proxmox's no-subscription repositories
+  hosts: apt-test-pve9,apt-test-debian13
+  gather_facts: true
+  vars:
+    v: "{{ {'apt-test-pve9': 'pve', 'apt-test-debian13': 'pbs'}[inventory_hostname] }}"
+    v_dir: /etc/apt/sources.list.d
+    v_release: "{{ ansible_facts['distribution_release'] }}"
+    v_list: "deb http://download.proxmox.com/debian/{{ v }} {{ v_release }} {{ v }}-no-subscription\n"
+    v_source: |
+      Types: deb
+      URIs: http://download.proxmox.com/debian/{{ v }}
+      Suites: {{ v_release }}
+      Components: {{ v }}-no-subscription
+      Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    v_enterprise: |
+      Types: deb
+      URIs: https://enterprise.proxmox.com/debian/{{ v }}
+      Suites: {{ v_release }}
+      Components: {{ v }}-enterprise
+      Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    v_ceph: |
+      Types: deb
+      URIs: https://enterprise.proxmox.com/debian/ceph-squid
+      Suites: {{ v_release }}
+      Components: enterprise
+      Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+
+  tasks:
+    # Part of every Proxmox install, and not of Debian.
+    - name: Fetch Proxmox's keyring
+      ansible.builtin.get_url:
+        url: https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg
+        dest: /usr/share/keyrings/proxmox-archive-keyring.gpg
+        mode: "0644"
+
+    # The control: the state the roles must never leave.
+    - name: List the repository twice, once without its key
+      ansible.builtin.copy:
+        dest: "{{ v_dir }}/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: "0644"
+      loop:
+        - {name: "{{ v }}-no-subscription.list", content: "{{ v_list }}"}
+        - {name: proxmox.sources, content: "{{ v_source }}"}
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Ask apt
+      ansible.builtin.command: apt-get update
+      register: v_control
+      changed_when: false
+      failed_when: false
+
+    - name: Apt complains about it
+      ansible.builtin.assert:
+        that:
+          - "'configured multiple times' in v_control.stderr"
+        fail_msg: "rc={{ v_control.rc }} :: {{ v_control.stderr }}"
+
+    # proxmox.sources goes, so that the role has to write it. The .list from the control stays.
+    - name: Remove the good one
+      ansible.builtin.file:
+        path: "{{ v_dir }}/proxmox.sources"
+        state: absent
+
+    - name: Add what else the installers and older versions of the roles left
+      ansible.builtin.copy:
+        dest: "{{ v_dir }}/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: "0644"
+      loop: "{{ v_left.both + v_left[v] }}"
+      loop_control:
+        label: "{{ item.name }}"
+      vars:
+        v_left:
+          both:
+            - {name: "{{ v }}-enterprise.sources", content: "{{ v_enterprise }}"}
+            - {name: "{{ v }}-install-repo.list", content: "{{ v_list }}"}
+          pve:
+            - {name: ceph.sources, content: "{{ v_ceph }}"}
+          pbs:
+            - {name: pbs-no-subscription.sources, content: "{{ v_source }}"}
+
+    - name: Run the role
+      ansible.builtin.include_role:
+        name: "{{ v }}_config"
+
+    - name: List the sources
+      ansible.builtin.find:
+        paths: "{{ v_dir }}"
+      register: v_files
+
+    - name: Read the one it wrote
+      ansible.builtin.slurp:
+        src: "{{ v_dir }}/proxmox.sources"
+      register: v_written
+
+    - name: Only Debian's own and Proxmox's are left
+      ansible.builtin.assert:
+        that:
+          - v_files.files | map(attribute='path') | map('basename') | sort == ['debian.sources', 'proxmox.sources']
+          - v_written.content | b64decode | trim == v_source | trim
+        fail_msg: "{{ v_files.files | map(attribute='path') | list }} :: {{ v_written.content | b64decode }}"
+
+    - name: Ask apt again
+      ansible.builtin.command: apt-get update
+      register: v_after
+      changed_when: false
+      failed_when: false
+
+    - name: Apt accepts them
+      vars:
+        v_said: "{{ v_after.stdout ~ v_after.stderr }}"
+      ansible.builtin.assert:
+        that:
+          - v_after.rc == 0
+          - "'Conflicting values' not in v_said"
+          - "'configured multiple times' not in v_said"
+          - "'NO_PUBKEY' not in v_said"
+        fail_msg: "rc={{ v_after.rc }} :: {{ v_said }}"
+
+    - name: Run the role again
+      ansible.builtin.include_role:
+        name: "{{ v }}_config"
+
+    - name: List the sources again
+      ansible.builtin.find:
+        paths: "{{ v_dir }}"
+      register: v_again
+
+    - name: That changed nothing
+      ansible.builtin.assert:
+        that: >-
+          v_again.files | sort(attribute='path') | map(attribute='mtime') | list
+          == v_files.files | sort(attribute='path') | map(attribute='mtime') | list

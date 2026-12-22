@@ -1,0 +1,7 @@
+---
+# The role as the cluster playbook runs it. case.yml runs this file as a command of its own, to read how much it says it changed.
+- name: Run the role
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - pve_cluster_ceph

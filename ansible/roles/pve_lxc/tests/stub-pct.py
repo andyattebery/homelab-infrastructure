@@ -5,6 +5,8 @@ $STUB_PCT_DIR holds, per container:
   <vmid>.conf     the current config in PVE's `key: value` format
   <vmid>.running  present when the container is "running"
   <vmid>.groups   `name:gid` per line, the container's own group database
+  <vmid>.root/    the container's files, as far as a test made or the role wrote any. An account exists
+                  once its home directory does.
 
 Every `set` is appended to $STUB_PCT_LOG before being applied, so a test can assert the exact
 argv rather than only the end state -- which is what catches a role that reaches the right
@@ -84,6 +86,31 @@ def write_conf(p, conf):
         f.write("\n".join(out) + "\n")
 
 
+def in_container(root, argv):
+    """The commands bootstrap_user.yaml runs inside the container, on its files under root."""
+    if argv[:2] == ["id", "-u"]:
+        return 0 if os.path.isdir(root + "/home/" + argv[2]) else 1
+    if argv[:1] == ["useradd"]:
+        os.makedirs(root + "/home/" + argv[-1])
+        return 0
+    script = argv[2] if argv[:2] == ["bash", "-lc"] else ""
+    if script.startswith("command -v sudo "):
+        return 0  # sudo is installed, so there is nothing to print
+    m = re.search(r"\bcat (> )?(/\S+)", script)
+    if not m:
+        sys.stderr.write("stub-pct: unsupported exec %r\n" % argv)
+        return 2
+    path = root + m.group(2)
+    if m.group(1):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(sys.stdin.read())
+    elif os.path.exists(path):
+        with open(path) as f:
+            sys.stdout.write(f.read())
+    return 0
+
+
 def main(argv):
     if len(argv) < 3:
         sys.stderr.write("stub-pct: need a verb and a vmid\n")
@@ -110,7 +137,7 @@ def main(argv):
         return 0
 
     if verb == "exec":
-        # pct exec <vmid> -- getent group <name>
+        # pct exec <vmid> -- <command>
         if rest[:1] == ["--"]:
             rest = rest[1:]
         if rest[:2] == ["getent", "group"]:
@@ -123,8 +150,7 @@ def main(argv):
                             print("%s:x:%s:" % (n, gid))
                             return 0
             return 2  # getent exits non-zero when the group is unknown
-        sys.stderr.write("stub-pct: unsupported exec %r\n" % rest)
-        return 2
+        return in_container(conf_p[:-len(".conf")] + ".root", rest)
 
     if verb == "set":
         with open(os.environ["STUB_PCT_LOG"], "a") as f:

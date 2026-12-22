@@ -103,7 +103,9 @@ pve_lxc_conf_path: ""
 # A container has no cloud-init and `pct create` seeds only root, so nothing else will create
 # the account Ansible connects as. Unset skips the whole file.
 pve_lxc_bootstrap_user: ""
-pve_lxc_bootstrap_keys_url: ""
+# The public keys that may log in as that account. With a user and no keys, the role fails before it
+# creates the account. The container is there by then.
+pve_lxc_bootstrap_ssh_public_keys: []
 pve_lxc_bootstrap_shell: /bin/bash
 pve_lxc_bootstrap_sudo: true
 

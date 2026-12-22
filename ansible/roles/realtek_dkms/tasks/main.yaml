@@ -46,15 +46,8 @@
 - name: Install via chosen strategy
   ansible.builtin.include_tasks: "install_{{ realtek_dkms_strategy }}.yaml"
 
-# Defensive: catches the case where DKMS is parked at `added` because a
-# prior install's apt postinst skipped autoinstall (e.g. headers were
-# missing on the first run, or apt was interrupted mid-postinst). On
-# the happy path this is a fast no-op (module already built).
-- name: Ensure DKMS module is built for the running kernel
-  ansible.builtin.command:
-    cmd: "dkms autoinstall -k {{ ansible_facts['kernel'] }}"
-  register: realtek_dkms_autoinstall
-  changed_when: "'installed' in realtek_dkms_autoinstall.stdout"
+- name: Build the driver for the running and the newest installed kernel
+  ansible.builtin.include_tasks: dkms_autoinstall.yaml
 
 - name: Apply r8169-swap udev rule (PCIe drivers only)
   when: realtek_dkms_is_pcie

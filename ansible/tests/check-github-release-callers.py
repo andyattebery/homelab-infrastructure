@@ -77,7 +77,8 @@ def main():
     callers, unparseable = [], []
     for path in targets:
         rel = str(path.relative_to(root))
-        if "/tests/" in rel or rel.startswith("tests/"):
+        # files/ holds what a role ships, never tasks. Some of it is a Jinja template that isn't YAML yet.
+        if "/tests/" in rel or "/files/" in rel or rel.startswith("tests/"):
             continue
         try:
             docs = yaml.safe_load(path.read_text())

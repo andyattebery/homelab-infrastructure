@@ -1,0 +1,16 @@
+---
+# Removes the container. Its image stays, and setup.yml rebuilds it when the Dockerfile changes.
+#
+#   cd ansible
+#   tests/service-roles/run.sh teardown.yml
+- name: Remove the container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Remove the container
+      community.docker.docker_container:
+        name: service-roles-test
+        state: absent
+        force_kill: true

@@ -1,0 +1,66 @@
+---
+# The roles under test, in the order the playbooks run them. verify.yml runs this file as a command of its own, twice.
+- name: Run the service roles
+  hosts: service_roles
+  vars:
+    # Downloaded once, to this Mac, and kept between runs.
+    node_exporter_local_cache_path: "{{ playbook_dir }}/out/node_exporter"
+    power_saving_configure_cpu: false
+    power_saving_sata_all_devices: true
+    scrutiny_api_url: http://127.0.0.1:8080
+
+  pre_tasks:
+    # Ansible doesn't read group_vars and host_vars for this inventory. Only node_exporter's settings are taken from
+    # group_vars/all, and Beszel's from nas-host-01's, whose root is on a ZFS pool.
+    - name: Read group_vars/all
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../../group_vars/all/vars.yaml"
+        name: service_roles_group_vars
+      no_log: true
+
+    - name: Take node_exporter's settings from it
+      ansible.builtin.set_fact:
+        "{{ item }}": "{{ service_roles_group_vars[item] }}"
+      loop: "{{ service_roles_group_vars.keys() | select('match', 'node_exporter_') | list }}"
+
+    - name: Read nas-host-01's host_vars
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../../host_vars/nas-host-01/vars.yaml"
+        name: service_roles_host_vars
+      no_log: true
+
+    - name: Take Beszel's extra settings from it
+      ansible.builtin.set_fact:
+        beszel_agent_extra_env: "{{ service_roles_host_vars.beszel_agent_extra_env | default({}) }}"
+
+  tasks:
+    - name: node_exporter
+      ansible.builtin.include_role:
+        name: prometheus.prometheus.node_exporter
+
+    - name: textfile_collector_apt_updates
+      ansible.builtin.include_role:
+        name: textfile_collector_apt_updates
+
+    - name: beszel_agent
+      ansible.builtin.include_role:
+        name: beszel_agent
+
+    - name: zfs_exporter
+      ansible.builtin.include_role:
+        name: zfs_exporter
+
+    # All but bootstrap.yaml, which makes a user and a token on a PBS server.
+    - name: pbs_exporter
+      ansible.builtin.include_role:
+        name: pbs_exporter
+        tasks_from: "{{ item }}"
+      loop: [install.yaml, user.yaml, service.yaml]
+
+    - name: scrutiny_collector
+      ansible.builtin.include_role:
+        name: scrutiny_collector
+
+    - name: power_saving
+      ansible.builtin.include_role:
+        name: power_saving

@@ -70,7 +70,8 @@ groups:
       # next power-off would go unrecorded. Three clauses:
       #   1. a failed poll, while ipmi_exporter's chassis collector reaches the same BMC. A BMC
       #      outage fails both and stays quiet. label_replace gives the exporter's series a `bmc`
-      #      label from its instance, which is the same name the poller uses;
+      #      label from its instance, which is the same name the poller uses. + 1, because Grafana
+      #      takes the value 0 for normal (rules-dns.yaml);
       #   2. the file stale for 5 minutes (a stopped timer). The mtime series exists only while
       #      docker-01's node_exporter is scraped, so a docker-01 outage stays quiet;
       #   3. the file present but holding no `up` series. A script error makes the wrapper write an
@@ -89,7 +90,7 @@ groups:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
               expr: >-
-                ((bmc_chassis_status_up == 0)
+                (((bmc_chassis_status_up == 0) + 1)
                 and on (bmc) (label_replace(ipmi_up{collector="chassis"}, "bmc", "$1", "instance", "(.*)") == 1))
                 or on (instance)
                 (time() - node_textfile_mtime_seconds{file="/var/lib/node_exporter/bmc-chassis-status.prom"} > 300)

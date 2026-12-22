@@ -1,10 +1,13 @@
-# Backup-posture alerts: ZFS pool health, scrub errors, PBS backup staleness.
+# Backup-posture alerts: ZFS pool health and scrubs, PBS backups stale, left over or unverified.
 #
 # Metric grounding:
 # - zfs_pool_health (pdf/zfs_exporter, collector/pool.go + transform.go):
 #   0=Online, 1=Degraded, 2=Faulted, 3=Offline, 4=Unavail, 5=Removed, 6=Suspended.
 # - zpool_scrub_errors (textfile_collector zpool-scrub instance, parses
 #   `zpool status` "scrub repaired N errors" line).
+# - zpool_last_scrub_timestamp (same instance, same line): when the last scrub
+#   finished. 0 while that line is about anything else: a scrub that runs or was
+#   cancelled, a resilver, or no scrub yet.
 # - pbs_snapshot_vm_last_timestamp (natrontech/pbs-exporter): Unix epoch
 #   seconds of the most recent snapshot per {datastore, namespace, vm_id,
 #   vm_name}. Staleness = time() - that.
@@ -20,17 +23,20 @@
 # - pve_guest_info (prometheus-pve-exporter): liveness source for that join.
 #   Emitted for lxc/qemu only, from the cluster/resources API, so all three
 #   pve targets return the same cluster-wide list — max by (vm_id) collapses
-#   them. Label id is "{type}/{vmid}", e.g. "qemu/103".
+#   them. Label id is "{type}/{vmid}", e.g. "qemu/103". template="1" marks a
+#   template: the backup jobs leave those out (pve_backup_job_exclude_templates),
+#   so the join reads template="0" only.
 #   Assumption: every backup group in this datastore is a PVE guest, so every
-#   vm_id is numeric. True as of 2026-10-20 (13 groups, all numeric). If
+#   vm_id is numeric. True as of 2026-12-21 (8 groups, all numeric). If
 #   host-type `proxmox-backup-client` backups are ever added here, their
 #   non-numeric backup-id will match no guest and the join will silence them;
 #   the fix is a third `or` branch selecting {vm_id!~"[0-9]+"}.
-#
-# pbs_snapshot_vm_last_verify is deliberately NOT alerted: PBS verify jobs
-# are not configured on this instance, so every VM reports verify=0
-# (exporter encoding: 1 only if Verification.State == "ok"). Add the alert
-# after configuring verify schedules in PBS.
+# - pbs_snapshot_vm_last_verify (same exporter): 1 while a group's newest backup
+#   is verified, else 0. PBS verifies on Saturdays from 03:00 into the afternoon,
+#   so it reads 1 from then until that night's backup, and 0 the rest of the week.
+#   Hence pbs-verify-missed looks for a 1 in the last 9 days, not at the value
+#   now. Apart from that rule, a failed verification is only mailed to root on
+#   backup-01.
 apiVersion: 1
 groups:
   - orgId: 1
@@ -139,7 +145,7 @@ groups:
                   ) > (36 * 3600)
                   and on (vm_id)
                     max by (vm_id) (
-                      label_replace(pve_guest_info, "vm_id", "$1", "id", ".*/([0-9]+)$")
+                      label_replace(pve_guest_info{template="0"}, "vm_id", "$1", "id", ".*/([0-9]+)$")
                     )
                 )
                 or
@@ -176,6 +182,44 @@ groups:
             retired guest can appear here, so confirm pve_guest_info has data
             before chasing the backup job.
 
+      # A group nobody adds to is never pruned empty, and nothing tells PBS that its guest was
+      # deleted or moved to another node. Every group that still gets backups is under 2 days old,
+      # so age alone finds the others. A guest that still runs and has had no backup for this long
+      # has been in pbs-backup-stale since its second day.
+      # KeepLast, so a Prometheus outage neither pages nor clears it.
+      - uid: pbs-leftover-backups
+        title: PBS keeps backups of a guest that gets no new ones
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: (time() - pbs_snapshot_vm_last_timestamp) > (60 * 86400)
+              instant: true
+              refId: A
+        for: 10m
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: pbs
+        annotations:
+          summary: 'PBS: {{ $labels.vm_name }} has had no new backup for {{ $value | humanizeDuration }}'
+          description: |
+            Its guest was most likely deleted or moved to another node. If so, delete its
+            backups: PBS web UI, datastore {{ $labels.datastore }}, Content, folder
+            {{ $labels.namespace }}, group {{ $labels.vm_id }}, trash icon. That can't be undone.
+            If the guest still runs on {{ $labels.namespace }}, its backups are failing. Fix those
+            and delete nothing.
+            See docs/backups.md, "When a guest is deleted or moved".
+
   - orgId: 1
     name: offsite
     folder: Backup
@@ -210,3 +254,92 @@ groups:
             No shutdown_tracker "poweroff" journal entry in 14+ days.
             Offsite backups (syncoid) require the NAS to be powered on.
             Check physical power at the offsite location.
+
+  # Schedules that run weekly or monthly and stopped. Checked hourly, because both rules look back
+  # over days of samples and nothing here changes by the minute.
+  - orgId: 1
+    name: missed-schedules
+    folder: Backup
+    interval: 1h
+    rules:
+      # zfs-scrub-errors can't fire when no scrub runs: offsite-nas missed five in a row in 2026.
+      # Scrubs are monthly. The longest normal gap is five weeks, from one second Sunday to the
+      # next, plus the scrub itself, so 40 days means that one was missed.
+      # The newest finish in 14 days, not the value now: that is 0 while a scrub runs, and
+      # offsite-nas is asleep most of the day. Prometheus keeps 15 days.
+      - uid: zfs-scrub-stale
+        title: ZFS pool not scrubbed for 40 days
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: (time() - max_over_time(zpool_last_scrub_timestamp[14d])) > (40 * 86400)
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: zfs
+        annotations:
+          summary: 'ZFS pool {{ $labels.pool }} on {{ $labels.instance }}: {{ if gt $value 1e9 }}no finished scrub on record{{ else }}last scrub finished {{ $value | humanizeDuration }} ago{{ end }}'
+          description: |
+            Every pool is scrubbed once a month, so one was missed. Start it on the host:
+              sudo zpool scrub {{ $labels.pool }}
+            Then find out why the schedule didn't:
+            - nas-01 and backup-01: /etc/cron.d/zfsutils-linux, the month's second Sunday.
+            - offsite-nas: /usr/local/sbin/scrub_then_poweroff, after the night's backups once
+              the last scrub is 30 days old.
+            "No finished scrub on record" also follows a replaced disk or a cancelled scrub:
+            `zpool status` shows that instead of the last scrub.
+
+      - uid: pbs-verify-missed
+        title: PBS did not verify a guest's newest backup
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              # The group now, for its labels; not verified at any time in 9 days, which always
+              # hold a Saturday; and older than that, so a new guest stays quiet until its first
+              # one. Joined without vm_name, which is empty while a backup runs. + 1, because the
+              # value left over is 0, and Grafana takes 0 for normal (rules-dns.yaml).
+              expr: |
+                (pbs_snapshot_vm_last_verify == 0) + 1
+                and on (namespace, vm_id)
+                  (max by (namespace, vm_id) (max_over_time(pbs_snapshot_vm_last_verify[9d])) == 0)
+                and on (namespace, vm_id)
+                  (pbs_snapshot_vm_last_verify offset 9d)
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: pbs
+        annotations:
+          summary: 'PBS: the newest backup of {{ $labels.vm_name }} was not verified last Saturday'
+          description: |
+            PBS reads the new backups back every Saturday at 03:00. That run failed, didn't
+            happen, or found this backup damaged. On backup-01:
+              sudo proxmox-backup-manager task list --all | grep verif   (how it ended)
+              sudo proxmox-backup-manager verify-job list                (its id)
+              sudo proxmox-backup-manager verify-job run <id>            (runs it now, 7-12 hours)
+            If the backup is damaged, take a new one of the guest first.

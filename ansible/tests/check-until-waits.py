@@ -13,8 +13,9 @@ and an mds on top of it, and the orphaned monitor went on to drive hundreds of
 MB/s of memory growth on the other two monitors.
 
 This walks every task file and playbook, recursing through block/rescue/always,
-and fails on any task that has `until` with `failed_when: false` or with no
-`failed_when` at all. The house shape is:
+and fails on any task that has `until` with `failed_when: false`. One with no
+`failed_when` at all fails on exhaustion by itself, so it is only listed. The
+house shape is:
 
     vars:
       _ok: >-
@@ -67,7 +68,8 @@ def main():
     waits, unparseable = [], []
     for path in targets:
         rel = str(path.relative_to(root))
-        if "/tests/" in rel or rel.startswith("tests/"):
+        # files/ holds what a role ships, never tasks. Some of it is a Jinja template that isn't YAML yet.
+        if "/tests/" in rel or "/files/" in rel or rel.startswith("tests/"):
             continue
         try:
             docs = yaml.safe_load(path.read_text())

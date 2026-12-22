@@ -1,0 +1,59 @@
+---
+- name: "{{ case.name }}: a scratch /lib/modules with the case's kernels"
+  ansible.builtin.file:
+    path: "{{ _tmp.path }}/modules"
+    state: absent
+
+- name: "{{ case.name }}: one directory per kernel, with updates/dkms where it has the driver"
+  ansible.builtin.file:
+    path: "{{ _tmp.path }}/modules/{{ installed.name }}{{ '/updates/dkms' if installed.driver else '' }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ case.kernels }}"
+  loop_control:
+    loop_var: installed
+    label: "{{ installed.name }}"
+
+- name: "{{ case.name }}: the driver, in the kernels that have it"
+  ansible.builtin.copy:
+    dest: "{{ _tmp.path }}/modules/{{ installed.name }}/updates/dkms/{{ realtek_dkms_driver }}.ko"
+    content: ""
+    mode: "0644"
+  loop: "{{ case.kernels | selectattr('driver') | list }}"
+  loop_control:
+    loop_var: installed
+    label: "{{ installed.name }}"
+
+- name: "{{ case.name }}: no dkms calls yet"
+  ansible.builtin.copy:
+    dest: "{{ _tmp.path }}/calls.log"
+    content: ""
+    mode: "0644"
+
+- name: "{{ case.name }}: no runs recorded yet"
+  ansible.builtin.set_fact:
+    _passes: []
+
+- name: "{{ case.name }}: run the role's kernel tasks twice"
+  ansible.builtin.include_tasks: pass.yml
+  loop: [first, second]
+  loop_control:
+    loop_var: pass
+
+- name: "{{ case.name }}: it rebooted, built and reported as expected"
+  vars:
+    _calls: "{{ lookup('file', _tmp.path ~ '/calls.log').splitlines() }}"
+  ansible.builtin.assert:
+    that:
+      - _passes | map(attribute='rebooted') | list == [case.reboot, case.reboot]
+      - _passes | map(attribute='changed') | list == case.changed
+      - _calls == case.calls
+    fail_msg: "runs: {{ _passes }}, dkms calls: {{ _calls }}"
+    success_msg: "runs: {{ _passes }}, dkms calls: {{ _calls }}"
+  register: _verdict
+  ignore_errors: true
+
+- name: "{{ case.name }}: record the verdict"
+  ansible.builtin.set_fact:
+    _checked: "{{ _checked + [case.name] }}"
+    _failed_cases: "{{ _failed_cases + ([case.name] if _verdict is failed else []) }}"

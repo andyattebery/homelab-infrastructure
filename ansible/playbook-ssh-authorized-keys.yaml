@@ -1,0 +1,30 @@
+---
+# Who may log in over ssh, on every Ansible host in one run: group_vars/all's key lists, through roles/ssh_authorized_keys.
+# It exists so that a key change reaches every host without each host's other pending changes. Most hosts' own playbooks apply
+# the role too, so there it changes nothing that a full run wouldn't. nas-01's doesn't: its keys come from here alone. eta is
+# left out on purpose.
+- name: Authorize the fleet's ssh keys
+  hosts: all:!localhost:!macs:!eta:!pikvm:!offsite-pikvm
+  gather_facts: false
+  roles:
+    - ssh_authorized_keys
+
+# The PiKVMs' root filesystem is read-only except between `rw` and `ro`. `ro` is in `always`, so a failed task can't leave
+# it writable, which playbook-pikvm.yaml's post_task can.
+- name: Authorize the fleet's ssh keys on the PiKVMs
+  hosts: pikvm:offsite-pikvm
+  gather_facts: false
+  tasks:
+    - name: Make the filesystem writable
+      ansible.builtin.raw: rw
+      changed_when: false
+
+    - name: Authorize the keys, then make the filesystem read-only again
+      block:
+        - name: Authorize the fleet's ssh keys
+          ansible.builtin.import_role:
+            name: ssh_authorized_keys
+      always:
+        - name: Make the filesystem read-only again
+          ansible.builtin.raw: ro
+          changed_when: false

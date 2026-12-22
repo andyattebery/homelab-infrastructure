@@ -1,21 +1,4 @@
 ---
-- name: Copy Github SSH authorized keys
-  ansible.posix.authorized_key:
-    user: "{{ ansible_user }}"
-    key: https://github.com/andyattebery.keys
-    state: present
-- name: Add SSH authorized keys
-  ansible.posix.authorized_key:
-    user: "{{ ansible_user }}"
-    key: "{{ ssh_public_key }}"
-    state: present
-  loop:
-    - "{{ blink_ssh_public_key }}"
-    - "{{ ideapad_3_ssh_public_key }}"
-    - "{{ servercat_ssh_public_key }}"
-    - "{{ steamdeck_ssh_public_key }}"
-  loop_control:
-    loop_var: ssh_public_key
 - name: Enable SSH forwarding for sudo
   ansible.builtin.lineinfile:
     dest: /etc/sudoers
@@ -58,11 +41,6 @@
     loop_var: role_item
   vars:
     fish_install_change_shell: true
-    settings_repo_application_dotfiles:
-      - fish
-      - git
-      - ssh
-      - tmux
 - name: Configure node_exporter
   when: configure_server_node_exporter | default(true)
   ansible.builtin.include_role:

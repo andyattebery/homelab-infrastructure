@@ -1,0 +1,21 @@
+---
+# The loop label is the account and the key's last characters, so two uses of the role in one play print different lines.
+- name: Add SSH authorized keys
+  ansible.posix.authorized_key:
+    user: "{{ ssh_authorized_keys_user }}"
+    key: "{{ ssh_public_key }}"
+    state: present
+  loop: "{{ ssh_authorized_keys_present }}"
+  loop_control:
+    loop_var: ssh_public_key
+    label: "{{ ssh_authorized_keys_user }} ...{{ ssh_public_key.split()[1][-12:] }}"
+
+- name: Remove SSH authorized keys
+  ansible.posix.authorized_key:
+    user: "{{ ssh_authorized_keys_user }}"
+    key: "{{ ssh_public_key }}"
+    state: absent
+  loop: "{{ ssh_authorized_keys_absent }}"
+  loop_control:
+    loop_var: ssh_public_key
+    label: "{{ ssh_authorized_keys_user }} ...{{ ssh_public_key.split()[1][-12:] }}"

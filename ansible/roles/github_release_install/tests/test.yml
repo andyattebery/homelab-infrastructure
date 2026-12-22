@@ -37,13 +37,14 @@
           github_release_install_binary_in_archive: beszel-agent
           github_release_install_binary_path: /usr/local/bin/beszel-agent
           github_release_install_version_command: "/usr/local/bin/beszel-agent -v"
+          github_release_install_service: beszel-agent.service
         expect:
           NAME: beszel-agent
           REPO: henrygd/beszel
           ARCHIVE_TYPE: tarball
           BINARY_IN_ARCHIVE: beszel-agent
           USE_TAG_STAMP: "false"
-          POST_UPDATE_COMMAND: ""
+          POST_UPDATE_COMMAND: "systemctl try-restart beszel-agent.service"
           TAG_STAMP_PATH: /usr/local/bin/beszel-agent.release-tag
 
       - name: topgrade
@@ -80,7 +81,7 @@
           VERSION_REGEX: '([0-9]+\.[0-9]+\.[0-9]+)'
 
       - name: ffmpeg
-        comment: "a playbook caller -- stamp mode, and the only POST_UPDATE_COMMAND"
+        comment: "a playbook caller -- stamp mode, with its own POST_UPDATE_COMMAND"
         vars:
           github_release_install_repo: andyattebery/jellyfin-ffmpeg
           github_release_install_asset_patterns:
@@ -110,8 +111,12 @@
           github_release_install_binary_in_archive: "zfs_exporter-2.3.12.linux-amd64/zfs_exporter"
           github_release_install_binary_in_archive_pattern: "zfs_exporter-${VERSION}.linux-amd64/zfs_exporter"
           github_release_install_binary_path: /usr/local/bin/zfs_exporter
+          github_release_install_version_command: 'sh -c "/usr/local/bin/zfs_exporter --version 2>&1"'
+          github_release_install_service: zfs_exporter.service
         expect:
           BINARY_IN_ARCHIVE: "zfs_exporter-${VERSION}.linux-amd64/zfs_exporter"
+          VERSION_COMMAND: 'sh -c "/usr/local/bin/zfs_exporter --version 2>&1"'
+          POST_UPDATE_COMMAND: "systemctl try-restart zfs_exporter.service"
 
   tasks:
     - name: Create a scratch root
@@ -155,6 +160,7 @@
         github_release_install_symlink_path: "/usr/local/bin/{{ case.vars.github_release_install_binary_path | basename }}"
         github_release_install_use_tag_stamp: "{{ case.vars.github_release_install_use_tag_stamp | default(false) }}"
         github_release_install_post_update_command: "{{ case.vars.github_release_install_post_update_command | default('') }}"
+        github_release_install_service: "{{ case.vars.github_release_install_service | default('') }}"
         github_release_install_github_token: "{{ test_token }}"
       loop: "{{ cases }}"
       loop_control:

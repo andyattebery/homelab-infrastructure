@@ -3,12 +3,13 @@
 # pve_pool so any node can clone it. playbook-claude-01.yaml clones it; its ID and name are in
 # group_vars/prod_proxmox_cluster because both playbooks read them.
 #
-# Root on the node for exactly one thing: putting the image in as a disk. A token cannot import from
-# an absolute path ("Only root can use absolute paths", community.proxmox 2.0.0 proxmox_disk), and no
-# storage on this cluster accepts the `import` content type. `qm set --scsi0 ...,import-from=`
-# imports the image, attaches it and sets the boot order in one call; the module could attach an
-# existing volume only through update_unsafe. Everything else goes through the API token, as in
+# Root on the node for two things. Everything else goes through the API token, as in
 # playbook-vdesktop-01.yaml.
+# - Putting the image in as a disk. A token cannot import from an absolute path ("Only root can use
+#   absolute paths", community.proxmox 2.0.0 proxmox_disk), and no storage on this cluster accepts the
+#   `import` content type. `qm set --scsi0 ...,import-from=` imports the image, attaches it and sets the
+#   boot order in one call; the module could attach an existing volume only through update_unsafe.
+# - Keeping templates out of the backup jobs. Changing a job needs Sys.Modify, which the token's role lacks.
 - name: Build the Ubuntu 26.04 cloud-init template
   hosts: vm-host-02
   become: true
@@ -119,3 +120,8 @@
         ansible_python_interpreter: "{{ ansible_playbook_python }}"
       community.proxmox.proxmox_kvm:
         state: template
+
+    # The backup jobs cover every guest on a node. docs/backups.md.
+    - name: Keep the templates out of the backup jobs
+      ansible.builtin.import_role:
+        name: pve_backup_job_exclude_templates

@@ -3,6 +3,65 @@
 Installs a Realtek DKMS driver (`r8125`, `r8126`, or `r8152`) via the best
 available method for the host's distribution and architecture.
 
+## Status: Production
+
+## Required inputs
+
+### `realtek_dkms_driver`
+
+`r8125`, `r8126` or `r8152`. No default; anything else fails the first task.
+
+## Optional inputs
+
+### `realtek_dkms_kernel_metas`
+
+Default `[]`: the role picks the kernel and headers meta packages itself
+(Proxmox VE, Raspberry Pi OS, Debian, Ubuntu). Set it where that pick is
+wrong, e.g. Ubuntu HWE or cloud kernels:
+`[linux-generic-hwe-22.04, linux-headers-generic-hwe-22.04]`. A wrong list
+keeps the wrong kernel current, and the build fails on a kernel whose
+headers it leaves out.
+
+### `realtek_dkms_pci_vendor`, `realtek_dkms_pci_devices`
+
+Defaults are the chip-level IDs from the awesometic source's PCI tables:
+vendor `0x10ec`; `r8125` `0x8125`, `0x8162`, `0x3000`; `r8126` `0x8126`,
+`0x5000`. The udev rule matches only these, so a card they miss stays on
+`r8169`. Override per host for board-specific subsystem IDs.
+
+### `realtek_dkms_modules_dir`, `realtek_dkms_dkms_command`
+
+Defaults `/lib/modules` and `dkms`. `tests/test.yml` points them at a
+scratch directory and a stub. The command is the one the build step runs;
+the source build (`install_from_source.yaml`, `dkms-install.sh`) runs
+`dkms` from `PATH`. A wrong directory fails the task that finds the newest
+kernel, and a wrong command fails the build.
+
+### The apt paths
+
+`realtek_dkms_apt_sources_dir`, `realtek_dkms_apt_sources_list`,
+`realtek_dkms_apt_search_paths`, `realtek_dkms_apt_search_patterns`,
+`realtek_dkms_apt_dropfile_prefix`, `realtek_dkms_apt_dropfile_path` and
+`realtek_dkms_apt_keyring_base` say where the component step looks for apt
+sources and where it writes its own. The defaults are Debian's and Ubuntu's.
+Wrong ones make it misjudge whether the component is already enabled, and a
+second source for it breaks apt on Debian 13. See "Why the component drop-in
+is conditional".
+
+## Example
+
+From `playbook-prod-proxmox-cluster.yaml`, for the nodes whose host_vars set
+`install_realtek_r8125: true`:
+
+```yaml
+    - name: Install r8125 driver (Realtek 2.5 GbE PCIe interface)
+      when: install_realtek_r8125 | default(false)
+      ansible.builtin.import_role:
+        name: realtek_dkms
+      vars:
+        realtek_dkms_driver: r8125
+```
+
 ## Strategy
 
 For the chosen `realtek_dkms_driver`:
@@ -23,29 +82,38 @@ Before installing, the role:
 - Auto-detects the kernel / headers meta packages for the host (Proxmox VE,
   Raspberry Pi OS bookworm+, legacy Pi OS, vanilla Debian, vanilla Ubuntu)
   and bumps them to latest.
-- Reboots into the newer kernel if one was installed but isn't running, so
-  DKMS builds against the kernel it'll actually run on.
+- Reboots into the newer kernel if one is installed and the running kernel
+  has no driver yet, as on a fresh install. See "Kernel upgrades".
 - Installs running-kernel headers as a safety net for vanilla Debian/Ubuntu.
 
-After installing, for PCIe drivers (`r8125`, `r8126`) the role drops a
+After installing, the role builds the driver for the running kernel and the
+newest installed one. For PCIe drivers (`r8125`, `r8126`) it then drops a
 udev rule that re-binds matching cards from the kernel's `r8169` to the
-DKMS driver and re-triggers udev so the swap takes effect without a
-manual reboot.
+DKMS driver and re-triggers udev so the swap takes effect without a manual
+reboot.
 
-## Required variables
+## Kernel upgrades
 
-| Var                     | Allowed values                  |
-|-------------------------|---------------------------------|
-| `realtek_dkms_driver`   | `r8125` \| `r8126` \| `r8152`   |
-
-## Optional overrides
-
-- `realtek_dkms_kernel_metas` — explicit list of kernel + headers meta
-  packages, when auto-detection isn't right (e.g. Ubuntu HWE/cloud).
-- `realtek_dkms_pci_vendor`, `realtek_dkms_pci_devices` — chip-level PCI
-  IDs the udev rule matches. Defaults are taken from the awesometic source
-  PCI tables; override per host for board-specific subsystem-level
-  matching.
+- **A host whose running kernel has the driver is not rebooted**, even when a
+  newer kernel is installed. A play runs the role on all its hosts at once,
+  so a reboot for each new kernel would take a whole cluster down together.
+  Reboot into a new kernel yourself, one host at a time.
+- **The newer kernel gets the driver without that reboot.** Installing a
+  kernel makes DKMS build its modules for it, and the role then runs
+  `dkms autoinstall -k` for the running kernel and the newest installed one.
+- **A kernel the driver can't be built for stops the run.** Without that
+  kernel's headers, `dkms autoinstall` exits 21 ("Your kernel headers for
+  kernel … cannot be found"). Booting that kernel is the risk: at every boot
+  the udev rule unbinds the card from `r8169` and binds it to the DKMS
+  driver, which that kernel doesn't have.
+- **The role reboots only when a newer kernel is installed and the running
+  kernel has no driver**, as on a fresh install. It looks for
+  `<driver>.ko*` in the running kernel's `updates/dkms`, where DKMS installs
+  on Debian and Ubuntu. On a fresh install that directory doesn't exist yet,
+  and `find` warns that it skipped it.
+- **After that reboot the host runs its default kernel**, normally the
+  newest. If it boots an older kernel without headers, the build fails, and
+  the run stops before the udev swap.
 
 ## Caveats
 
@@ -105,3 +173,18 @@ not, so a host where the component is enabled by `debian_extra_components` (as
 holding several stanzas where only some are `Enabled: no` is judged by the whole
 file. No host in this repo is in that shape, and the failure mode is a redundant
 drop-in rather than a missing one.
+
+## Tests
+
+`tests/test.yml` runs `kernel_preflight.yaml` and `dkms_autoinstall.yaml`
+against a scratch `/lib/modules` and a stub `dkms`. There are four cases,
+each run twice:
+- a newer kernel that DKMS has built the driver for;
+- a newer kernel it hasn't built for yet;
+- a fresh install with a newer kernel;
+- a fresh install already on the newest kernel.
+
+The command is at the top of the file. The test leaves out what needs a
+real host: the meta upgrade, installing the driver and the udev swap.
+`ansible/tests/apt-sources/verify-realtek.yml` covers the apt component in
+containers.

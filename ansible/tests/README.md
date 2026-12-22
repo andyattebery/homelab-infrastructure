@@ -11,7 +11,7 @@ one that can actually fail for the right reason.**
 | --- | --- | --- | --- |
 | Invariant check | `tests/test-*.yml` | nothing (`connection: local`) | facts that must hold repo-wide — inventory, `host_vars`, vault wiring, and rules about the roles' own source |
 | Role fixture test | `roles/<role>/tests/test.yml` | nothing (localhost + tempdir) | a role's decision logic, with its paths pointed at a scratch directory |
-| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, systemd-free service config — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Five subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/` and `nvfd/` |
+| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Six subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/` and `service-roles/` |
 | pytest | `roles/<role>/tests/*.py`; `tests/<subject>/` for Python a playbook ships | nothing (I/O injected) | vendored Python that ships inside a role or from `files/` |
 
 ## Running them
@@ -32,6 +32,8 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i localhost, tests/test-until-waits.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i localhost, tests/test-github-release-update-reachable.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i localhost, tests/test-ansible-cfg.yml
 
 # this one DOES read the vault — the MACs it checks are vaulted values
 .venv/bin/ansible-playbook tests/test-network-interface-pinning.yml
@@ -52,14 +54,20 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_vm_hostpci/tests/inventory \
   roles/pve_vm_hostpci/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pve_backup_job_exclude_templates/tests/inventory \
+  roles/pve_backup_job_exclude_templates/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pve_storage_add_backup_01_pbs/tests/inventory \
+  roles/pve_storage_add_backup_01_pbs/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/vfio_pci_early_bind/tests/inventory \
   roles/vfio_pci_early_bind/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
-  .venv/bin/ansible-playbook -i roles/debian_add_network_interface/tests/inventory \
-  roles/debian_add_network_interface/tests/test.yml
-ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_node_ceph/tests/inventory \
   roles/pve_node_ceph/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pve_cluster_ceph/tests/inventory \
+  roles/pve_cluster_ceph/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_ceph_upgrade/tests/inventory \
   roles/pve_ceph_upgrade/tests/test.yml
@@ -99,8 +107,29 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/docker_compose_podsync/tests/inventory \
   roles/docker_compose_podsync/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/realtek_dkms/tests/inventory \
+  roles/realtek_dkms/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/data_disk_offload/tests/inventory \
+  roles/data_disk_offload/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/gpu_encoder_sweep_node_win/tests/inventory \
+  roles/gpu_encoder_sweep_node_win/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/kernel_module/tests/inventory \
+  roles/kernel_module/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/podman_quadlet_gpu_encoder_sweep_node/tests/inventory \
+  roles/podman_quadlet_gpu_encoder_sweep_node/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pve_cluster_ha/tests/inventory \
+  roles/pve_cluster_ha/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pve_vm_disk_options/tests/inventory \
+  roles/pve_vm_disk_options/tests/test.yml
 
-# these four fixture tests need the `docker` CLI -- the only ones with an external
+# these seven fixture tests need the `docker` CLI -- the only ones with an external
 # dependency. None needs a daemon: `docker compose config` renders and exits,
 # starts nothing.
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
@@ -119,10 +148,23 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook \
     -i roles/docker_compose_karakeep/tests/inventory \
     roles/docker_compose_karakeep/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_gpu_encoder_sweep_hub/tests/inventory \
+    roles/docker_compose_gpu_encoder_sweep_hub/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_gpu_encoder_sweep_node/tests/inventory \
+    roles/docker_compose_gpu_encoder_sweep_node/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_llama_server/tests/inventory \
+    roles/docker_compose_llama_server/tests/test.yml
 
-# this one needs a running Docker daemon, not just the CLI: it starts two busybox
+# this one needs a running Docker daemon, not just the CLI: it starts a few busybox
 # containers in a throwaway Compose project and checks that docker_compose_state:
-# absent removes one stack and leaves the other
+# absent removes one stack and leaves the other, what `up` reports as a change, and
+# config files that belong to the app
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook \
     -i roles/docker_compose/tests/inventory \
@@ -145,8 +187,20 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
     -i roles/docker_compose_hermes_agent/tests/inventory \
     roles/docker_compose_hermes_agent/tests/test.yml
 
+# this one runs in a container with two networks: it needs two network cards whose addresses differ, and macOS
+# shows Ansible's Python one and the same address for every card of a Mac
+docker network create nic-test-1; docker network create nic-test-2
+docker run --rm --network nic-test-1 --network nic-test-2 --volume "$PWD":/ansible:ro --workdir /ansible \
+  --env ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  --env CORE="$(.venv/bin/python -c 'import ansible.release as r; print(r.__version__)')" python:3.14-slim sh -c '
+    apt-get update -qq && apt-get install -qq --yes iproute2 && pip install --quiet "ansible-core==$CORE" &&
+    ansible-playbook -i roles/debian_add_network_interface/tests/inventory \
+      roles/debian_add_network_interface/tests/test.yml'
+docker network rm nic-test-1 nic-test-2
+
 # container integration — see each harness's own README.md, and use its wrapper
 tests/apt-sources/run.sh setup.yml verify-fish.yml
+tests/apt-sources/run.sh setup.yml verify-proxmox.yml
 tests/vdesktop/run.sh setup.yml verify-sunshine-repo.yml
 tests/vdesktop/run.sh setup.yml verify-firefox-repo.yml
 tests/vdesktop/run.sh setup.yml verify-wayland-packages.yml
@@ -168,6 +222,9 @@ tests/strata-model/run-all.sh
 # the real playbook-media-01.yaml --tags nvfd against a stand-in for media-01, all four scenarios. It installs nvfd's newest
 # release from GitHub
 tests/nvfd/run-all.sh
+# the exporters, the Beszel agent, the Scrutiny collector and power_saving on a Debian 13 stand-in, run twice. It installs their newest
+# releases from GitHub
+tests/service-roles/run.sh setup.yml verify.yml
 
 # pytest
 .venv/bin/pytest roles/docker_compose_certbot_asrock_ipmi/tests/ -q
@@ -181,6 +238,9 @@ tests/nvfd/run-all.sh
 .venv/bin/pytest roles/pikvm_ch9329_kvm_switch_input/tests/ -q
 .venv/bin/pytest roles/docker_compose_hermes_agent/tests/ -q
 .venv/bin/pytest roles/docker_compose_strata/tests/ -q
+.venv/bin/pytest roles/pcie_aer_cor_mask/tests/ -q
+.venv/bin/pytest roles/textfile_collector_bmc_chassis_status/tests/ -q
+.venv/bin/pytest roles/textfile_collector_pcie_aer/tests/ -q
 # ComfyUI's local-patches startup hook (files/htpc-01/comfyui/local-patches/); needs `git`
 .venv/bin/pytest tests/comfyui_local_patches/ -q
 ```
@@ -297,10 +357,6 @@ Scope the assertion; report the rest as information.
 `tests/apt-sources/` is a **permanent** harness: it tests the roles, not any
 particular rollout, and it is how those roles get re-checked after an
 `ansible-core` bump or an upstream repository change. Keep it.
-
-The `playbook-apt-sources*.yaml` files at `ansible/` top level are the opposite —
-one-off rollout artifacts, and they say so in their own headers. Deleting them
-does not affect the harness.
 
 If you add a container harness for another subject, give it its own directory
 alongside `apt-sources/` with its own `README.md` and wrapper script, rather than

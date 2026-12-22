@@ -90,7 +90,7 @@ beszel_agent_extra_env:
 ## What it does
 
 1. Installs or updates the binary from `henrygd/beszel`'s latest release (`github_release_install`).
-   It picks the asset by architecture: x86_64, aarch64 or armv7l.
+   It picks the asset by architecture: x86_64, aarch64 or armv7l. A new binary restarts the agent.
 2. Installs smartmontools, for the agent's S.M.A.R.T. data.
 3. Creates the agent's system user.
 4. Writes:
@@ -98,7 +98,8 @@ beszel_agent_extra_env:
    - the unit (`LISTEN`, `HUB_URL`, `EnvironmentFile`, `EXTRA_FILESYSTEMS` when set, one line per
      `beszel_agent_extra_env` entry, and the group and capabilities smartctl needs);
    - a daily `beszel-agent update` timer.
-5. Enables and starts the agent and the timer. A changed env file or unit restarts the agent.
+5. Enables and starts the agent and the timer. A changed env file or unit restarts the agent, as a new
+   binary does (step 1).
 
 ## Traps
 
@@ -115,6 +116,10 @@ beszel_agent_extra_env:
     `internal/migrations/0_collections_snapshot_0_20_0.go:470-471`). So the old entry takes the agent
     back, and the second one can then be deleted.
   - Delete a stale entry in the hub; its history goes with it.
+  - Here each system's own token is a field of the 1Password item `Home Lab / Beszel - Tokens`,
+    section `hosts`, named as the host is in the inventory. The host's `vault.yaml.tpl` reads it into
+    `vault_beszel_token` (`op://Home Lab/Beszel - Tokens/hosts/<host>`), and its `vars.yaml` sets
+    `beszel_token` from that.
 - **The hub still falls back to SSH.** "By default, the hub tries to reach an agent over SSH whenever
   that agent has no active WebSocket connection" (beszel.dev, hub `DISABLE_SSH`). So a host whose
   WebSocket fails still reports if the hub can reach its port.
@@ -144,6 +149,28 @@ beszel_agent_extra_env:
   - Beszel's own unit still sets it (`supplemental/scripts/install-agent.sh`), and its guide suggests
     `DeviceAllow=/dev/zfs rw` (beszel.dev/guide/storage-pools). Here that line would leave the disks
     blocked, and on systemd 252 or later it would turn the allow-list on where there is none.
+- **Without `PrivateTmp=yes`, every stop ends with exit code 1.** The agent deletes its health file from
+  `/dev/shm` and `/tmp` when it stops (agent 0.21.2: `agent/health/health.go`), and
+  `ProtectSystem=strict` makes the host's `/tmp` read-only. The journal then says `Failed to start:
+  remove /tmp/beszel_health: read-only file system`. Beszel's own unit has `PrivateTmp=yes` too.
+- **A root on ZFS needs `FILESYSTEM`.**
+  - The agent finds root's disk by its device name, and a ZFS dataset has none. It then takes the disk that is busiest when it
+    starts, and logs `Using most active device for root I/O; set FILESYSTEM to override`. The usage is right, but the disk I/O
+    is that other disk's.
+  - Set it to the pool's name in the host's `host_vars`:
+
+    ```yaml
+    beszel_agent_extra_env:
+      FILESYSTEM: rpool
+    ```
+
+    The agent compares the value with the disks' filesystem labels too, and on a pool's disks that is the pool's name (agent
+    0.21.2: `agent/disk.go:472-483`). It logs the disk it found: `Detected disk name=nvme0n1p3 device=rpool … root=true`.
+  - On a mirror it follows one of the disks: every write, but only that disk's share of the reads.
+  - Other values don't hold. A name like `nvme0n1` can belong to another drive after a boot, `/` gives the usage and no I/O, and
+    the agent doesn't resolve links such as those in `/dev/disk/by-id`.
+  - With another disk in `beszel_agent_extra_filesystems`, the agent reports no I/O for a root on ZFS
+    (`agent/disk.go:604-613,690`).
 - **S.M.A.R.T. needs more than smartctl.**
   - The agent runs as its own user, and smartctl inherits its permissions. The unit adds:
     - the `disk` group, which opens the block devices (`/dev/sdX`, `/dev/nvmeXnY`);

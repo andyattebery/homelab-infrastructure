@@ -1,19 +1,23 @@
 ---
-- name: Install sysfsutils
-  ansible.builtin.package:
-    name: sysfsutils
-    state: present
 - name: Set PCIe ASPM policy to powersave
   ansible.builtin.copy:
     dest: /etc/sysfs.d/power_saving_pci.conf
     content: "module/pcie_aspm/parameters/policy = powersave"
     mode: "0644"
-- name: Copy PCI runtime power management udev rule
-  when: (power_saving_pcie_runtime_all_devices_enabled) or (power_saving_pcie_runtime_devices is defined and power_saving_pcie_runtime_devices | length > 0)
-  ansible.builtin.template:
-    src: templates/10-power-saving-pcie.rules.j2
+- name: Write the udev rule for every PCI device's runtime power management
+  when: power_saving_pcie_runtime_all_devices_enabled
+  ansible.builtin.copy:
     dest: /etc/udev/rules.d/10-power-saving-pcie.rules
+    content: |
+      SUBSYSTEM=="pci", ATTR{power/control}="auto"
     mode: "0644"
+# This also clears the rule for single devices that the role wrote until 2026-12-22. It gave their IDs without the 0x that sysfs
+# puts in front, so it never matched one.
+- name: Remove that rule where the setting is off
+  when: not power_saving_pcie_runtime_all_devices_enabled
+  ansible.builtin.file:
+    path: /etc/udev/rules.d/10-power-saving-pcie.rules
+    state: absent
 - name: Set PCI runtime power control to auto
   when: power_saving_pcie_runtime_all_devices_enabled
   ansible.builtin.copy:

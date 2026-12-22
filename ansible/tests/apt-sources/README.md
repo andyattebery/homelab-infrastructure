@@ -196,6 +196,14 @@ Its controls construct each failure by hand:
 - the pin without its -1 record, with no rebuild in the private repo;
 - the private repo without the rebuild, which the check must answer by holding.
 
+## `verify-proxmox.yml` runs on two of the containers
+
+`pve_config` runs on `apt-test-pve9` and `pbs_config` on `apt-test-debian13`. The playbook fetches Proxmox's keyring, which every Proxmox
+install has and Debian doesn't, and downloads the real package lists.
+
+Its control lists the no-subscription repository twice, once without a key, as an older version of the roles could leave it. apt then
+warns that it is `configured multiple times`. After the role, one source is left, apt says nothing, and a second run writes nothing.
+
 ## Coverage, honestly
 
 `verify-realtek.yml` walks one container through the whole state machine —
@@ -206,4 +214,6 @@ What the containers **cannot** cover: anything needing systemd or a running
 kernel. `nvidia_container_toolkit` reloads `docker.service`, `realtek_dkms` builds
 a DKMS module, `fish_install` changes a login shell. That is why each role's
 apt-source tasks are split into their own task file — the harness imports the repo
-half alone. The service and kernel halves are still only exercised on a host.
+half alone. The service and kernel halves are still only exercised on a host,
+except `realtek_dkms`'s reboot and build decisions, which
+`roles/realtek_dkms/tests/test.yml` runs against a stub `dkms`.

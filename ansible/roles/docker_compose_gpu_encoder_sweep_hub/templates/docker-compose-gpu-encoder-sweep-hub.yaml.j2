@@ -95,8 +95,7 @@ services:
     command: redis-server --appendonly yes
     # Runs as the deploying user so the data directory the role created is writable as-is. The
     # alternative -- letting the image's entrypoint chown /data on every start while Ansible chowns
-    # it back on every run -- is the ownership flip this repo avoids elsewhere. Same shape as
-    # docker_compose_metrics, which runs grafana, influxdb and prometheus this way.
+    # it back on every run -- is the ownership flip this repo avoids elsewhere.
     user: ${PUID}:${PGID}
     environment:
       - TZ=${TZ}

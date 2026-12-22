@@ -36,9 +36,10 @@
       `apt policy ceph`.
     quiet: true
 
-# A kernel that full-upgrade pulled in is not rebooted into here; the main
-# playbook's realtek_dkms preflight does that on its next run.
-- name: Check whether a reboot is pending for other reasons
+# A kernel that full-upgrade pulled in is not rebooted into here, nor by the
+# main playbook: realtek_dkms reboots only a node whose running kernel has no
+# driver. Nodes are rebooted by hand, one at a time.
+- name: Check whether a reboot is pending
   ansible.builtin.stat:
     path: /var/run/reboot-required
   register: pve_ceph_upgrade_reboot_required
@@ -48,5 +49,5 @@
   ansible.builtin.debug:
     msg: >-
       {{ inventory_hostname }}: /var/run/reboot-required exists after
-      full-upgrade (kernel or similar). This playbook does not reboot; the main
-      playbook does, one node at a time, on its next run.
+      full-upgrade (kernel or similar). Neither this playbook nor the main one
+      reboots for it: reboot the nodes yourself, one at a time.

@@ -1,0 +1,16 @@
+---
+# Included by test.yml. Brings stack c up, with --wait or without, and keeps under `run` whether the role called it a change and
+# whether Compose said that it waited.
+- name: "Deploy stack c ({{ run.name }})"
+  ansible.builtin.include_role:
+    name: dctest_wrapper
+  vars:
+    dctest_stack: c
+    docker_compose_up_command: "{{ docker_compose_base_command }} up --detach{{ ' --wait' if run.wait else '' }}"
+
+- name: "Keep what it did ({{ run.name }})"
+  ansible.builtin.set_fact:
+    _c_runs: >-
+      {{ _c_runs | default({}) | combine({run.name: {
+           'changed': docker_compose_up_result is changed,
+           'waited': docker_compose_up_result.stderr is search('Healthy')}}) }}

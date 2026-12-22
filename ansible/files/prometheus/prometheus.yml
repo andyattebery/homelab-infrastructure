@@ -20,7 +20,6 @@ scrape_configs:
       - pi-turntable.{{ domain_name }}:9100
       - pi-meshtastic.{{ domain_name }}:9100
       - pikvm.{{ domain_name }}:9100
-      - pikvm-hid.{{ domain_name }}:9100
       - turingpi-rk1-01.{{ domain_name }}:9100
       - turingpi-rk1-02.{{ domain_name }}:9100
       - turingpi-cm4-01.{{ domain_name }}:9100
@@ -146,6 +145,30 @@ scrape_configs:
       - turingpi.{{ domain_name }}:443
     labels:
       certbot_container: certbot-turingpi-bmc
+  relabel_configs:
+  - source_labels: [__address__]
+    target_label: __param_target
+  - source_labels: [__param_target]
+    target_label: instance
+  - target_label: __address__
+    replacement: blackbox-exporter:9115
+# The certificate each PiKVM serves, for rules-pikvm.yaml. They renew their own, so nothing on this host notices when one stops.
+# Module, pace and timeout as for bmc-cert. renewed_by names the service on the PiKVM, which the alert's description points at.
+- job_name: pikvm-cert
+  metrics_path: /probe
+  scrape_interval: 4m
+  scrape_timeout: 20s
+  params:
+    module: [tls_cert]
+  static_configs:
+  - targets:
+      - offsite-pikvm.{{ tailscale_tailnet }}:443
+    labels:
+      renewed_by: tailscale-certificate.service
+  - targets:
+      - pikvm.{{ domain_name }}:443
+    labels:
+      renewed_by: kvmd-certbot.service
   relabel_configs:
   - source_labels: [__address__]
     target_label: __param_target

@@ -1,0 +1,43 @@
+---
+# One case, included by test.yml. Lays out the cluster, runs the role twice, and adds what it saw to `results`.
+- name: "Lay out the cluster ({{ case.name }})"
+  ansible.builtin.copy:
+    dest: "{{ scratch.path }}/{{ item.file }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - {file: pools.json, content: "{{ case.pools | to_json }}"}
+    - {file: writes.log, content: ""}
+  loop_control:
+    label: "{{ item.file }}"
+
+- name: "Run the role twice ({{ case.name }})"
+  ansible.builtin.command:
+    argv:
+      - .venv/bin/ansible-playbook
+      - -i
+      - "{{ playbook_dir }}/inventory"
+      - "{{ playbook_dir }}/role.yml"
+    chdir: "{{ (playbook_dir ~ '/../../..') | realpath }}"
+  environment:
+    PATH: "{{ scratch.path }}/bin:{{ lookup('ansible.builtin.env', 'PATH') }}"
+    STUB_DIR: "{{ scratch.path }}"
+  loop: [first, second]
+  register: case_runs
+  changed_when: false
+  failed_when: false
+
+- name: "Read what changed the cluster ({{ case.name }})"
+  ansible.builtin.slurp:
+    src: "{{ scratch.path }}/writes.log"
+  register: case_writes
+
+- name: "Take down what happened ({{ case.name }})"
+  ansible.builtin.set_fact:
+    results: >-
+      {{ results | default([]) + [{
+           'name': case.name,
+           'rcs': case_runs.results | map(attribute='rc') | list,
+           'changed': case_runs.results | map(attribute='stdout') | map('regex_search', 'changed=[0-9]+')
+                      | map('replace', 'changed=', '') | map('int') | list,
+           'writes': (case_writes.content | b64decode).splitlines() | map('from_json') | list}] }}

@@ -1,7 +1,11 @@
 ---
+# Compose also prints a line for each container it waited for, "Waiting" and "Healthy": after `up --wait`, or for a depends_on
+# with a health condition. Like "Running", that isn't a change.
 - name: "Run {{ docker_compose_up_command }}"
   become: false
   ansible.builtin.command:
     cmd: "{{ docker_compose_up_command }}"
   register: docker_compose_up_result
-  changed_when: docker_compose_up_result.stderr_lines | select('match', ' Container.*') | reject('match', '.*(Running).*') is any
+  changed_when: >-
+    docker_compose_up_result.stderr_lines | select('match', ' Container.*')
+    | reject('match', ' Container [^ ]+ (Running|Waiting|Healthy).*') is any

@@ -2,10 +2,8 @@
 # Exercises debian_add_network_interface against a tempdir and a stub ifreload.
 # Runs entirely on localhost; touches no remote host.
 #
-#   cd ansible
-#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
-#     .venv/bin/ansible-playbook -i roles/debian_add_network_interface/tests/inventory \
-#     roles/debian_add_network_interface/tests/test.yml
+# It needs two network cards whose addresses differ. macOS shows Ansible's Python one and the same
+# address for every card, so on a Mac it runs in a container: the role's README, "Tests".
 - name: Test debian_add_network_interface
   hosts: localhost
   gather_facts: true
@@ -48,8 +46,11 @@
               - _probes | length == 2
               - _probes[0].macaddress != _probes[1].macaddress
             fail_msg: >-
-              This test needs two distinct ethernet interfaces on the control
-              node to stand in for NICs. Found: {{ _probes | length }}.
+              This test needs two ethernet interfaces with different addresses to
+              stand in for NICs. On a Mac run it in a container: the role's README,
+              "Tests". Found {{ _probes | length }}, with
+              {{ _probes | map(attribute='macaddress') | unique | length }} different
+              address(es).
 
         # /etc/network/interfaces as the PVE 9 installer writes it (captured from
         # vm-host-02, 2026-09-08): a bare stanza per NIC, tabs in the bridge

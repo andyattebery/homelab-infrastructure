@@ -1,11 +1,14 @@
 [Unit]
-Description=Run scrutiny collecctor
+Description=Run scrutiny collector
 Requires={{ scrutiny_collector_systemd_requires }}
 After={{ scrutiny_collector_systemd_after }}
 
 [Service]
 Type=oneshot
 ExecStartPre=/bin/sleep 60
+# The collector asks its server once, and fails when anything but Scrutiny answers. After a boot the server can take longer than
+# the minute above, for example when it runs in a VM on this host. So wait for it: ask every 30 seconds, for about an hour.
+ExecStartPre=/usr/bin/curl --silent --show-error --fail --output /dev/null --max-time 10 --retry 120 --retry-delay 30 --retry-all-errors {{ scrutiny_api_url }}/api/health
 ExecStart={{ scrutiny_collector_run_command }}
 
 [Install]

@@ -30,6 +30,9 @@ StateDirectory=beszel-agent
 KeyringMode=private
 LockPersonality=yes
 NoNewPrivileges=yes
+# When it stops, the agent deletes its health file from /dev/shm and /tmp. ProtectSystem=strict makes the host's /tmp read-only,
+# so without its own /tmp every stop ends with exit code 1.
+PrivateTmp=yes
 ProtectHome=read-only
 ProtectHostname=yes
 ProtectKernelLogs=yes

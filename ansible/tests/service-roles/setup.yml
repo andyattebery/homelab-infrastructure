@@ -1,0 +1,178 @@
+---
+# Creates a Debian 13 container with systemd and puts it in the state the hosts were in on 2026-12-20: each of the three services
+# runs the release before the newest, the two udev rules that power_saving used to write are there, and the textfile directory
+# holds a metric. Like nas-host-01, it has a pool called rpool, and its Scrutiny server isn't up. Recreated from scratch on every
+# run.
+#
+#   cd ansible
+#   tests/service-roles/run.sh setup.yml verify.yml
+- name: Create the container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Build its image
+      community.docker.docker_image_build:
+        name: "{{ hostvars['service-roles-test'].service_roles_image }}"
+        path: "{{ playbook_dir }}"
+        rebuild: always
+
+    - name: Create the container
+      community.docker.docker_container:
+        name: service-roles-test
+        image: "{{ hostvars['service-roles-test'].service_roles_image }}"
+        privileged: true
+        cgroupns_mode: private
+        tmpfs: [/run, /run/lock]
+        state: started
+        recreate: true
+
+- name: Put it in the hosts' state
+  hosts: service_roles
+  gather_facts: false
+  vars:
+    setup_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    # Any release but the newest will do. Straight from the download address, which costs no API request.
+    setup_previous:
+      - name: zfs_exporter
+        url: "https://github.com/pdf/zfs_exporter/releases/download/v2.5.1/zfs_exporter-2.5.1.linux-{{ setup_arch }}.tar.gz"
+        binary: "zfs_exporter-2.5.1.linux-{{ setup_arch }}/zfs_exporter"
+      - name: beszel-agent
+        url: "https://github.com/henrygd/beszel/releases/download/v0.21.1/beszel-agent_linux_{{ setup_arch }}.tar.gz"
+        binary: beszel-agent
+      - name: pbs_exporter
+        url: "https://github.com/natrontech/pbs-exporter/releases/download/v0.10.0/pbs-exporter_v0.10.0_linux_{{ setup_arch }}.tar.gz"
+        binary: "pbs-exporter-linux-{{ setup_arch }}"
+
+  tasks:
+    - name: Wait for systemd
+      ansible.builtin.command:
+        cmd: systemctl is-system-running --wait
+      register: setup_systemd
+      changed_when: false
+      failed_when: setup_systemd.stdout not in ['running', 'degraded']
+
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    - name: Fetch the package lists
+      ansible.builtin.apt:
+        update_cache: true
+
+    - name: Make a directory for each previous release
+      ansible.builtin.file:
+        path: "/root/previous/{{ item.name }}"
+        state: directory
+        mode: "0755"
+      loop: "{{ setup_previous }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Fetch the previous releases
+      ansible.builtin.unarchive:
+        src: "{{ item.url }}"
+        dest: "/root/previous/{{ item.name }}"
+        remote_src: true
+      loop: "{{ setup_previous }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Install them
+      ansible.builtin.copy:
+        src: "/root/previous/{{ item.name }}/{{ item.binary }}"
+        dest: "/usr/local/bin/{{ item.name }}"
+        remote_src: true
+        mode: "0755"
+      loop: "{{ setup_previous }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Create the two services' users
+      ansible.builtin.include_role:
+        name: "{{ item }}"
+        tasks_from: user.yaml
+      loop: [beszel_agent, pbs_exporter]
+
+    # pbs_exporter exits at start without its token file. The real one comes from bootstrap.yaml, which needs a PBS server.
+    - name: Create the directory for the PBS token
+      ansible.builtin.file:
+        path: /etc/pbs_exporter
+        state: directory
+        owner: root
+        group: pbs_exporter
+        mode: "0750"
+
+    - name: Give pbs_exporter a stand-in token
+      ansible.builtin.copy:
+        dest: /etc/pbs_exporter/api_token.secret
+        content: not-a-token
+        owner: root
+        group: pbs_exporter
+        mode: "0640"
+
+    - name: Start the three services on the previous releases
+      ansible.builtin.include_role:
+        name: "{{ item }}"
+        tasks_from: service.yaml
+      loop: [zfs_exporter, beszel_agent, pbs_exporter]
+
+    - name: Create the directories for the udev rules, the metrics and the pool
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [/etc/udev/rules.d, /var/lib/node_exporter, /rpool, /run/udev/data]
+
+    # The rules as nas-host-01's settings rendered them.
+    - name: Leave the two dead rules and a metric
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        content: "{{ item.line }}\n"
+        mode: "0644"
+      loop:
+        - dest: /etc/udev/rules.d/10-power-saving-pcie.rules
+          line: 'SUBSYSTEM=="pci", ATTR{vendor}=="1022", ATTR{device}=="7901", ATTR{power/control}="auto"'
+        - dest: /etc/udev/rules.d/10-power-saving-sata.rules
+          line: 'SUBSYSTEM=="scsi_host", KERNEL=="host*", ATTR{link_power_saving_policy}="med_power_with_dipm"'
+        - dest: /var/lib/node_exporter/seeded.prom
+          line: seeded_by_setup 1
+      loop_control:
+        label: "{{ item.dest }}"
+
+    # Never the busiest disk, which Beszel's agent takes when it can't find root's.
+    - name: Pick the quietest disk that has done any work
+      ansible.builtin.shell:
+        cmd: |
+          set -- $(awk '$6 + $10 > 0 {print $6 + $10, $3, $1 ":" $2}' /proc/diskstats | sort -n | head -n 1)
+          printf '%s' "$2" > /root/pool-disk
+          echo "$3"
+      register: setup_pool_disk
+      changed_when: true
+
+    # All that Beszel's agent sees of a pool: a mount named after it, and udev's note of the pool's name on each of its disks.
+    - name: Mount the pool
+      ansible.builtin.command:
+        cmd: mount -t tmpfs rpool /rpool
+      changed_when: true
+
+    - name: Put the pool's name on that disk
+      ansible.builtin.copy:
+        dest: "/run/udev/data/b{{ setup_pool_disk.stdout }}"
+        content: |
+          E:ID_FS_TYPE=zfs_member
+          E:ID_FS_LABEL=rpool
+        mode: "0644"
+
+    - name: Copy the stand-in for Scrutiny
+      ansible.builtin.copy:
+        src: fake-scrutiny.py
+        dest: /root/fake-scrutiny.py
+        mode: "0644"
+
+    - name: Start it
+      ansible.builtin.command:
+        cmd: systemd-run --unit fake-scrutiny /usr/bin/python3 /root/fake-scrutiny.py
+      changed_when: true

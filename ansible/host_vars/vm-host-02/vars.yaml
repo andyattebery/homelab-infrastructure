@@ -39,3 +39,8 @@ pve_backup_job_script_healthchecks_io_uuid: fb415cb4-de93-409e-b274-5249217b17ac
 
 nut_client_username: "vm-host-02"
 nut_client_password: "{{ vault_nut_client_password }}"
+
+# This system's own hub token, not the universal one in group_vars/all. Its hub entry was added for
+# SSH, and its own token lets the agent take that entry over, with its history, rather than register a
+# second system (roles/beszel_agent/README.md).
+beszel_token: "{{ vault_beszel_token }}"

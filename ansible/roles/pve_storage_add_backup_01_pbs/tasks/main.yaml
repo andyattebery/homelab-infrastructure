@@ -1,34 +1,50 @@
 ---
-- name: Get PBS server datastore namespaces # noqa command-instead-of-shell
-  ansible.builtin.shell:
-    cmd: >
-      PBS_PASSWORD='{{ pve_storage_pbs_password }}'
-      proxmox-backup-client namespace list
-      --repository {{ pve_storage_pbs_repository }}
-  register: pve_storage_pbs_namespace_list_result
-  changed_when: false
-- name: Create PBS server datastore namespace # noqa command-instead-of-shell
-  when: "pve_storage_pbs_namespace not in pve_storage_pbs_namespace_list_result.stdout"
-  ansible.builtin.shell:
-    cmd: >
-      PBS_PASSWORD='{{ pve_storage_pbs_password }}'
-      proxmox-backup-client namespace create {{ pve_storage_pbs_namespace }}
-      --repository {{ pve_storage_pbs_repository }}
-  changed_when: true
-- name: Get storage
-  ansible.builtin.command:
-    cmd: pvesm status
-  register:
-    pvesm_status_result
-  changed_when: false
-- name: Add PBS storage
-  when: "pve_storage_name not in pvesm_status_result.stdout"
-  ansible.builtin.command:
-    cmd: >
-      pvesm add pbs {{ pve_storage_name }}
-      --server {{ pve_storage_pbs_server }}
-      --datastore {{ pve_storage_pbs_datastore }}
-      --namespace {{ pve_storage_pbs_namespace }}
-      --username {{ pbs_backup_01_username }}@pbs
-      --password {{ pbs_backup_01_password }}
-  changed_when: true
+# Every secret goes in on stdin: a command line shows in ps, and Ansible logs it to the host's journal. no_log keeps stdin out of
+# that log. It also hides why a task failed, so the rescue prints the program's own message.
+- name: Add this node's PBS storage
+  block:
+    - name: List the PBS datastore's namespaces
+      ansible.builtin.command:
+        argv: [proxmox-backup-client, namespace, list, --repository, "{{ pve_storage_pbs_repository }}"]
+        stdin: "{{ pve_storage_pbs_password }}"
+      environment:
+        PBS_PASSWORD_FILE: /dev/stdin
+      register: pve_storage_pbs_namespaces
+      changed_when: false
+      no_log: true
+
+    # The list prints a namespace's comment after its name: "name (comment)".
+    - name: Create this node's namespace
+      when: pve_storage_pbs_namespace not in (pve_storage_pbs_namespaces.stdout_lines | map('split', ' (') | map('first') | list)
+      ansible.builtin.command:
+        argv:
+          [proxmox-backup-client, namespace, create, "{{ pve_storage_pbs_namespace }}",
+           --repository, "{{ pve_storage_pbs_repository }}"]
+        stdin: "{{ pve_storage_pbs_password }}"
+      environment:
+        PBS_PASSWORD_FILE: /dev/stdin
+      changed_when: true
+      no_log: true
+
+    - name: List the cluster's PBS storages
+      ansible.builtin.command:
+        argv: [pvesh, get, /storage, --type, pbs, --output-format, json]
+      register: pve_storage_pbs_storages
+      changed_when: false
+
+    # --password comes last and without a value: pvesm then reads it from stdin.
+    - name: Add the storage
+      when: pve_storage_name not in (pve_storage_pbs_storages.stdout | from_json | map(attribute='storage') | list)
+      ansible.builtin.command:
+        argv:
+          [pvesm, add, pbs, "{{ pve_storage_name }}", --server, "{{ pve_storage_pbs_server }}",
+           --datastore, "{{ pve_storage_pbs_datastore }}", --namespace, "{{ pve_storage_pbs_namespace }}",
+           --nodes, "{{ ansible_facts['hostname'] }}", --username, "{{ pbs_backup_01_username }}@pbs",
+           --prune-backups, keep-all=1, --password]
+        stdin: "{{ pbs_backup_01_password }}"
+      changed_when: true
+      no_log: true
+  rescue:
+    - name: Say what failed, without the secrets
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.stderr | default(ansible_failed_result.msg, true) }}"

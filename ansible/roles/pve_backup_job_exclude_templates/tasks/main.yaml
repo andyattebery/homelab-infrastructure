@@ -1,0 +1,45 @@
+---
+- name: Read the cluster's guests
+  ansible.builtin.command:
+    argv:
+      - "{{ pve_backup_job_exclude_templates_pvesh_command }}"
+      - get
+      - /cluster/resources
+      - --type
+      - vm
+      - --output-format
+      - json
+  register: pve_backup_job_exclude_templates_guests
+  changed_when: false
+
+- name: Read the backup jobs
+  ansible.builtin.command:
+    argv:
+      - "{{ pve_backup_job_exclude_templates_pvesh_command }}"
+      - get
+      - /cluster/backup
+      - --output-format
+      - json
+  register: pve_backup_job_exclude_templates_jobs
+  changed_when: false
+
+# Only jobs that cover every guest. On a job that lists its guests, --exclude would make it cover all of them.
+- name: Exclude the templates from each backup job, and nothing else
+  vars:
+    _templates: >-
+      {{ pve_backup_job_exclude_templates_guests.stdout | from_json
+         | selectattr('template', 'defined') | selectattr('template', 'equalto', 1)
+         | map(attribute='vmid') | sort | list }}
+    _excluded: >-
+      {{ item.exclude | default('') | split(',') | map('trim') | select | map('int') | sort | list }}
+  when: _excluded != _templates
+  ansible.builtin.command:
+    argv: >-
+      {{ [pve_backup_job_exclude_templates_pvesh_command, 'set', '/cluster/backup/' ~ item.id]
+         + (['--exclude', _templates | join(',')] if _templates else ['--delete', 'exclude']) }}
+  changed_when: true
+  loop: >-
+    {{ pve_backup_job_exclude_templates_jobs.stdout | from_json
+       | selectattr('all', 'defined') | selectattr('all', 'equalto', 1) | list }}
+  loop_control:
+    label: "{{ item.id }}"

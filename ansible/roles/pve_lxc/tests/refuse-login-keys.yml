@@ -1,0 +1,30 @@
+---
+# Included by test.yml, once per list of login keys that the role must refuse. _case: login_keys, and what
+# they are.
+- name: "Refuse {{ _case.what }}"
+  block:
+    - name: This is expected to fail
+      ansible.builtin.include_role:
+        name: pve_lxc
+        tasks_from: bootstrap_user.yaml
+      vars:
+        pve_lxc_vmid: "{{ _login_vmid }}"
+        pve_lxc_pct_command: "{{ _tmp.path }}/stub-pct"
+        pve_lxc_bootstrap_user: nobody-can-log-in
+        pve_lxc_bootstrap_ssh_public_keys: "{{ _case.login_keys }}"
+
+    - name: CONTROL did not fire — an account nobody can log in to was accepted
+      ansible.builtin.set_fact:
+        _refusal: none, it was accepted
+  rescue:
+    - name: Remember why it failed
+      ansible.builtin.set_fact:
+        _refusal: "{{ ansible_failed_result.msg }}"
+
+- name: "CONTROL — {{ _case.what }} was refused, and no account was made"
+  ansible.builtin.assert:
+    that:
+      - _refusal is search('must list at least one SSH public key')
+      - (_tmp.path ~ '/pct/' ~ _login_vmid ~ '.root/home/nobody-can-log-in') is not exists
+    fail_msg: "{{ _case.what }} was not refused for its keys, or only after the account was created. The role said: {{ _refusal }}"
+    success_msg: "{{ _case.what }}: refused"

@@ -1,0 +1,114 @@
+---
+# Deletes sets of backups from PBS. A set is one guest's backups. docs/backups.md says when a set can go.
+# Put the sets to delete in `old_sets` first, so the list can be read as a diff before anything runs.
+#
+#   .venv/bin/ansible-playbook playbook-backup-01-delete-old-backups.yaml          # shows what is there
+#   .venv/bin/ansible-playbook playbook-backup-01-delete-old-backups.yaml -e '{"delete_sets": true}'
+#
+# `ns` is the set's folder in PBS, the Proxmox node that made the backups. `note` is what the backup job
+# wrote on each of them, <node>-<number>-<name>. If any backup in a listed set carries another note, its
+# number belongs to something else by now, and nothing is deleted. The same goes for a set whose last backup
+# is less than 60 days old, unless it says `early: true`. A set that is already gone is skipped.
+- name: Delete old backup sets from PBS
+  hosts: backup-01
+  become: true
+  gather_facts: false
+
+  vars:
+    delete_sets: false
+    pbs_api: [/usr/sbin/proxmox-backup-debug, api]
+    pbs_datastore: /admin/datastore/zfs_backups_pbs
+    old_sets:
+      # Deleted guests, replaced by 103 and 203.
+      - { ns: vm-host-01, type: vm, id: "101", note: vm-host-01-101-network-01 }
+      - { ns: nas-host-01, type: vm, id: "202", note: nas-host-01-202-network-03 }
+      # Templates. The vm-host-02 copies of 1000 and 1001 are from before they moved to nas-host-01.
+      - { ns: vm-host-02, type: vm, id: "1000", note: vm-host-02-1000-ubuntu-2404-cloudinit-template }
+      - { ns: vm-host-02, type: vm, id: "1001", note: vm-host-02-1001-nixos-2511-template }
+      - { ns: vm-host-02, type: vm, id: "1002", note: vm-host-02-1002-ubuntu-2604-cloudinit-template, early: true }
+      - { ns: nas-host-01, type: vm, id: "1000", note: nas-host-01-1000-ubuntu-2404-cloudinit-template, early: true }
+      - { ns: nas-host-01, type: vm, id: "1001", note: nas-host-01-1001-nixos-2511-template, early: true }
+      # Empty, left behind by `proxmox-backup-client benchmark`.
+      - { ns: "", type: host, id: benchmark, note: "" }
+
+  tasks:
+    - name: Read which sets each folder holds
+      ansible.builtin.command:
+        argv: "{{ pbs_api + ['get', pbs_datastore ~ '/groups', '--ns', item, '--output-format', 'json'] }}"
+      register: folders
+      changed_when: false
+      loop: "{{ old_sets | map(attribute='ns') | unique }}"
+
+    - name: Read the backups in each listed set
+      ansible.builtin.command:
+        argv: >-
+          {{ pbs_api + ['get', pbs_datastore ~ '/snapshots', '--ns', item.ns, '--backup-type', item.type,
+                        '--backup-id', item.id, '--output-format', 'json'] }}
+      register: backups
+      changed_when: false
+      loop: "{{ old_sets }}"
+      loop_control:
+        label: "{{ item.ns }}/{{ item.type }}/{{ item.id }}"
+
+    - name: Show what each listed set holds
+      vars:
+        _backups: "{{ item.stdout | from_json }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ _backups | length }} backups, the last on
+          {{ '%Y-%m-%d' | strftime(_backups | map(attribute='backup-time') | max) if _backups else 'never' }}
+      loop: "{{ backups.results }}"
+      loop_control:
+        label: "{{ item.item.ns }}/{{ item.item.type }}/{{ item.item.id }} {{ item.item.note }}"
+
+    - name: Every backup in a listed set carries its note
+      ansible.builtin.assert:
+        that: item.stdout | from_json | rejectattr('comment', 'equalto', item.item.note) | list | length == 0
+        fail_msg: "This set holds backups of something else. Nothing was deleted."
+        quiet: true
+      loop: "{{ backups.results }}"
+      loop_control:
+        label: "{{ item.item.ns }}/{{ item.item.type }}/{{ item.item.id }}"
+
+    - name: Every listed set has had no new backup for 60 days, or says early
+      vars:
+        _times: "{{ item.stdout | from_json | map(attribute='backup-time') | list }}"
+        _days: "{{ ((now().timestamp() - (_times | max)) / 86400) | int if _times else 60 }}"
+      ansible.builtin.assert:
+        that: _days | int >= 60 or item.item.early | default(false)
+        fail_msg: "The last backup in this set is {{ _days }} days old. Nothing was deleted."
+        quiet: true
+      loop: "{{ backups.results }}"
+      loop_control:
+        label: "{{ item.item.ns }}/{{ item.item.type }}/{{ item.item.id }}"
+
+    - name: Delete the listed sets
+      vars:
+        _folder: "{{ folders.results | selectattr('item', 'equalto', item.ns) | first }}"
+      when:
+        - delete_sets
+        - >-
+          _folder.stdout | from_json | selectattr('backup-type', 'equalto', item.type)
+          | selectattr('backup-id', 'equalto', item.id) | list | length == 1
+      ansible.builtin.command:
+        argv: >-
+          {{ pbs_api + ['delete', pbs_datastore ~ '/groups', '--ns', item.ns, '--backup-type', item.type,
+                        '--backup-id', item.id] }}
+      changed_when: true
+      loop: "{{ old_sets }}"
+      loop_control:
+        label: "{{ item.ns }}/{{ item.type }}/{{ item.id }}"
+
+    - name: Read what is left
+      ansible.builtin.command:
+        argv: "{{ pbs_api + ['get', pbs_datastore ~ '/groups', '--ns', item, '--output-format', 'json'] }}"
+      register: left
+      changed_when: false
+      loop: "{{ old_sets | map(attribute='ns') | unique }}"
+
+    - name: Show what is left
+      ansible.builtin.debug:
+        msg: "{{ item.stdout | from_json | map(attribute='backup-id') | map('int', default='-') | sort | join(', ') or 'nothing' }}"
+      loop: "{{ left.results }}"
+      loop_control:
+        label: "{{ item.item or 'top level' }}"

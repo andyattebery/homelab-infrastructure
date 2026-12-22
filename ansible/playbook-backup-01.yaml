@@ -30,7 +30,7 @@
 
     - name: Configure pbs_exporter
       # Role bootstraps its own PBS user (monitoring@pbs), token (exporter),
-      # and ACL (DatastoreAudit on /datastore) idempotently. Token secret
+      # and ACL (Audit on /) idempotently. Token secret
       # lives on backup-01 only at /etc/pbs_exporter/api_token.secret;
       # pbs_exporter reads it via PBS_API_TOKEN_FILE. No vault entry needed.
       ansible.builtin.import_role:
@@ -51,14 +51,9 @@
         name: beszel_agent
 
     - name: Configure samba
+      # Serves no share. The Time Machine share went on 2026-12-22; Samba itself stays on purpose.
       ansible.builtin.import_role:
         name: samba
-      vars:
-        samba_timemachine:
-          path: "{{ backup_01_timemachine_path }}"
-          username: "{{ backup_01_timemachine_username }}"
-          password: "{{ backup_01_timemachine_password }}"
-          max_size: 4T
 
     - name: Configure tailscale
       ansible.builtin.import_role:

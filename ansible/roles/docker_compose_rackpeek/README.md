@@ -77,16 +77,11 @@ too,** or it gets no address, and a monitored machine gets a second entry.
 - **An import refused with "Missing 'resources' section."** usually has a misspelled field. `docker logs rackpeek` names it. Import as YAML: a
   JSON import drops unknown fields without a word.
 - **Check links and cables yourself.** RackPeek accepts a `runsOn` or a port that doesn't exist.
-- **Don't use `rpk` inside the container.** The running server doesn't see its changes, and overwrites them at its next save
-  ([#357](https://github.com/Timmoth/RackPeek/issues/357)).
+- **After a change with `rpk` inside the container, reload RackPeek's page.** The running server reads the change in then, or before
+  its next save. Until then its API and MCP server answer without it.
 
 ## Reading it over MCP
 
-- **`list_resources` fails in Claude Code** (RackPeek 2.3.0): "Structured content does not match the tool's output schema". The tool's schema
-  requires an `ip` in every row, and its answer leaves the field out where there is none, which includes all hardware. A client that checks
-  answers against the schema refuses them. `search_resources`, `get_resource`, `get_tree` and `list_connections` work, and so do the tools that
-  edit entries. The cause is the C# MCP library RackPeek uses ([csharp-sdk#1915](https://github.com/modelcontextprotocol/csharp-sdk/issues/1915)),
-  and RackPeek v2.4.0 has the fix ([#360](https://github.com/Timmoth/RackPeek/issues/360)).
 - **`get_tree` starts from hardware.** A system that runs on none, such as a rented server, isn't in it. `search_resources` finds it.
 
 ## The job

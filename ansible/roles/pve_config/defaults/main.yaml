@@ -1,21 +1,9 @@
 ---
-# Files under /etc/apt/sources.list.d/ that pve_config will remove on every
-# run, regardless of which sources format the host is using. This is for
-# repos we never want active (enterprise / older installer leftovers).
-# Note: the Ceph repository is owned by pve_node_ceph/tasks/repo.yaml — pve_config
-# does not manage ceph.sources or ceph.list beyond removing the enterprise one.
-pve_config_remove_files_always:
+# Files in /etc/apt/sources.list.d/ that go on every run: the enterprise repository, which needs a subscription, and the
+# no-subscription one under the names that installers and older versions of this role gave it. The Ceph repository is
+# pve_node_ceph's; of ceph.sources and ceph.list, this role removes only one that points at the enterprise repository.
+pve_config_remove_files:
   - pve-enterprise.list
   - pve-enterprise.sources
-  # Older PVE installer default (PVE 7 era). Replaced by pve-no-subscription.list
-  # in modern installs and by proxmox.sources in deb822.
   - pve-install-repo.list
-
-# Files removed when the host is using deb822 (.sources) format — legacy
-# .list versions of repos that we now manage in deb822 form. This handles
-# the mixed-mode case where deb822 entries are active but a leftover
-# legacy .list file is also active and would create a duplicate source.
-# (When the host is in legacy mode the reverse cleanup isn't needed:
-# detection already implies no active .sources file exists.)
-pve_config_remove_files_when_deb822:
   - pve-no-subscription.list

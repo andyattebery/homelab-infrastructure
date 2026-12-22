@@ -1,23 +1,4 @@
 ---
-- name: Copy Github SSH authorized keys
-  ansible.posix.authorized_key:
-    user: "{{ ansible_user }}"
-    key: https://github.com/andyattebery.keys
-    state: present
-
-- name: Add SSH authorized keys
-  ansible.posix.authorized_key:
-    user: "{{ ansible_user }}"
-    key: "{{ ssh_public_key }}"
-    state: present
-  loop:
-    - "{{ blink_ssh_public_key }}"
-    - "{{ ideapad_3_ssh_public_key }}"
-    - "{{ servercat_ssh_public_key }}"
-    - "{{ steamdeck_ssh_public_key }}"
-  loop_control:
-    loop_var: ssh_public_key
-
 - name: Enable SSH forwarding for sudo
   ansible.builtin.lineinfile:
     dest: /etc/sudoers

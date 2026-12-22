@@ -35,9 +35,9 @@ Optional: `tailscale_tailnet` — when defined it is added as `TAILSCALE_TAILNET
 | `docker_compose_should_run_up` | `true` | |
 | `docker_compose_should_prune` | `false` | `docker system prune --all --force` after `up`. |
 | `docker_compose_copy_scripts` | `true` | Installs the `dc` and `dcup` helpers into `/usr/local/bin`. |
-| `docker_compose_up_command` | `<base> up --detach` | Override to add `--build`, `--wait`, `--remove-orphans`. |
+| `docker_compose_up_command` | `<base> up --detach` | Override to add `--build` or `--wait`. Never `--remove-orphans`: with this role's single `--file` it would remove every other stack's containers. The task counts as a change when Compose creates, recreates, starts or removes a container, not when it only waited for one. |
 | `docker_compose_envs` | `{}` | Merged over `docker_compose_default_envs` into the shared `.env`. |
-| `docker_compose_src_config_files` | `[]` | Per file, via `ansible.builtin.template` — **renders Jinja**. Keys: `src_file_path`, `dst_relative_file_path`; optional `mode`, `service_name_to_restart`, `run_command`, `command_arguments`, `changed_when`. |
+| `docker_compose_src_config_files` | `[]` | Per file, via `ansible.builtin.template` — **renders Jinja**. Keys: `src_file_path`, `dst_relative_file_path`; optional `mode`, `force`, `service_name_to_restart`, `run_command`, `command_arguments`, `changed_when`. `force` (default `true`): `false` creates the file once and then leaves it alone, for a file the app writes to itself. Without it such a file changes back and forth on every run. |
 | `docker_compose_src_config_dirs` | `[]` | Recursive, via `ansible.builtin.copy` — **does not render Jinja**. Use for source trees that must land verbatim. Keys: `src_dir_path`, `dst_relative_dir_path`; optional `mode`, `directory_mode`, `service_name_to_restart`. |
 | `docker_compose_data_dirs` | `[]` | Directories created, in list order, before `up` under `docker_compose_dst_data_directory_path` — bind-mount sources, and any parent whose owner/mode must differ (e.g. a root-only `0700` parent that keeps a host user sharing the container's uid out). Keys: `dst_relative_dir_path`; optional `owner` (default `docker_compose_uid`), `group` (default `docker_compose_gid`), `mode` (default `0755`). Exists because Docker creates a missing bind-mount source as **root**, which an image running as some other non-root uid cannot write. **Not recursive** — only the directory itself is chowned/chmodded; existing contents are untouched. A wrong `owner` shows up as the container failing to write its first file. |
 | `docker_compose_docker_gid` | discovered | From `getent group docker`; the role asserts the group exists before continuing. |
@@ -115,7 +115,8 @@ To retire a stack, set `docker_compose_state: absent` on its playbook entry and 
 running, and `dcup` keeps restarting it, because it brings up every `docker-compose*.y*ml` in
 the directory.
 
-`tests/test.yml` checks this on real containers, so it needs a running Docker daemon.
+`tests/test.yml` checks this on real containers, and also what `up` reports as a change and `force: false`, so it needs a
+running Docker daemon.
 
 ## Alternate entrypoint
 

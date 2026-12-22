@@ -227,6 +227,19 @@ Required artifact: the call that changed the entry, with its response. `upsert_r
 edits an entry, `delete_resource` removes one, `add_connection` and `remove_connection` are for
 cables, `edit_labels` and `edit_tags` for labels and tags. No response = not done.
 
+## Deleted guests and templates leave backups behind
+
+Nothing tells PBS that a guest was deleted or moved, and the Proxmox backup jobs cover templates too unless they are
+excluded. `docs/backups.md` has the rules.
+
+Triggered by: making a template, or deleting or moving a VM or container.
+Required artifact, in the final message. No artifact = not done:
+- **template:** the run of `pve_backup_job_exclude_templates` that put its number on the jobs' exclude lists;
+- **deleted or moved guest:** the set it leaves in PBS (`<node>/vm/<number>`) and the date its 60 days are up.
+
+Honest labelling: the exclude lists and the 60 days are **structural**: a role keeps the lists, and Grafana alerts once a set
+has had no new backup for 60 days. The line in the final message is **exhortation**.
+
 ## Playbooks: no silent commented-out blocks
 
 A commented-out role or task needs a comment directly above saying why. The only exception
@@ -238,7 +251,7 @@ it, not both-and-neither.
 
 ## Before editing any `docker_compose_*` role
 
-Read `ansible/roles/docker_compose/` in full — all 16 files — and produce the file-by-file
+Read `ansible/roles/docker_compose/` in full — every file outside `tests/` — and produce the file-by-file
 accounting the Reading-files rule requires. Its behaviour decides things that are invisible
 from the calling role:
 

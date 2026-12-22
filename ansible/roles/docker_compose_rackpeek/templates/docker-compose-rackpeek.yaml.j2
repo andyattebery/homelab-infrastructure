@@ -32,8 +32,7 @@ services:
       RACKPEEK_SYNC_HEALTHCHECKS_URL: ${RACKPEEK_SYNC_HEALTHCHECKS_URL}
     volumes:
       - ${DOCKER_DATA_DIRECTORY}/rackpeek-sync:/sync
-    # Not `condition: service_healthy`: every `up` would then print that it waited, which docker_compose counts as a change. The role
-    # waits for RackPeek itself.
+    # Plain start order is enough: the job waits an hour before its first pass, and the role waits for RackPeek itself.
     depends_on:
       - rackpeek
     networks:

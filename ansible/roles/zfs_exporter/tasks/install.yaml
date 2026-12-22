@@ -35,3 +35,6 @@
     # it is already correct there. Only ${VERSION} is substituted at run time.
     github_release_install_binary_in_archive_pattern: "zfs_exporter-${VERSION}.{{ zfs_exporter_arch_suffix | trim }}/zfs_exporter"
     github_release_install_binary_path: "{{ zfs_exporter_bin_path }}"
+    # It prints its version to stderr, and the installer and the on-host updater read stdout.
+    github_release_install_version_command: 'sh -c "{{ zfs_exporter_bin_path }} --version 2>&1"'
+    github_release_install_service: zfs_exporter.service

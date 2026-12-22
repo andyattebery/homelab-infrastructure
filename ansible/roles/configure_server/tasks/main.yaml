@@ -1,4 +1,8 @@
 ---
+- name: Authorize the fleet's ssh keys
+  ansible.builtin.import_role:
+    name: ssh_authorized_keys
+
 - name: Check for rpm-ostree
   ansible.builtin.command:
     cmd: which rpm-ostree

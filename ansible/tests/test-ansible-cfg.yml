@@ -1,0 +1,59 @@
+---
+# Checks two things about ansible.cfg that nothing else would show: that Ansible knows every setting in it, and that a run which
+# fails partway still does the restarts it owes.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i localhost, tests/test-ansible-cfg.yml
+- name: Check ansible.cfg
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    owes_a_restart: |
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - debug: {msg: a config file changed}
+            changed_when: true
+            notify: Restart it
+          - fail: {msg: a later task fails}
+        handlers:
+          - name: Restart it
+            debug: {msg: the owed restart ran}
+
+  tasks:
+    - name: Let Ansible validate ansible.cfg
+      ansible.builtin.command:
+        argv: [.venv/bin/ansible-config, validate, -t, all]
+        chdir: "{{ playbook_dir }}/.."
+      register: validated
+      changed_when: false
+      failed_when: false
+
+    - name: Run a play that fails after it changed something
+      ansible.builtin.command:
+        argv: [.venv/bin/ansible-playbook, -i, "localhost,", /dev/stdin]
+        chdir: "{{ playbook_dir }}/.."
+        stdin: "{{ owes_a_restart }}"
+      register: owed
+      changed_when: false
+      failed_when: false
+
+    - name: What must hold
+      vars:
+        checks:
+          - name: Ansible knows every setting in ansible.cfg
+            ok: "{{ validated.rc == 0 }}"
+            got: "{{ validated.stdout }}{{ validated.stderr }}"
+          - name: A run that fails partway still does the restarts it owes
+            ok: "{{ owed.rc == 2 and 'a later task fails' in owed.stdout and 'the owed restart ran' in owed.stdout }}"
+            got: "{{ owed.stdout }}{{ owed.stderr }}"
+      ansible.builtin.assert:
+        that: item.ok
+        fail_msg: "{{ item.name }}. Got: {{ item.got }}"
+        success_msg: "{{ item.name }}"
+      loop: "{{ checks }}"
+      loop_control:
+        label: "{{ item.name }}"

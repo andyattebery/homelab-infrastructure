@@ -94,13 +94,23 @@ flap — but run it one node at a time with `ceph -s` open.
 
 ```sh
 cd ansible
-ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
-  .venv/bin/ansible-playbook -i roles/debian_add_network_interface/tests/inventory \
-  roles/debian_add_network_interface/tests/test.yml
+docker network create nic-test-1; docker network create nic-test-2
+docker run --rm --network nic-test-1 --network nic-test-2 --volume "$PWD":/ansible:ro --workdir /ansible \
+  --env ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  --env CORE="$(.venv/bin/python -c 'import ansible.release as r; print(r.__version__)')" python:3.14-slim sh -c '
+    apt-get update -qq && apt-get install -qq --yes iproute2 && pip install --quiet "ansible-core==$CORE" &&
+    ansible-playbook -i roles/debian_add_network_interface/tests/inventory \
+      roles/debian_add_network_interface/tests/test.yml'
+docker network rm nic-test-1 nic-test-2
 ```
 
+It runs in a container with two networks because it takes two of the machine's network cards as
+stand-ins and needs their addresses to differ. macOS shows Ansible's Python one and the same
+address for every card of a Mac. On a Linux machine with two cards, the `ansible-playbook` line is
+enough.
+
 Runs the real role against a tempdir seeded with `interfaces` exactly as the PVE 9 installer
-writes it, and a stub `ifreload` that logs its calls — localhost only, nothing contacted.
+writes it, and a stub `ifreload` that logs its calls. No host is contacted.
 Covers: the drop-in and its content, the bare stanza removed while the vmbr0 block and the
 bridge-port stanza stay byte-identical, `ifreload -a` called once, a second run changing
 nothing and calling nothing, a bridge-port NIC's stanza kept when it is the target, a stanza

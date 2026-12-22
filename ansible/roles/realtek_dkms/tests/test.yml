@@ -1,0 +1,97 @@
+---
+# Exercises realtek_dkms's kernel decisions against a scratch /lib/modules and a stub dkms: whether it
+# reboots, and which kernels it builds the driver for. Runs on localhost and leaves nothing behind.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/realtek_dkms/tests/inventory \
+#     roles/realtek_dkms/tests/test.yml
+#
+# Each case runs the role's own kernel_preflight.yaml and dkms_autoinstall.yaml twice. Reaching the
+# reboot is safe: on a local connection ansible.builtin.reboot fails at once with "would reboot the
+# control node", and pass.yml counts that as a reboot. Left out, because they need a real host: the
+# kernel meta upgrade (apt; realtek_dkms_resolved_metas is [] so it is skipped), installing the driver,
+# and the udev swap. In the fresh-install cases find warns that the running kernel's updates/dkms
+# doesn't exist, as it does on a fresh host.
+- name: Test realtek_dkms's reboot and build decisions
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    realtek_dkms_driver: r8125
+    realtek_dkms_modules_dir: "{{ _tmp.path }}/modules"
+    realtek_dkms_dkms_command: "{{ playbook_dir }}/stub-dkms.py"
+    realtek_dkms_resolved_metas: []
+    # Proxmox VE kernel names; 7.0.14-36-pve came out on 2026-12-21.
+    _cases:
+      - name: A newer kernel came in, and DKMS built the driver for it
+        running: 7.0.14-14-pve
+        kernels: [{ name: 7.0.14-14-pve, driver: true }, { name: 7.0.14-36-pve, driver: true }]
+        reboot: false
+        changed: [false, false]
+        calls:
+          - autoinstall -k 7.0.14-14-pve
+          - autoinstall -k 7.0.14-36-pve
+          - autoinstall -k 7.0.14-14-pve
+          - autoinstall -k 7.0.14-36-pve
+      - name: A newer kernel has no driver yet
+        running: 7.0.14-14-pve
+        kernels: [{ name: 7.0.14-14-pve, driver: true }, { name: 7.0.14-36-pve, driver: false }]
+        reboot: false
+        changed: [true, false]
+        calls:
+          - autoinstall -k 7.0.14-14-pve
+          - autoinstall -k 7.0.14-36-pve
+          - autoinstall -k 7.0.14-14-pve
+          - autoinstall -k 7.0.14-36-pve
+      - name: Fresh install, with a newer kernel installed
+        running: 7.0.14-14-pve
+        kernels: [{ name: 7.0.14-14-pve, driver: false }, { name: 7.0.14-36-pve, driver: false }]
+        reboot: true
+        changed: [false, false]
+        calls: []
+      - name: Fresh install, already on the newest kernel
+        running: 7.0.14-36-pve
+        kernels: [{ name: 7.0.14-36-pve, driver: false }]
+        reboot: false
+        changed: [true, false]
+        calls:
+          - autoinstall -k 7.0.14-36-pve
+          - autoinstall -k 7.0.14-36-pve
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: realtek-dkms-tests
+      register: _tmp
+
+    - name: Run the cases
+      environment:
+        STUB_DKMS_DIR: "{{ _tmp.path }}"
+        STUB_DKMS_MODULE: "{{ realtek_dkms_driver }}"
+      block:
+        - name: No case checked yet
+          ansible.builtin.set_fact:
+            _checked: []
+            _failed_cases: []
+
+        - name: One case
+          ansible.builtin.include_tasks: case.yml
+          loop: "{{ _cases }}"
+          loop_control:
+            loop_var: case
+            label: "{{ case.name }}"
+
+        - name: Every case was checked, and passed
+          ansible.builtin.assert:
+            that:
+              - _checked | length == _cases | length
+              - _failed_cases | length == 0
+            fail_msg: "failed: {{ _failed_cases }}"
+            success_msg: "{{ _checked | length }} cases passed"
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

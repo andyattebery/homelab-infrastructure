@@ -1,0 +1,21 @@
+---
+# The role as the cluster playbook runs it, on a node called node-a. case.yml runs this file as a command of its own.
+- name: Run the role
+  hosts: localhost
+  gather_facts: false
+  vars:
+    domain_name: example.test
+    pbs_api_token_name: "automation@pbs!token"
+    pbs_api_token_value: test-token-secret
+    pbs_backup_01_username: node-a
+    pbs_backup_01_password: test-user-password
+
+  tasks:
+    - name: Be node-a
+      ansible.builtin.set_fact:
+        ansible_hostname: node-a
+        cacheable: true
+
+    - name: Run it
+      ansible.builtin.include_role:
+        name: pve_storage_add_backup_01_pbs

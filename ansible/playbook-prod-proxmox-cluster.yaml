@@ -1,4 +1,8 @@
 ---
+# On a running cluster, run it one node at a time, vm-host-02 first:
+# --limit <node>. A package upgrade can restart HA on its node, and Proxmox
+# warns against updating HA on every node at once (pve-docs, ha-manager,
+# "Package Updates").
 - name: Configure prod Proxmox cluster nodes (vm-host-01, vm-host-02, nas-host-01)
   hosts: prod_proxmox_cluster
   become: true
@@ -211,9 +215,10 @@
           ansible.builtin.import_role:
             name: pve_storage_add_nas_01_proxmox
 
-        - name: Add backup-01 PBS storage
+        # The backup jobs were made in the web UI and cover every guest on a node. docs/backups.md.
+        - name: Keep the templates out of the backup jobs
           ansible.builtin.import_role:
-            name: pve_storage_add_backup_01_pbs
+            name: pve_backup_job_exclude_templates
 
         # HA resources and node-affinity rules. Tagged so it can be converged on
         # its own — `--tags ha --limit <designated runner>` — without a full
@@ -248,6 +253,11 @@
     - name: Configure node ACME
       ansible.builtin.import_role:
         name: pve_node_acme
+
+    # Each node backs up to its own namespace on backup-01, so each adds its own storage.
+    - name: Add this node's backup-01 PBS storage
+      ansible.builtin.import_role:
+        name: pve_storage_add_backup_01_pbs
 
     # PCI passthrough: vfio-pci's boot-time claim on this node's devices, then cluster-level
     # resource mappings, then the VM lines that reference them, then the metric that says
@@ -308,8 +318,17 @@
       ansible.builtin.import_role:
         name: pve_cluster_ceph
 
-    - name: Enable Ceph mgr Prometheus module
+    - name: List the Ceph mgr modules
       when: inventory_hostname == pve_cluster_designated_runner
+      ansible.builtin.command:
+        cmd: ceph mgr module ls --format json
+      register: ceph_mgr_modules
+      changed_when: false
+
+    - name: Enable Ceph mgr Prometheus module
+      when:
+        - inventory_hostname == pve_cluster_designated_runner
+        - "'prometheus' not in (ceph_mgr_modules.stdout | from_json).enabled_modules"
       ansible.builtin.command:
         cmd: ceph mgr module enable prometheus
       changed_when: true

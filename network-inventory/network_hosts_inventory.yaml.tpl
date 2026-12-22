@@ -80,9 +80,6 @@ homelab_hosts:
   pikvm:
     ip: 192.168.1.227
     mac: {{ op://Home Lab/pikvm/hardware/mac address }}
-  pikvm-hid:
-    ip: 192.168.1.196
-    mac: {{ op://Home Lab/pikvm-hid/hardware/mac address }}
   pdu-rack-network:
     ip: 192.168.1.194
     mac: {{ op://Home Lab/pdu-rack-network/hardware/mac address }}

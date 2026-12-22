@@ -65,7 +65,7 @@ hermes_agent_sign_in_secret: "{{ vault_hermes_agent_sign_in_secret }}"
 # token lets the agent take that entry over, with its history, rather than register a second system
 # (roles/beszel_agent/README.md). scripts/vault-populate-from-op.sh fills it from 1Password into the encrypted
 # vault.yaml next to this file.
-beszel_token: "{{ vault_beszel_media_01_token }}"
+beszel_token: "{{ vault_beszel_token }}"
 
 # The RTX A4000's fan, in °C and %: straight lines between the points. It's the only NVIDIA GPU in this VM, so its index is 0.
 # 100% has to come well before the driver's 90 °C target. On the card's own curve a Strata load took it from 75 to 90 °C in

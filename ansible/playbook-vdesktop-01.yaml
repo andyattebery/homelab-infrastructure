@@ -198,9 +198,10 @@
           - key: lxc.mount.entry
             value: /dev/input dev/input none bind,optional,create=dir 0 0
         # A container has no cloud-init, so nothing else creates the account Ansible connects
-        # as in the play below.
+        # as in the play below. The role writes these keys once, when the account has none; from
+        # then on ssh_authorized_keys keeps them, in that play.
         pve_lxc_bootstrap_user: "{{ ansible_user }}"
-        pve_lxc_bootstrap_keys_url: https://github.com/andyattebery.keys
+        pve_lxc_bootstrap_ssh_public_keys: "{{ ssh_authorized_keys_present }}"
 
 # --------------------------------------------------------------------------------------
 - name: Configure vdesktop-01
@@ -269,9 +270,14 @@
   # turns into another row in Beszel and another target in Prometheus for a host
   # nobody needs to monitor that way.
   # The account this play connects as is created by pve_lxc's bootstrap, not by
-  # configure_server, so nothing here depends on it.
+  # configure_server, so nothing here depends on it. Who may log in to it is the
+  # fleet's, though: the key lists in group_vars/all, through ssh_authorized_keys.
 
   tasks:
+    - name: Authorize the fleet's ssh keys
+      ansible.builtin.import_role:
+        name: ssh_authorized_keys
+
     - name: Create the desktop account
       # No password and no sudo, deliberately -- see host_vars. bash rather than
       # fish because configure_server sets fish for ansible_user only, and this

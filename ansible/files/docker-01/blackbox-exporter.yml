@@ -1,5 +1,5 @@
 # Blackbox probes: DNS resolution for the AdGuard HA cluster (dns_probe_a), and the TLS certificate
-# each BMC serves (tls_cert).
+# each BMC and PiKVM serves (tls_cert).
 #
 # dns_probe_a:
 #
@@ -35,9 +35,9 @@ modules:
         fail_if_none_matches_regexp:
           - ".*"
 
-  # What a BMC actually serves, for the bmc-cert job in prometheus.yml. It measures the outcome
-  # rather than asking a certbot container whether it succeeded, so it stays honest when that
-  # container is broken or gone.
+  # What a BMC or a PiKVM actually serves, for the bmc-cert and pikvm-cert jobs in prometheus.yml. It
+  # measures the outcome rather than asking whatever renews the certificate whether it succeeded, so
+  # it stays honest when that is broken or gone.
   tls_cert:
     prober: tcp
     # The old ASRock collector's cap: a shorter one gave false failures on that slow BMC.
@@ -47,8 +47,8 @@ modules:
       preferred_ip_protocol: ip4
       ip_protocol_fallback: false
       tls_config:
-        # Required: the Turing Pi's stock bmcd sends the leaf without its intermediate, so Go's
-        # verification fails on a healthy BMC. The expiry metric reads the peer certificates and
+        # Required: both BMCs, the ASRock and the Turing Pi, send the leaf without its intermediate, so
+        # Go's verification fails on a healthy BMC. The expiry metric reads the peer certificates and
         # does not need a verified chain. The cost is that a certificate for the wrong name looks
         # healthy, as it did with the collector.
         insecure_skip_verify: true

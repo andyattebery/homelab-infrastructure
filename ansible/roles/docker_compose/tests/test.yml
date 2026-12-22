@@ -1,9 +1,9 @@
 ---
-# Exercises docker_compose_state: absent against a throwaway directory, on this machine's Docker
-# daemon. Unlike the docker_compose_* fixture tests, which need only the CLI, this one needs a
-# running daemon: removal is a claim about what Docker does (which containers go and which stay),
-# and only real containers can show it. It pulls busybox:1.37 if missing, starts two containers in
-# its own Compose project, and removes everything it started.
+# Exercises the role's own logic against a throwaway directory, on this machine's Docker daemon: taking a stack off
+# (docker_compose_state: absent), what `up` reports as a change, and config files that belong to the app. Unlike the
+# docker_compose_* fixture tests, which need only the CLI, this one needs a running daemon: which containers go, which stay and
+# what Compose prints are claims about Docker, and only real containers can show them. It pulls busybox:1.37 if missing, starts
+# a few containers in its own Compose project, and removes everything it started.
 #
 #   cd ansible
 #   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
@@ -15,7 +15,7 @@
 # because dcup brings up every docker-compose*.y*ml in the directory. absent is the way off. The
 # cases remove stack a through a wrapper role, as a playbook entry would, and check that a's
 # containers and compose file go while stack b and the shared .env stay.
-- name: Test docker_compose_state
+- name: Test docker_compose
   hosts: localhost
   gather_facts: true
 
@@ -67,6 +67,7 @@
         _a_file: "{{ _tmp.path }}/{{ _project }}/docker-compose-dctest-a.yaml"
         _b_file: "{{ _tmp.path }}/{{ _project }}/docker-compose-dctest-b.yaml"
         _env_file: "{{ _tmp.path }}/{{ _project }}/.env"
+        _seed_file: "{{ _tmp.path }}/{{ _project }}/seed/seed.conf"
         _ps_a: >-
           docker ps --all --quiet --filter label=com.docker.compose.project={{ _project }}
           --filter label=com.docker.compose.service=a
@@ -203,6 +204,91 @@
           ansible.builtin.assert:
             that:
               - _b_last.stdout == _b_before.stdout
+
+        # ---------- 5. waiting for a container isn't a change, starting one is ----------
+        - name: Deploy stack c, then twice more as it is
+          ansible.builtin.include_tasks: deploy-c.yml
+          loop:
+            - {name: first, wait: false}
+            - {name: again, wait: false}
+            - {name: again with --wait, wait: true}
+          loop_control:
+            loop_var: run
+
+        - name: Stop d
+          ansible.builtin.shell:
+            cmd: >-
+              docker stop $(docker ps --quiet --filter label=com.docker.compose.project={{ _project }}
+              --filter label=com.docker.compose.service=d)
+          changed_when: true
+
+        - name: Deploy stack c with d stopped
+          ansible.builtin.include_tasks: deploy-c.yml
+          vars:
+            run: {name: with d stopped, wait: true}
+
+        # Without `waited`, "not changed" would prove nothing about the lines this is for.
+        - name: Only the runs that started something are changes
+          ansible.builtin.assert:
+            that:
+              - _c_runs['first'].changed
+              - not _c_runs['again'].changed
+              - not _c_runs['again with --wait'].changed
+              - _c_runs['again with --wait'].waited
+              - _c_runs['with d stopped'].changed
+              - _c_runs['with d stopped'].waited
+            fail_msg: "{{ _c_runs | to_json }}"
+            success_msg: "{{ _c_runs | to_json }}"
+
+        # ---------- 6. force: false creates a config file once and leaves it to the app ----------
+        - name: Deploy stack b with a config file of the app's own
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars: &seeded
+            dctest_stack: b
+            docker_compose_src_config_files:
+              - {src_file_path: files/dctest-seed.conf, dst_relative_file_path: seed/seed.conf, force: false}
+
+        - name: Write to it, as the app would
+          ansible.builtin.copy:
+            dest: "{{ _seed_file }}"
+            content: written by the app
+            mode: "0644"
+
+        - name: Deploy stack b again
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars: *seeded
+
+        - name: Read it
+          ansible.builtin.slurp:
+            src: "{{ _seed_file }}"
+          register: _seed_kept
+
+        - name: The app's version stayed
+          ansible.builtin.assert:
+            that:
+              - _seed_kept.content | b64decode | trim == 'written by the app'
+              - copy_config_files_result is not changed
+
+        - name: Deploy stack b without force
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars:
+            dctest_stack: b
+            docker_compose_src_config_files:
+              - {src_file_path: files/dctest-seed.conf, dst_relative_file_path: seed/seed.conf}
+
+        - name: Read it again
+          ansible.builtin.slurp:
+            src: "{{ _seed_file }}"
+          register: _seed_replaced
+
+        - name: Without force, Ansible's version is back
+          ansible.builtin.assert:
+            that:
+              - _seed_replaced.content | b64decode | trim == 'written by ansible'
+              - copy_config_files_result is changed
 
       always:
         # Project name only, no compose file: down finds the containers and network by label.

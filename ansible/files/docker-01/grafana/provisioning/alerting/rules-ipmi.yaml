@@ -53,6 +53,7 @@ groups:
       #   timeout. That target's probe_success goes stale rather than 0, and absent() stays false
       #   while the other BMC reports.
       # - `absent(up{...})`: the job is gone from prometheus.yml.
+      # + 1 in the first two, because Grafana takes the value 0 for normal (rules-dns.yaml).
       #
       # It checks expiry only, not that the BMC serves the right certificate. A valid self-signed one
       # looks healthy here; each certbot container's serial comparison is what catches that.
@@ -69,7 +70,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: probe_success{job="bmc-cert"} == 0 or up{job="bmc-cert"} == 0 or (probe_ssl_earliest_cert_expiry{job="bmc-cert"} - time()) < 14 * 86400 or absent(up{job="bmc-cert"})
+              expr: (probe_success{job="bmc-cert"} == 0) + 1 or (up{job="bmc-cert"} == 0) + 1 or (probe_ssl_earliest_cert_expiry{job="bmc-cert"} - time()) < 14 * 86400 or absent(up{job="bmc-cert"})
               instant: true
               refId: A
         # Must exceed the job's 4m scrape interval, so one bad sample can never fire on its own.
@@ -97,47 +98,9 @@ groups:
               openssl s_client -connect {{ $labels.instance }} </dev/null | openssl x509 -noout -dates -serial
 
       # Added 2026-09-09 after nas-host-01 powered itself off for the third time (06-29, 08-28,
-      # 09-09) with a CPU_THERMTRIP asserted at 34 C and every voltage rail flat.
-      #
-      # Two rules because neither alone is reliable. The sensor rule catches the assertion only
-      # if the BMC is still answering when it happens — on 09-09 the BMC went unreachable for the
-      # whole hour the host was off, so it would have missed it. The power-state rule catches the
-      # consequence instead, which is what actually persisted.
-      - uid: ipmi-cpu-thermtrip
-        title: CPU thermal trip asserted
-        condition: A
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: fe8ew4zkvbf28a
-            model:
-              datasource:
-                type: prometheus
-                uid: fe8ew4zkvbf28a
-              expr: ipmi_sensor_state{name=~"CPU_THERMTRIP|PROCHOT.*"} > 0
-              instant: true
-              refId: A
-        for: 0s
-        noDataState: OK
-        execErrState: Alerting
-        isPaused: false
-        labels:
-          severity: critical
-          component: ipmi
-        annotations:
-          summary: 'Thermal trip or throttle asserted on {{ $labels.instance }}: {{ $labels.name }}'
-          description: |
-            The CPU asserted THERMTRIP or PROCHOT. THERMTRIP cuts the power rails immediately: the
-            host will be off, the front-panel power button will do nothing, and only an AC cycle
-            recovers it.
-
-            Do not assume heat. On nas-host-01 this has fired with the CPU at 34 C, the board at
-            35 C and all fans steady, which points at the THERMTRIP signal path rather than
-            temperature — socket contact, the VRM, or the BMC. Check `ipmitool sel elist` on the
-            host for the assertion and what preceded it, and the Prometheus voltage series for a
-            rail moving before the trip.
+      # 09-09). It watches the consequence, not the cause: the BMC answers its CPU_THERMTRIP sensor
+      # only while the host is on, so a rule on that sensor could never fire. rules-bmc-chassis.yaml
+      # names the cause when the BMC latched one. + 1, because Grafana takes the value 0 for normal.
       - uid: ipmi-host-unexpectedly-powered-off
         title: Host unexpectedly powered off
         condition: A
@@ -151,7 +114,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: ipmi_chassis_power_state == 0
+              expr: (ipmi_chassis_power_state == 0) + 1
               instant: true
               refId: A
         # 5m so an ordinary reboot does not page: a reboot brings the chassis back well inside
@@ -223,11 +186,13 @@ groups:
             Clear Event Logs):
               sudo ipmitool sel elist > sel-$(date +%F).txt
 
-# The rule this file used to provision for the ASRock BMC alone, replaced by bmc-cert-expiring above.
+# Two rules this file used to provision: the ASRock BMC's own certificate rule, replaced by
+# bmc-cert-expiring above, and one on the CPU_THERMTRIP sensor, which could never fire.
 # Leaving a rule out of a provisioning file does not delete it: Grafana's provisioner only acts on
-# what the files list (pkg/services/provisioning/alerting/rules_provisioner.go, read at v13.0.2), so
-# without this the old rule would stay, and its absent() arm would page once its collector was gone.
-# Deleting a uid that is already gone is a no-op, so this stays.
+# what the files list (pkg/services/provisioning/alerting/rules_provisioner.go, read at v13.4.1), so
+# without this they would stay. Deleting a uid that is already gone is a no-op, so this stays.
 deleteRules:
   - orgId: 1
     uid: asrock-ipmi-cert-expiring
+  - orgId: 1
+    uid: ipmi-cpu-thermtrip

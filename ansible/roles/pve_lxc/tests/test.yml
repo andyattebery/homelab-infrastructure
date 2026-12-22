@@ -1,13 +1,13 @@
 ---
-# Exercises pve_lxc's root-only half against a stub pct. Runs entirely on localhost; contacts
-# no node and no API.
+# Exercises pve_lxc's root-only half and its login bootstrap against a stub pct. Runs entirely on
+# localhost; contacts no node and no API.
 #
 #   cd ansible
 #   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 #     .venv/bin/ansible-playbook -i roles/pve_lxc/tests/inventory roles/pve_lxc/tests/test.yml
 #
-# Only tasks/node_config.yaml is imported. tasks/main.yaml calls the PVE API, which no fixture
-# can answer; that split is what makes the compare-and-set decision testable at all.
+# Only the task files that main.yaml includes are imported. tasks/main.yaml itself calls the PVE API,
+# which no fixture can answer; that split is what makes the role's decisions testable at all.
 - name: Test pve_lxc
   hosts: localhost
   gather_facts: false
@@ -23,6 +23,8 @@
     # device/mount log assertions above and the seeded config can have the exact shape that
     # matters -- a snapshot section.
     _raw_vmid: 121
+    # A third, for the login account.
+    _login_vmid: 122
 
   tasks:
     - name: Create a scratch directory
@@ -635,6 +637,80 @@
             - name: CONTROL — refused
               ansible.builtin.debug:
                 msg: "non-selecting match refused"
+
+        # ---------- 8. the login account gets the listed keys, and no others ---------------
+        - name: Seed a container without a login account
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/pct/{{ _login_vmid }}.conf"
+            mode: "0644"
+            content: |
+              arch: amd64
+              hostname: fixture
+
+        - name: Create the account, with two keys
+          ansible.builtin.include_role:
+            name: pve_lxc
+            tasks_from: bootstrap_user.yaml
+          vars: &login_fixture
+            pve_lxc_vmid: "{{ _login_vmid }}"
+            pve_lxc_pct_command: "{{ _tmp.path }}/stub-pct"
+            pve_lxc_bootstrap_user: someone
+            pve_lxc_bootstrap_ssh_public_keys:
+              - ssh-ed25519 AAAAfirst someone@laptop
+              - sk-ssh-ed25519@openssh.com AAAAsecond someone@token
+
+        - name: Its authorized_keys holds the two, one a line, and nothing else
+          vars:
+            _file: "{{ _tmp.path }}/pct/{{ _login_vmid }}.root/home/someone/.ssh/authorized_keys"
+            _got: "{{ lookup('file', _file, rstrip=false) }}"
+            _want: |
+              ssh-ed25519 AAAAfirst someone@laptop
+              sk-ssh-ed25519@openssh.com AAAAsecond someone@token
+          ansible.builtin.assert:
+            that:
+              - _got == _want
+            fail_msg: "The account's keys are not the listed ones. Got: {{ _got }}"
+            success_msg: "{{ _got.splitlines() | length }} keys, exactly the listed ones"
+
+        # Whatever configures the container afterwards owns the file. A role that wrote it on every
+        # difference would undo that on each run.
+        - name: Something else manages the account's keys from here on
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/pct/{{ _login_vmid }}.root/home/someone/.ssh/authorized_keys"
+            mode: "0600"
+            content: |
+              ssh-ed25519 AAAAthird someone@desktop
+
+        - name: Bootstrap the same account again
+          ansible.builtin.include_role:
+            name: pve_lxc
+            tasks_from: bootstrap_user.yaml
+          vars: *login_fixture
+
+        - name: The second run left the keys alone
+          vars:
+            _got: "{{ lookup('file', _tmp.path ~ '/pct/' ~ _login_vmid ~ '.root/home/someone/.ssh/authorized_keys') }}"
+          ansible.builtin.assert:
+            that:
+              - _got == 'ssh-ed25519 AAAAthird someone@desktop'
+            fail_msg: "The role overwrote keys it does not own. Got: {{ _got }}"
+            success_msg: "left alone"
+
+        # CONTROLS. Each is a caller that would end up with an account nobody can log in to, and the
+        # check has to come before the account does.
+        - name: No keys, or something that is not a key, is refused before the account exists
+          ansible.builtin.include_tasks:
+            file: refuse-login-keys.yml
+          loop:
+            - login_keys: []
+              what: an empty list
+            - login_keys:
+                - ssh-ed25519 AAAAfirst someone@laptop
+                - https://github.com/someone.keys
+              what: an address where keys can be fetched, among real keys
+          loop_control:
+            loop_var: _case
+            label: "{{ _case.what }}"
 
       always:
         - name: Remove the scratch directory

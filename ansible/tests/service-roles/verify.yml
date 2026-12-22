@@ -1,0 +1,217 @@
+---
+# Runs the roles twice, uses what they leave behind, and checks everything at the end in one go, so that a run on broken roles
+# lists every fault. Start from setup.yml: the first run has to meet the previous releases.
+#
+#   cd ansible
+#   tests/service-roles/run.sh setup.yml verify.yml
+- name: Verify the service roles
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    services:
+      zfs_exporter.service: /usr/local/bin/zfs_exporter
+      beszel-agent.service: /usr/local/bin/beszel-agent
+      pbs_exporter.service: /usr/local/bin/pbs_exporter
+    # Prints the program a unit's process runs: "<path>", or "<path> (deleted)" once the file was replaced under it.
+    read_exe: 'readlink "/proc/$(systemctl show --property MainPID --value "$1")/exe"'
+
+  tasks:
+    - name: Run the roles onto the previous releases
+      ansible.builtin.include_tasks: run-roles.yml
+      vars:
+        run_name: first
+
+    - name: Read which program each service runs
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ read_exe }}", sh, "{{ item }}"]
+      loop: "{{ services | list }}"
+      register: after_first
+      changed_when: false
+      failed_when: false
+
+    # Its unit starts with a minute's sleep, so the roles run again meanwhile.
+    - name: Start the Scrutiny collector while its server isn't up
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [systemctl, start, --no-block, scrutiny-collector]
+      changed_when: true
+
+    - name: Run the roles again
+      ansible.builtin.include_tasks: run-roles.yml
+      vars:
+        run_name: second
+
+    - name: Wait until the server has turned the collector away
+      delegate_to: service-roles-test
+      ansible.builtin.wait_for:
+        path: /run/fake-scrutiny.log
+        search_regex: ' 404$'
+        timeout: 90
+
+    - name: Bring the server up
+      delegate_to: service-roles-test
+      ansible.builtin.copy:
+        dest: /run/scrutiny-up
+        content: ""
+        mode: "0644"
+
+    - name: Wait until the collector is done
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [systemctl, show, scrutiny-collector, --property, ActiveState, --property, Result]
+      register: collector
+      until: "'ActiveState=activating' not in collector.stdout_lines"
+      retries: 20
+      delay: 3
+      changed_when: false
+
+    - name: Read what the server saw and what the collector said
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [sh, -c, "cat /run/fake-scrutiny.log; journalctl --unit scrutiny-collector --output cat | tail -n 6"]
+      register: collector_log
+      changed_when: false
+
+    - name: Ask the on-host updater about zfs_exporter
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [/usr/local/bin/github-release-update, --name, zfs_exporter, --dry-run]
+      register: updater_dry
+      changed_when: false
+      failed_when: false
+
+    - name: Go back to the previous zfs_exporter
+      delegate_to: service-roles-test
+      ansible.builtin.shell:
+        cmd: >-
+          systemctl stop zfs_exporter
+          && cp /root/previous/zfs_exporter/*/zfs_exporter /usr/local/bin/zfs_exporter
+          && systemctl start zfs_exporter
+      changed_when: true
+
+    - name: Let the updater bring the newest one
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [/usr/local/bin/github-release-update, --name, zfs_exporter]
+      register: updater_real
+      changed_when: true
+      failed_when: false
+
+    - name: Read which zfs_exporter runs now
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ read_exe }}", sh, zfs_exporter.service]
+      register: after_updater
+      changed_when: false
+      failed_when: false
+
+    # Only the newest agent has the fault, and roles that don't restart it leave the previous one running.
+    - name: Start Beszel's agent on the program that is on disk
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [systemctl, restart, beszel-agent]
+      changed_when: true
+
+    # Its port opens once it handles signals. Stopped before that, it would end by the signal, which systemd calls a success.
+    - name: Wait until it is up
+      delegate_to: service-roles-test
+      ansible.builtin.wait_for:
+        port: 45876
+        timeout: 60
+
+    - name: Read which disk it takes for root's
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [sh, -c, "cat /root/pool-disk; echo; journalctl --unit beszel-agent --output cat | grep -E 'root=true|root I/O|Root I/O' | tail -n 1"]
+      register: beszel_root
+      changed_when: false
+
+    - name: Stop Beszel's agent
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [systemctl, stop, beszel-agent]
+      changed_when: true
+
+    - name: Read how it ended
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [systemctl, show, beszel-agent, --property, Result, --property, ExecMainStatus]
+      register: beszel_end
+      changed_when: false
+
+    - name: Look for the two dead udev rules
+      delegate_to: service-roles-test
+      ansible.builtin.find:
+        paths: /etc/udev/rules.d
+        patterns: "10-power-saving-*.rules"
+      register: dead_rules
+
+    - name: Read the SATA link setting
+      delegate_to: service-roles-test
+      ansible.builtin.command:
+        argv: [cat, /etc/sysfs.d/power_saving_sata.conf]
+      register: sata
+      changed_when: false
+      failed_when: false
+
+    - name: Read node_exporter's metrics
+      delegate_to: service-roles-test
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9100/metrics
+        return_content: true
+      register: metrics
+      failed_when: false
+
+    - name: What must hold
+      vars:
+        running: "{{ dict(after_first.results | map(attribute='item') | zip(after_first.results | map(attribute='stdout'))) }}"
+        checks:
+          - name: The first run works
+            ok: "{{ runs.first.rc == 0 }}"
+            got: "{{ runs.first.failed }}"
+          - name: It installs the three newest releases, without which the next check means nothing
+            ok: "{{ runs.first.changed | select('search', ' : Copy binary to /usr/local/bin/') | list | length == 3 }}"
+            got: "{{ runs.first.changed }}"
+          - name: Each service then runs the program that is on disk
+            ok: "{{ running == services }}"
+            got: "{{ running }}"
+          - name: A second run changes nothing
+            ok: "{{ runs.second.rc == 0 and runs.second.changed == [] }}"
+            got: "{{ runs.second }}"
+          - name: The updater finds zfs_exporter up to date
+            ok: "{{ updater_dry.stdout is search('(?m)^OK +zfs_exporter ') }}"
+            got: "{{ updater_dry.stdout }}{{ updater_dry.stderr }}"
+          - name: The updater restarts zfs_exporter onto a newer release
+            ok: >-
+              {{ updater_real.stdout is search('(?m)^CHANGED +zfs_exporter ')
+                 and after_updater.stdout == services['zfs_exporter.service'] }}
+            got: "{{ updater_real.stdout }}{{ updater_real.stderr }}; runs {{ after_updater.stdout }}"
+          - name: The Scrutiny collector waits for its server
+            ok: >-
+              {{ collector.stdout_lines | sort == ['ActiveState=inactive', 'Result=success']
+                 and 'POST /api/devices/register 200' in collector_log.stdout_lines }}
+            got: "{{ collector.stdout_lines }}; {{ collector_log.stdout_lines }}"
+          - name: Beszel's agent finds the disk under a root on ZFS
+            ok: "{{ beszel_root.stdout_lines[1] | default('') is search(' device=rpool .* io=' ~ beszel_root.stdout_lines[0] ~ ' root=true') }}"
+            got: "{{ beszel_root.stdout_lines }}"
+          - name: Beszel's agent stops without an error
+            ok: "{{ beszel_end.stdout_lines | sort == ['ExecMainStatus=0', 'Result=success'] }}"
+            got: "{{ beszel_end.stdout_lines }}"
+          - name: power_saving's two dead udev rules are gone
+            ok: "{{ dead_rules.matched == 0 }}"
+            got: "{{ dead_rules.files | map(attribute='path') | list }}"
+          - name: The SATA link setting is still made at boot
+            ok: "{{ sata.stdout == 'class/scsi_host/host*/link_power_management_policy = med_power_with_dipm' }}"
+            got: "{{ sata.stdout }}{{ sata.stderr }}"
+          - name: node_exporter still serves what is in the textfile directory
+            ok: "{{ metrics.content | default('') is search('(?m)^seeded_by_setup 1$') }}"
+            got: "{{ metrics.msg }}; {{ metrics.content | default('') | regex_findall('(?m)^.*textfile.*$') }}"
+      ansible.builtin.assert:
+        that: item.ok
+        fail_msg: "{{ item.name }}. Got: {{ item.got }}"
+        success_msg: "{{ item.name }}"
+      loop: "{{ checks }}"
+      loop_control:
+        label: "{{ item.name }}"

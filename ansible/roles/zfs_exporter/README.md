@@ -56,9 +56,10 @@ zfs_exporter-2.3.12.linux-amd64/zfs_exporter
 So `install.yaml` fetches the release tag itself before delegating to
 `github_release_install`, purely to construct that path.
 
-**Consequence: two unauthenticated GitHub API calls per run**, one here and one
-inside `github_release_install`. Unauthenticated GitHub allows 60 per hour per
-source IP. There is also a narrow race — a release cut between the two calls
+**Consequence: two GitHub API calls per run**, one here and one inside
+`github_release_install`. The second carries `github_release_install_github_token`;
+this one is unauthenticated, and GitHub allows 60 of those per hour per source IP.
+There is also a narrow race — a release cut between the two calls
 leaves `zfs_exporter_version` describing one release and the selected asset
 another, and the install fails on a path that is not in the archive. Re-running
 fixes it.
@@ -90,9 +91,21 @@ known, and silently wrong on the aarch64 hosts `_asset_patterns` supports.
 
 ## Idempotency
 
-Both `github_release_install` idempotency settings are left at their defaults, so
-the role runs `zfs_exporter --version` and compares the semver it prints against
-the release tag. That works because the binary reports a version that equals its
-tag — unlike the jellyfin-ffmpeg callers, which need `use_tag_stamp`.
+The role compares the version `zfs_exporter --version` prints with the release tag.
+The binary reports a version that equals its tag, unlike the jellyfin-ffmpeg
+callers, which need `use_tag_stamp` (`roles/github_release_install/README.md`).
 
-See `roles/github_release_install/README.md` for what that choice means.
+**It prints that version to stderr**, and both the playbook run and the on-host
+updater read stdout. So `install.yaml` wraps the command:
+
+```yaml
+github_release_install_version_command: 'sh -c "{{ zfs_exporter_bin_path }} --version 2>&1"'
+```
+
+Without the wrapper neither ever sees a version. Every playbook run and every
+topgrade then installs the release again.
+
+A new release restarts the service, from the playbook and from the updater
+(`github_release_install_service`).
+
+`tests/service-roles/` checks both in a container.

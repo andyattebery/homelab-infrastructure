@@ -3,11 +3,20 @@
 # created mon/mgr/mds/OSD on at least one node (the initial node itself is
 # enough, but in practice you'd want all nodes' OSDs online before the pool's
 # PGs settle). `pveceph init` and the per-node services live in pve_node_ceph.
+
+# `pveceph pool create` can't say whether it made anything. For a pool that is
+# there it applies the settings below again, fails to add the storage and still
+# exits 0.
+- name: List the Ceph pools
+  ansible.builtin.command:
+    cmd: ceph osd pool ls --format json
+  register: pve_cluster_ceph_pools
+  changed_when: false
 - name: Create ceph pool
+  when: "'pve_pool' not in (pve_cluster_ceph_pools.stdout | from_json)"
   ansible.builtin.command:
     cmd: pveceph pool create pve_pool --pg_num 32 --pg_autoscale_mode on --add_storages
-  register: pveceph_pool_create_pve_pool_result
-  changed_when: "'already defined' not in pveceph_pool_create_pve_pool_result.stdout"
+  changed_when: true
 - name: Create cephfs
   ansible.builtin.command:
     cmd: pveceph fs create --add-storage

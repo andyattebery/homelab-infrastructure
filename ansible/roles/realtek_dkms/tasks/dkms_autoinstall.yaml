@@ -1,0 +1,24 @@
+---
+# Builds every DKMS module that is missing for the running kernel and for
+# the newest installed one, which the host boots next. Installing a kernel
+# already makes DKMS build for it, so usually there is nothing to do. This
+# catches a driver installed or upgraded earlier in this run, and a module
+# parked at `added` because its headers were missing when its package was
+# installed.
+#
+# A kernel without headers fails here: dkms exits 21, "Your kernel headers
+# for kernel ... cannot be found". README, "Kernel upgrades", says why that
+# should stop the run.
+- name: Ensure DKMS modules are built for the running and the newest installed kernel
+  ansible.builtin.command:
+    argv:
+      - "{{ realtek_dkms_dkms_command }}"
+      - autoinstall
+      - -k
+      - "{{ item }}"
+  register: realtek_dkms_autoinstall
+  # dkms 3.2.2 (Debian 13) prints nothing when every module is built already,
+  # and "Autoinstall of module <name>/<version> for kernel ..." for each one
+  # it builds.
+  changed_when: "'Autoinstall of module' in realtek_dkms_autoinstall.stdout"
+  loop: "{{ [ansible_facts['kernel'], realtek_dkms_latest_installed_kernel.stdout] | unique }}"

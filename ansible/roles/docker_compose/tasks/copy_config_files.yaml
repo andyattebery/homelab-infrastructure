@@ -16,6 +16,8 @@
     owner: "{{ docker_compose_uid }}"
     group: "{{ docker_compose_gid }}"
     mode: "{{ config_file.mode | default('0644') }}"
+    # false creates the file once and then leaves it alone, for a file the app writes to itself.
+    force: "{{ config_file.force | default(true) }}"
   loop: "{{ docker_compose_src_config_files }}"
   loop_control:
     loop_var: config_file

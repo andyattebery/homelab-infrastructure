@@ -3,12 +3,12 @@
 Idempotently installs an executable from a GitHub release. Stat's the
 installed binary, runs its version command, compares to the latest
 release tag, and only downloads + installs when missing or outdated.
-Does not handle the installed program's services, users or configs — caller's
-responsibility.
+It can restart the service that runs the binary onto a new one. The program's
+users, units and configs stay the caller's responsibility.
 
 ## Status: Production
 
-Ten callers across the fleet. Also deploys `github-release-update` and
+Also deploys `github-release-update` and
 `github-release-update-all` to every host it runs on, so a binary can be
 updated between playbook runs — see "The on-host updater" below.
 
@@ -88,43 +88,6 @@ Optional:
   v8.1.2-2+nvenc-n13.0.19.1 sha256:727ea81a7051034a8f756f2ea660c40228...
   ```
 
-- `github_release_install_tag_stamp_path` — default
-  `{{ github_release_install_binary_path }}.release-tag`.
-
-- `github_release_install_symlink` — default `false`. When true, links the
-  installed binary onto PATH.
-
-  `_binary_path` is often deliberately off PATH: a directory bind-mounted
-  wholesale into a container, or one holding a build that must not shadow the
-  distro's. That is the right place for the file and the wrong place for a
-  human who wants to run it. This adds a link without moving the install.
-
-  **Left `false`, the binary is reachable only at `_binary_path`** — which is
-  all a container mount or an explicit `ffmpegPath` ever needs. Off by default
-  because putting a name into `/usr/local/bin` is a decision about the host's
-  PATH, not a detail of installing a binary.
-
-  The link is refreshed on every run, not only when the binary is reinstalled,
-  so one deleted by hand comes back. It will **not** replace a regular file
-  already at the target: that fails the run rather than silently clobbering
-  something another package owns. Point `_symlink_path` elsewhere, or remove
-  the file deliberately, if that happens.
-
-  **Skipped entirely when the link would point at the binary itself.** Several
-  callers install straight into `/usr/local/bin`, and there the default
-  `_symlink_path` resolves to `_binary_path`. Setting this true on one of those
-  is a no-op rather than an error: the binary is already on PATH, which is all
-  the option was asking for.
-
-  ```yaml
-  github_release_install_symlink: true
-  ```
-
-- `github_release_install_symlink_path` — default
-  `/usr/local/bin/{{ github_release_install_binary_path | basename }}`. Set it
-  to put the link somewhere else, or to give it a different name from the
-  installed file.
-
   Use the stamp when the binary's own version output **cannot** equal
   the release tag, no matter the regex — typically a fork that appends
   a suffix upstream knows nothing about. Example: a build reporting
@@ -169,12 +132,49 @@ Optional:
   the task that sets it. Two expressions that must agree are two
   expressions someone can edit apart.
 
+- `github_release_install_tag_stamp_path` — default
+  `{{ github_release_install_binary_path }}.release-tag`.
+
+- `github_release_install_symlink` — default `false`. When true, links the
+  installed binary onto PATH.
+
+  `_binary_path` is often deliberately off PATH: a directory bind-mounted
+  wholesale into a container, or one holding a build that must not shadow the
+  distro's. That is the right place for the file and the wrong place for a
+  human who wants to run it. This adds a link without moving the install.
+
+  **Left `false`, the binary is reachable only at `_binary_path`** — which is
+  all a container mount or an explicit `ffmpegPath` ever needs. Off by default
+  because putting a name into `/usr/local/bin` is a decision about the host's
+  PATH, not a detail of installing a binary.
+
+  The link is refreshed on every run, not only when the binary is reinstalled,
+  so one deleted by hand comes back. It will **not** replace a regular file
+  already at the target: that fails the run rather than silently clobbering
+  something another package owns. Point `_symlink_path` elsewhere, or remove
+  the file deliberately, if that happens.
+
+  **Skipped entirely when the link would point at the binary itself.** Several
+  callers install straight into `/usr/local/bin`, and there the default
+  `_symlink_path` resolves to `_binary_path`. Setting this true on one of those
+  is a no-op rather than an error: the binary is already on PATH, which is all
+  the option was asking for.
+
+  ```yaml
+  github_release_install_symlink: true
+  ```
+
+- `github_release_install_symlink_path` — default
+  `/usr/local/bin/{{ github_release_install_binary_path | basename }}`. Set it
+  to put the link somewhere else, or to give it a different name from the
+  installed file.
+
 - `github_release_install_name` — default
   `{{ github_release_install_binary_path | basename }}`. Names the env file the
   updater reads: `<config_dir>/<name>.env`.
 
-  The ten callers in this repo never use one basename twice on a host, so no two
-  can collide there. **Wrong value:** two installs share an env file, the
+  The callers in this repo never use one basename twice on a host, so no two can
+  collide there. **Wrong value:** two installs share an env file, the
   second overwrites the first, and one binary silently stops being updated.
 
 - `github_release_install_config_dir` — default
@@ -208,14 +208,32 @@ Optional:
   produces a path that is silently wrong on the aarch64 hosts the role's own
   `_asset_patterns` declare support for.
 
+- `github_release_install_service` — default `""`. The systemd unit that runs this
+  binary, if one does. A running process keeps the old program until it restarts,
+  so the role and the updater both restart the unit onto a new binary:
+
+  ```yaml
+  github_release_install_service: beszel-agent.service
+  ```
+
+  The role asks the process rather than whether this run installed something:
+  Linux shows a replaced program as `<path> (deleted)` in `/proc/<pid>/exe`. So it
+  also catches a binary that an earlier run replaced without a restart. A stopped
+  unit stays stopped.
+
+  **Wrong value:** the role finds no process, restarts nothing and doesn't say so.
+  The updater does say so: after it has replaced the binary, its restart fails with
+  `Unit … not found`, and so does its run.
+
 - `github_release_install_post_update_command` — default `""`. Run by the
   updater through `sh -c`, and **only when the binary's bytes actually
   changed**.
 
-  Empty is right for most callers: a consumer that spawns the binary per job
-  picks up a replacement on its own. Set it where the consumer holds the old
-  binary open — a service reading it from a read-only bind mount will not see a
-  new build until it restarts, and nothing on the host would otherwise tell it.
+  Empty, the updater restarts `_service` if that is set; a command here replaces
+  that restart. Empty is right for most callers: a consumer that spawns the binary
+  per job picks up a replacement on its own. Set it where the consumer holds the
+  old binary open — a service reading it from a read-only bind mount will not see
+  a new build until it restarts, and nothing on the host would otherwise tell it.
 
   Prefer a form that does nothing to a stopped unit:
 
@@ -509,12 +527,15 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/github_release_install/tests/inventory \
   roles/github_release_install/tests/test.yml
 
+# the restarts, with real services in a container (tests/service-roles/README.md)
+tests/service-roles/run.sh setup.yml verify.yml
+
 # every caller in the repo can actually reach an update
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i localhost, tests/test-github-release-update-reachable.yml
 ```
 
-The third exists because one caller could not. It used
+The last exists because one caller could not. It used
 `version_command: "echo latest"` with `version_regex: "(.*)"`, comparing a
 literal against itself: both sides moved together, the binary existed, so the
 comparison could never fail. That host took one build of a rolling release and

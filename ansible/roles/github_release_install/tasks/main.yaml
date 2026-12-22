@@ -245,6 +245,11 @@
     owner: root
     group: root
 
+# Outside the install block too, so a binary that an earlier run replaced without a restart is caught on this one.
+- name: Restart the service onto a new binary
+  when: github_release_install_service | length > 0
+  ansible.builtin.include_tasks: restart_service.yaml
+
 # Split into its own file so a test can render the env file without running everything above it --
 # the tasks before this one call the GitHub API and write to real paths, and a fixture test must do
 # neither. Same reason systemd_unit_watchdog splits install.yaml from main.yaml.

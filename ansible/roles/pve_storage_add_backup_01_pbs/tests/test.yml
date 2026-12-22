@@ -1,0 +1,92 @@
+---
+# Runs the role on localhost against stand-ins for Proxmox's three programs (stub.py). Contacts nothing.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/pve_storage_add_backup_01_pbs/tests/inventory \
+#     roles/pve_storage_add_backup_01_pbs/tests/test.yml
+- name: Test pve_storage_add_backup_01_pbs
+  hosts: localhost
+  gather_facts: false
+  vars:
+    create_namespace:
+      [proxmox-backup-client, namespace, create, node-a,
+       --repository, "automation@pbs!token@backup-01.example.test:zfs_backups_pbs"]
+    # As the cluster's own three storages are set, but for the password, which comes on stdin.
+    add_storage:
+      [pvesm, add, pbs, backup-01_pbs_node-a, --server, backup-01.example.test, --datastore, zfs_backups_pbs,
+       --namespace, node-a, --nodes, node-a, --username, node-a@pbs, --prune-backups, keep-all=1, --password]
+    cases:
+      # What the live cluster looks like.
+      - name: every node's storage is there
+        namespaces: [node-a, node-b, node-c]
+        storages: [backup-01_pbs_node-a, backup-01_pbs_node-b, backup-01_pbs_node-c]
+        writes: []
+      - name: only the other nodes' storages are there
+        namespaces: [node-b, node-c]
+        storages: [backup-01_pbs_node-b, backup-01_pbs_node-c]
+        writes: ["{{ create_namespace }}", "{{ add_storage }}"]
+      - name: the names there only contain this node's
+        namespaces: [node-a2]
+        storages: [backup-01_pbs_node-a2]
+        writes: ["{{ create_namespace }}", "{{ add_storage }}"]
+      - name: the namespace is there, with a comment
+        namespaces: ["node-a (made by hand)"]
+        storages: [backup-01_pbs_node-b]
+        writes: ["{{ add_storage }}"]
+      - name: PBS refuses the token
+        vars: {pbs_api_token_value: wrong-token-secret}
+        namespaces: [node-b]
+        storages: [backup-01_pbs_node-b]
+        rc: 2
+        message: authentication failed - invalid credentials
+        writes: []
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pve-storage-test
+      register: scratch
+
+    - name: Create its bin directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/bin"
+        state: directory
+        mode: "0755"
+
+    - name: Put the stand-ins there
+      ansible.builtin.copy:
+        src: stub.py
+        dest: "{{ scratch.path }}/bin/{{ item }}"
+        mode: "0755"
+      loop: [proxmox-backup-client, pvesh, pvesm]
+
+    - name: Run every case
+      ansible.builtin.include_tasks: case.yml
+      loop: "{{ cases }}"
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+
+    # The writes are both runs' together, so a second run that adds something again shows.
+    - name: What must hold
+      vars:
+        seen: "{{ results | selectattr('name', 'equalto', item.name) | first }}"
+      ansible.builtin.assert:
+        that:
+          - seen.calls > 0
+          - seen.rcs == [item.rc | default(0)] * 2
+          - seen.writes == item.writes
+          - seen.message_shown
+          - seen.secrets_shown == []
+        fail_msg: "{{ item.name }}. Got: {{ seen }}"
+        success_msg: "{{ item.name }}"
+      loop: "{{ cases }}"
+      loop_control:
+        label: "{{ item.name }}"

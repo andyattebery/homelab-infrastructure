@@ -1,0 +1,31 @@
+---
+- name: "{{ case.name }}: set up"
+  ansible.builtin.copy:
+    dest: "{{ _tmp.path }}/{{ file.name }}"
+    content: "{{ file.content }}"
+    mode: "0600"
+  loop:
+    - { name: guests.json, content: "{{ case.guests | to_json }}" }
+    - { name: jobs.json, content: "{{ case.jobs | to_json }}" }
+    - { name: calls.log, content: "" }
+  loop_control:
+    loop_var: file
+    label: "{{ file.name }}"
+
+- name: "{{ case.name }}: run the role twice"
+  ansible.builtin.include_role:
+    name: pve_backup_job_exclude_templates
+  loop: [first, second]
+  loop_control:
+    loop_var: pass
+
+- name: "{{ case.name }}: the jobs are right, and the second run wrote nothing"
+  vars:
+    _jobs: "{{ lookup('file', _tmp.path ~ '/jobs.json') | from_json }}"
+    _calls: "{{ lookup('file', _tmp.path ~ '/calls.log').splitlines() }}"
+  ansible.builtin.assert:
+    that:
+      - _jobs == case.want
+      - _calls | length == case.writes
+    fail_msg: "jobs: {{ _jobs }}, calls: {{ _calls }}"
+    quiet: true

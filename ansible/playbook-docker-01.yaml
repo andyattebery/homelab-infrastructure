@@ -151,8 +151,10 @@
           - src_file_path: files/docker-01/dashboard-services-manager/provider-services.yaml.j2
             dst_relative_file_path: dashboard-services-manager/provider-services.yaml
             service_name_to_restart: dashboard-services-manager-provider
+          # The dashboard manager keeps its category icons in this file too, so Ansible only creates it.
           - src_file_path: files/docker-01/homepage/settings.yaml
             dst_relative_file_path: homepage/config/settings.yaml
+            force: false
             service_name_to_restart: homepage
       tags: dashboards
     # RackPeek, the homelab's inventory, at rackpeek.<domain_name>. rackpeek-sync fills in apps, VM sizes, operating systems and

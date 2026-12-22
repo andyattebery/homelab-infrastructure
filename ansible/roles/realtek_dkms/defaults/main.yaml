@@ -18,10 +18,17 @@ realtek_dkms_pci_devices:
 #   realtek_dkms_kernel_metas: [linux-generic-hwe-22.04, linux-headers-generic-hwe-22.04]
 realtek_dkms_kernel_metas: []
 
+# Where the kernels' modules are, and the dkms command dkms_autoinstall.yaml
+# runs. roles/realtek_dkms/tests/test.yml points them at a scratch directory
+# and a stub. install_from_source.yaml runs dkms from PATH.
+realtek_dkms_modules_dir: /lib/modules
+realtek_dkms_dkms_command: dkms
+
 # Where to look for apt sources that might already enable the extra component,
-# and where this role's own drop-in goes. Parameterised so the role can be
-# pointed at a scratch directory by roles/realtek_dkms/tests/test.yml — the
-# detection logic is the part most worth testing and it needs no container.
+# and where this role's own drop-in goes. Parameterised so a test can point the
+# role at a scratch directory. roles/realtek_dkms/tests/test.yml covers only the
+# kernel tasks; tests/apt-sources/verify-realtek.yml checks this part in
+# containers, against their own /etc/apt.
 realtek_dkms_apt_sources_dir: /etc/apt/sources.list.d
 realtek_dkms_apt_sources_list: /etc/apt/sources.list
 realtek_dkms_apt_search_paths:

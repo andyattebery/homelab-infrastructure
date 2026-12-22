@@ -4,7 +4,7 @@ Installs [ipmitool-asrock-fan-control](https://github.com/andyattebery/ipmitool-
 a fan-control script for ASRock Rack boards with an AST2500 BMC, from its latest GitHub release,
 and writes its fan labels file.
 
-## Status: Not deployed
+## Status: Production
 
 ## What it does and does not do
 
@@ -18,7 +18,7 @@ The download goes through `github_release_install`, so the host also gets that r
 updater, `github-release-update` and `github-release-update-all`, and an env file at
 `/etc/github-release-install/ipmitool-asrock-fan-control.sh.env`. Between playbook runs,
 `sudo github-release-update --name ipmitool-asrock-fan-control.sh` installs a newer release. Every
-run makes one unauthenticated GitHub API call (see that role's README, "Rate limit").
+run makes one GitHub API call (see that role's README, "Rate limit").
 
 Debian only: it installs `bsdextrautils` for `column`, which Debian ships outside util-linux.
 
