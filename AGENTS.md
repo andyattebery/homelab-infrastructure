@@ -125,9 +125,6 @@ justified as "just a read" or "just a measurement". In order:
 - wrappers that toggle state between its runs;
 - a loop over the wrappers.
 
-Every invocation is also a login with side effects of its own. On media-01, each login's MOTD
-reads hwmon and wakes the B580.
-
 Required artifact: **the remote part is a playbook**, or a tagged play in the host's playbook. A
 local script may run `ansible-playbook` and process what it registers or fetches; it opens no ssh
 session of its own.

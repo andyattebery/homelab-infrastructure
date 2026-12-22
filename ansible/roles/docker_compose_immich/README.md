@@ -27,7 +27,7 @@ Required for ML, unless `immich_no_machine_learning`:
     access.
   - **`cuda`:** the NVIDIA runtime and every GPU. The host needs the driver and the container toolkit
     (`nvidia_driver`, `nvidia_container_toolkit`).
-  - **`rknn`:** upstream's rknn block, `docker/hwaccel.ml.yml` @v3.4.1.
+  - **`rknn`:** upstream's rknn block, `docker/hwaccel.ml.yml` @v4.0.1.
     - It sets `security_opt` `systempaths=unconfined` and `apparmor=unconfined`, and maps `/dev/dri`.
     - The host needs a Rockchip SoC Immich supports (RK3566, RK3568, RK3576 or RK3588,
       `models/constants.py`), and an RKNPU driver of 0.9.8 or later.
@@ -39,7 +39,10 @@ Required for ML, unless `immich_no_machine_learning`:
 
 Optional:
 
-- `immich_version`, default `release`: the image tag for the server and for ML.
+- `immich_version`, default `v4`: the image tag for the server and for ML.
+  - `v4` follows the newest 4.x release, so a new major version comes only when the tag is changed.
+  - `release` follows the newest release of any major version.
+  - There is no way back: Immich doesn't support downgrades, "even within the same minor version".
   - Immich warns that "Version mismatches between both hosts may cause bugs and instability".
   - So a split deployment updates every host together.
 - `immich_db_database_name`, default `immich`.
@@ -49,7 +52,6 @@ Optional:
 - `immich_machine_learning_environment`, default `{}`: environment variables for the ML container.
   - They're rendered into its compose file, not the host's shared `.env`.
   - Immich ignores a name it doesn't know [I], so a misspelled one does nothing.
-  - The RK3588 example sets `MACHINE_LEARNING_MODEL_REVISION: v2` (RKNN, below).
 - `immich_machine_learning_host`, default `immich-machine-learning`. **It has no effect.**
   - It's written to `.env` as `IMMICH_MACHINE_LEARNING_HOST`, which no compose file reads.
   - The server's ML URLs are set in Immich's admin settings, under Machine Learning.
@@ -84,9 +86,6 @@ ML on an RK3588 host's NPU:
   vars:
     immich_only_machine_learning: true
     immich_machine_learning_hwaccel: rknn
-    # main has no RK3588 build of the OCR model; without v2, OCR runs on the CPU.
-    immich_machine_learning_environment:
-      MACHINE_LEARNING_MODEL_REVISION: v2
     immich_machine_learning_model_cache_directory: "{{ (docker_compose_dst_data_directory_path, 'immich/model_cache') | path_join }}"
 ```
 
@@ -94,8 +93,8 @@ ML on an RK3588 host's NPU:
 
 Immich doesn't spread its ML requests over its ML URLs. It tries them in order, healthy ones first,
 and stops at the first that answers (`server/src/repositories/machine-learning.repository.ts`
-@v3.4.1). Its guide recommends "a dedicated load balancer for such use-cases" instead
-(`docs/docs/guides/remote-machine-learning.md` @v3.4.1).
+@v4.0.1). Its guide recommends "a dedicated load balancer for such use-cases" instead
+(`docs/docs/guides/remote-machine-learning.md` @v4.0.1).
 
 - **Put a balancer in front of the ML hosts, and give Immich its URL first.** The storage host does
   this with `docker_compose_haproxy`, on this role's `immich` network, so the server reaches the
@@ -104,19 +103,14 @@ and stops at the first that answers (`server/src/repositories/machine-learning.r
   503, so Immich's health check marks it unhealthy and Immich moves on to the next URL.
 - **More hosts help only if Immich sends more requests at once.** Raise Smart Search's and Face
   detection's concurrency in Immich's System Settings, under Job Settings, "Manage job concurrency"
-  (`web/src/routes/admin/system-settings/` @v3.4.1). Keep OCR's at 1 (RKNN, below).
+  (`web/src/routes/admin/system-settings/` @v4.0.1). Keep OCR's at 1 (RKNN, below).
 
 ## RKNN (Rockchip NPU)
 
-- **`v2` is required for OCR on the NPU.**
-  - Immich's default model revision is `main`. It has no RK3588 build of `EN__PP-OCRv5_mobile`.
-  - `v2` has builds for the CLIP, face and OCR models in the example.
-  - When RKNN is available, Immich loads every model from its RKNN build. A model without one falls
-    back to ONNX on the CPU, logging "RKNN is available, but model '…' does not support it."
-    (`machine-learning/immich_ml/main.py` @v3.4.1).
-  - So a missing `v2` slows OCR down rather than breaking it.
-  - Switching an existing host from `main` to `v2` re-runs nothing: the two are "numerically
-    equivalent" (v3.3.0 release notes).
+- **A model without an RKNN build runs on the CPU.** When RKNN is available, Immich loads every model
+  from its RKNN build. One without falls back to ONNX, which is slower but works, logging "RKNN is
+  available, but model '…' does not support it." (`machine-learning/immich_ml/main.py` @v4.0.1).
+  - SigLIP2 SO400M, antelopev2 and PP-OCRv5 mobile all have RK3588 builds.
 - **The model cache reaches about 12 GB.**
   - For RKNN, Immich downloads each model's whole Hugging Face repository except `*.armnn`
     (`models/base.py`). That's the fp32 weights plus every SoC's builds.
@@ -133,36 +127,53 @@ and stops at the first that answers (`server/src/repositories/machine-learning.r
 - **Keep OCR's job concurrency at 1,** Immich's default.
   - At v3.3.1, OCR running on several NPU contexts at once panicked RK3588 kernels (immich#32324,
     open).
-  - It's untested at v3.4.x.
+  - It's untested since.
   - `MACHINE_LEARNING_RKNN_THREADS: "1"` stopped it too, at about a third of the throughput [I].
 - **To check the NPU is used:** the container's log shows "Loaded RKNN model from … sharing its
   weights" for each model it loads.
 
 ## OCR
 
-Whether OCR runs is a setting in Immich's admin settings, which this role doesn't manage.
-
-- **The leak is fixed upstream, with a catch.**
-  - Its VRAM and RAM leak, immich#23462, was closed on 2026-09-28: "memory usage should be bounded as
-    of #31742 and #31750", both in v3.3.0.
-  - #31750's changes come with the `v2` exports: "Fetching the new models is currently opt-in with
-    `MACHINE_LEARNING_MODEL_REVISION=v2` and is needed to fully benefit from the changes".
-  - So a host on the default `main` may not get the bound [I].
-- **If the ML container runs out of GPU memory during OCR on such a host,** setting `v2` through
-  `immich_machine_learning_environment` is the first thing to try.
+Whether OCR runs is a setting in Immich's admin settings, which this role doesn't manage. Don't set
+`MACHINE_LEARNING_MODEL_REVISION: main`: the fix for OCR's memory leak (immich#23462) needs the `v2`
+models, the default, "to fully benefit from the changes" (immich#31750).
 
 ## Database image is not stock Postgres
 
 The database uses Immich's own image, which bundles the required vector extensions. A plain
-`postgres:` image will start and then fail on schema creation. Upgrading it is not a tag
-bump: check Immich's release notes for the matching image, because the extension version is
-part of the contract.
+`postgres:` image will start and then fail on schema creation.
 
-`shm_size: 128mb` is required — Postgres crashes on the Docker default of 64 MB under
-Immich's query load.
+- **The tag, `19-vectorchord1.5.0`, names the Postgres and the VectorChord version.** Take a new one from
+  the `docker-compose.yml` of the Immich version in use. Immich refuses extension versions outside its
+  own range (`server/src/constants.ts`).
+- **It has no digest,** as in upstream's file, so minor Postgres updates arrive with each run or `dcup`.
+- **`shm_size: 128mb` is required.** Postgres crashes on the Docker default of 64 MB under Immich's
+  query load.
+
+### Moving to a new Postgres major version
+
+Postgres can't read an older major version's files. Immich publishes each database image a second
+time with `-upgrade` at the end of the tag, and that one converts them. It takes two runs:
+
+1. Set the database image to the new tag with `-upgrade` and run the playbook. The container converts
+   the files before it starts. From 14 to 19, the new ones go to `<immich_db_directory>/19` and the old
+   ones to `<immich_db_directory>/14.bak`. Immich then rebuilds its two vector indexes, and is down
+   until that is done.
+2. Once the server is healthy, take `-upgrade` off the tag and run the playbook again.
+
+- **If the conversion fails,** the old files haven't moved, and the previous image still starts on them.
+- **To go back afterwards:** stop the server and the database, rename `19`, move the contents of
+  `14.bak` back into `<immich_db_directory>`, and deploy the previous image. What was added since the
+  conversion is missing there.
+- **Once nothing is missing,** delete the `.bak` folder.
+- **Without `-upgrade`,** the new image refuses to start beside the old files. It never creates an empty
+  database next to them.
 
 ## Storage layout
 
 The photo library and the database want different things: the library is large and mostly
 cold, the database is small and hot. Splitting `immich_photos_directory` and
 `immich_db_directory` across different filesystems is normal and expected.
+
+The server's `/cache` is `immich/cache` in `docker_compose`'s data directory. Upstream wants it on fast
+storage. It is for data Immich can download again, so it needs no backup.

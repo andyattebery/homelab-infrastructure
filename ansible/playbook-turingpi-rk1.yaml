@@ -28,9 +28,6 @@
       vars:
         immich_only_machine_learning: true
         immich_machine_learning_hwaccel: rknn
-        # main has no RK3588 build of the OCR model; without v2, OCR runs on the CPU.
-        immich_machine_learning_environment:
-          MACHINE_LEARNING_MODEL_REVISION: v2
         immich_machine_learning_model_cache_directory: "{{ (docker_compose_dst_data_directory_path, 'immich/model_cache') | path_join }}"
 
 # rkmon, a TUI for the RK3588's NPU, GPU, DDR, VPU and RGA load, from its GitHub releases.

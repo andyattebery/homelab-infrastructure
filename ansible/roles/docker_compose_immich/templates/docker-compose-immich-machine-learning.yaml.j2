@@ -21,7 +21,7 @@ services:
               count: all
               capabilities: [gpu]
 {% elif immich_machine_learning_hwaccel == 'rknn' %}
-    # Upstream's rknn block, docker/hwaccel.ml.yml @v3.4.1.
+    # Upstream's rknn block, docker/hwaccel.ml.yml @v4.0.1.
     security_opt:
       - systempaths=unconfined
       - apparmor=unconfined

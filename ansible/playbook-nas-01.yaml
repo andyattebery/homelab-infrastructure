@@ -216,6 +216,7 @@
         immich_machine_learning_host: "http://media-01.{{ domain_name }}:3003"
         immich_photos_directory: "/mnt/tank/immich/photos"
         immich_db_directory: "/mnt/tank/immich/db"
+      tags: immich
     # Balances Immich's ML requests over the two Turing RK1s, which Immich itself never does: it only
     # fails over between its ML URLs. Its URL in Immich: http://immich-machine-learning-lb:3003.
     - role: docker_compose_haproxy
