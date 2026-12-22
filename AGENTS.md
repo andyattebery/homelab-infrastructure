@@ -305,6 +305,11 @@ checked.
 Verify from the service, not the file: `systemctl status`, the unit's log, whether the client at
 the far end connected. That is almost always the question you actually had.
 
+Triggered by: wanting to know whether a vault file exists, is encrypted, decrypts, or holds its
+template's keys. Required artifact: the output of `.venv/bin/python scripts/vault-check.py [folder]`,
+run from `ansible/`. It decrypts in memory and prints paths, OK and the template's key names, never a
+value. Never `head`, `cat`, `grep` or `ansible-vault view` a vault file to find out.
+
 If the value itself has to be seen, you don't see it. Say which value and why, and I'll look.
 
 ## Homelab secrets live in the `Home Lab` vault
