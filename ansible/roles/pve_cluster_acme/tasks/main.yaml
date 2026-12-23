@@ -22,18 +22,45 @@
           -tos_url {{ pvesh_get_acme_tos.stdout }}
       register: pvesh_create_acme_account
       changed_when: pvesh_create_acme_account.rc == 0
-- name: List ACME plugins
-  ansible.builtin.command:
-    cmd: pvesh get /cluster/acme/plugins -type dns --output-format json
-  register: pvesh_get_acme_plugins
-  changed_when: false
-- name: Add CloudFlare ACME DNS plugin
-  when: '"\"api\":\"cf\"" not in pvesh_get_acme_plugins.stdout'
+# The plugin's text holds the Cloudflare token. It goes in on stdin: a command line shows in ps, and Ansible logs it to the host's
+# journal. pvenode reads --data from a file, where pvesh takes only the text itself. no_log keeps the token out of the output and the
+# journal, for the list too, which prints it in the clear. It also hides why a task failed, so the rescue prints the program's own
+# message.
+- name: Keep the Cloudflare plugin current
   vars:
-    acme_plugin_cloudflare_config: |-
+    pve_cluster_acme_plugin_data: |-
       CF_Account_ID={{ cloudflare_account_id }}
       CF_Token={{ cloudflare_api_token }}
-    acme_plugin_cloudflare_data: "{{ acme_plugin_cloudflare_config | b64encode }}"
-  ansible.builtin.command:
-    cmd: pvesh create /cluster/acme/plugins -id cloudflare -type dns -api cf -data {{ acme_plugin_cloudflare_data }}
-  changed_when: true
+    pve_cluster_acme_plugin: >-
+      {{ pvesh_get_acme_plugins.stdout | from_json
+         | selectattr('plugin', 'equalto', 'cloudflare') | first | default({}) }}
+  block:
+    - name: List ACME plugins
+      ansible.builtin.command:
+        argv: [pvesh, get, /cluster/acme/plugins, --type, dns, --output-format, json]
+      register: pvesh_get_acme_plugins
+      changed_when: false
+      no_log: true
+    # Without the added newline the plugin holds exactly what the next run compares with.
+    - name: Add the Cloudflare plugin
+      when: pve_cluster_acme_plugin | length == 0
+      ansible.builtin.command:
+        argv: [pvenode, acme, plugin, add, dns, cloudflare, --api, cf, --data, /dev/stdin]
+        stdin: "{{ pve_cluster_acme_plugin_data }}"
+        stdin_add_newline: false
+      changed_when: true
+      no_log: true
+    - name: Give the Cloudflare plugin the current token
+      when:
+        - pve_cluster_acme_plugin | length > 0
+        - pve_cluster_acme_plugin.data | default('') != pve_cluster_acme_plugin_data
+      ansible.builtin.command:
+        argv: [pvenode, acme, plugin, set, cloudflare, --data, /dev/stdin]
+        stdin: "{{ pve_cluster_acme_plugin_data }}"
+        stdin_add_newline: false
+      changed_when: true
+      no_log: true
+  rescue:
+    - name: Say what failed, without the secrets
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.stderr | default(ansible_failed_result.msg, true) }}"

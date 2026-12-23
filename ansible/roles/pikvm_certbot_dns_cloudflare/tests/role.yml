@@ -1,0 +1,14 @@
+---
+# The role's token file. The rest of the role needs a PiKVM. case.yml runs this file as a command of its own.
+- name: Run the role
+  hosts: localhost
+  gather_facts: false
+  vars:
+    cloudflare_api_token: test-new-token
+    pikvm_certbot_dns_cloudflare_credentials_path: "{{ lookup('ansible.builtin.env', 'STUB_DIR') }}/certbot/runroot/cloudflare.ini"
+
+  tasks:
+    - name: Run it
+      ansible.builtin.include_role:
+        name: pikvm_certbot_dns_cloudflare
+        tasks_from: credentials.yaml

@@ -46,25 +46,45 @@
     return_content: true
   register: pbs_acme_plugin_list
 
-- name: Add CloudFlare ACME DNS plugin
-  when:
-    - (pbs_acme_plugin_list.content | from_json).data
-      | selectattr('api', 'defined')
-      | selectattr('api', 'equalto', 'cf')
-      | list | length == 0
+- name: Keep the Cloudflare plugin current
   vars:
-    acme_plugin_cloudflare_config: |-
+    pbs_acme_plugin_data: |-
       CF_Account_ID={{ cloudflare_account_id }}
       CF_Token={{ cloudflare_api_token }}
-  ansible.builtin.uri:
-    url: "{{ pbs_api_base_url }}/config/acme/plugins"
-    method: POST
-    headers: "{{ pbs_api_headers }}"
-    validate_certs: false
-    body_format: form-urlencoded
-    body:
-      id: cloudflare
-      type: dns
-      api: cf
-      data: "{{ acme_plugin_cloudflare_config | b64encode }}"
-    status_code: [200]
+    # PBS returns the stored text decoded.
+    pbs_acme_plugin: >-
+      {{ (pbs_acme_plugin_list.content | from_json).data
+         | selectattr('plugin', 'equalto', 'cloudflare') | first | default({}) }}
+  block:
+    - name: Add the Cloudflare plugin
+      when: pbs_acme_plugin | length == 0
+      ansible.builtin.uri:
+        url: "{{ pbs_api_base_url }}/config/acme/plugins"
+        method: POST
+        headers: "{{ pbs_api_headers }}"
+        validate_certs: false
+        body_format: form-urlencoded
+        body:
+          id: cloudflare
+          type: dns
+          api: cf
+          data: "{{ pbs_acme_plugin_data | b64encode }}"
+        status_code: [200]
+        return_content: true
+      changed_when: true
+
+    - name: Give the Cloudflare plugin the current token
+      when:
+        - pbs_acme_plugin | length > 0
+        - pbs_acme_plugin.data | default('') != pbs_acme_plugin_data
+      ansible.builtin.uri:
+        url: "{{ pbs_api_base_url }}/config/acme/plugins/cloudflare"
+        method: PUT
+        headers: "{{ pbs_api_headers }}"
+        validate_certs: false
+        body_format: form-urlencoded
+        body:
+          data: "{{ pbs_acme_plugin_data | b64encode }}"
+        status_code: [200]
+        return_content: true
+      changed_when: true

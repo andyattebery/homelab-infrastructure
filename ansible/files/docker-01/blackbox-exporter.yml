@@ -1,5 +1,5 @@
 # Blackbox probes: DNS resolution for the AdGuard HA cluster (dns_probe_a), and the TLS certificate
-# each BMC and PiKVM serves (tls_cert).
+# each BMC, PiKVM and Proxmox host serves (tls_cert).
 #
 # dns_probe_a:
 #
@@ -35,9 +35,9 @@ modules:
         fail_if_none_matches_regexp:
           - ".*"
 
-  # What a BMC or a PiKVM actually serves, for the bmc-cert and pikvm-cert jobs in prometheus.yml. It
-  # measures the outcome rather than asking whatever renews the certificate whether it succeeded, so
-  # it stays honest when that is broken or gone.
+  # What a BMC, a PiKVM or a Proxmox host actually serves, for the bmc-cert, pikvm-cert and
+  # proxmox-cert jobs in prometheus.yml. It measures the outcome rather than asking whatever renews
+  # the certificate whether it succeeded, so it stays honest when that is broken or gone.
   tls_cert:
     prober: tcp
     # The old ASRock collector's cap: a shorter one gave false failures on that slow BMC.

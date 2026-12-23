@@ -47,6 +47,8 @@
     validate_certs: false
     status_code: [200]
   register: pbs_acme_cert_order_result
+  # uri never reports a change by itself, and the wait below runs only after one.
+  changed_when: true
 
 # `POST /certificates/acme/certificate` is async — it returns 200 once the
 # task is queued, but the actual DNS-01 challenge and cert issuance happens

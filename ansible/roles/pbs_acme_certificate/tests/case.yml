@@ -1,0 +1,61 @@
+---
+# One case, included by test.yml. Lays out the server, runs the role twice against the stand-in, and adds what it saw to `results`. The
+# role runs as a command of its own, because no secret may show anywhere in a run's output, however verbose. ANSIBLE_INJECT_INVOCATION
+# has -vvv print the modules' arguments, which are what Ansible logs to a host's journal.
+- name: "Lay out the server ({{ case.name }})"
+  ansible.builtin.copy:
+    dest: "{{ scratch.path }}/{{ item.file }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - {file: plugins.json, content: "{{ case.plugins | to_json }}"}
+    - {file: certificates.json, content: "{{ case.certificates | default([lets_encrypt]) | to_json }}"}
+    - {file: refuse, content: "{{ case.refuse | default('') }}"}
+    - {file: calls.log, content: ""}
+  loop_control:
+    label: "{{ item.file }}"
+
+- name: "Run the role twice ({{ case.name }})"
+  ansible.builtin.command:
+    argv:
+      - .venv/bin/python
+      - "{{ playbook_dir }}/stub.py"
+      - .venv/bin/ansible-playbook
+      - -vvv
+      - -i
+      - "{{ playbook_dir }}/inventory"
+      - "{{ playbook_dir }}/role.yml"
+      - -e
+      - "{{ case.vars | default({}) | to_json }}"
+    chdir: "{{ (playbook_dir ~ '/../../..') | realpath }}"
+  environment:
+    STUB_DIR: "{{ scratch.path }}"
+    ANSIBLE_INJECT_INVOCATION: "true"
+  loop: [first, second]
+  register: case_runs
+  changed_when: false
+  failed_when: false
+
+- name: "Read what the stand-in has now ({{ case.name }})"
+  ansible.builtin.slurp:
+    src: "{{ scratch.path }}/{{ item }}"
+  loop: [calls.log, plugins.json]
+  register: case_files
+
+- name: "Take down what happened ({{ case.name }})"
+  vars:
+    calls: "{{ (case_files.results[0].content | b64decode).splitlines() }}"
+    plugins: "{{ case_files.results[1].content | b64decode | from_json }}"
+    output: "{{ (case_runs.results | map(attribute='stdout') | join) ~ (case_runs.results | map(attribute='stderr') | join) }}"
+  ansible.builtin.set_fact:
+    results: >-
+      {{ results | default([]) + [{
+           'name': case.name,
+           'rcs': case_runs.results | map(attribute='rc') | list,
+           'calls': calls | length,
+           'writes': calls | reject('match', 'GET ') | list,
+           'certificate_reads': calls | select('equalto', 'GET /nodes/pbs-a/certificates/info') | list | length,
+           'plugin': plugins | selectattr('plugin', 'equalto', 'cloudflare') | first | default({}),
+           'message_shown': case.message | default(case.refuse | default('')) in output,
+           'secrets_shown': ['test-new-token', 'test-old-token', new_text | b64encode, 'test-pbs-secret', 'test-wrong-secret']
+                            | select('in', output) | list}] }}

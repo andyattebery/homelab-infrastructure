@@ -357,8 +357,10 @@ node_exporter_enabled_collectors:
 pbs_api_token_name: "{{ vault_pbs_api_token_name }}"
 pbs_api_token_value: "{{ vault_pbs_api_token_value }}"
 
-# pve_cluster_acme
-# docker_compose_adguardhome
+# For Let's Encrypt's DNS check. After a change these need a run: pikvm, nas-host-01 (for all three Proxmox nodes), backup-01,
+# docker-01, nas-01, media-01, cloud-01, wsl-01, htpc-01 and pi-camera. The NixOS hosts take the token from
+# nix/secrets/secrets.yaml.tpl, the Talos cluster from talos/ingress/ingress.yaml.tpl. The token belongs to the Cloudflare
+# account: /accounts/<account id>/tokens/verify checks it, and /user/tokens/verify calls it invalid.
 cloudflare_account_id: "{{ vault_cloudflare_account_id }}"
 cloudflare_api_token: "{{ vault_cloudflare_api_token }}"
 certbot_email: "{{ vault_certbot_email }}"

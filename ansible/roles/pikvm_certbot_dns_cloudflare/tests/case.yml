@@ -1,0 +1,71 @@
+---
+# One case, included by test.yml. Lays out the PiKVM, runs the role's tasks twice, and adds what it saw to `results`. They run as a
+# command of its own, because no secret may show anywhere in a run's output, however verbose. ANSIBLE_INJECT_INVOCATION has -vvv print
+# the modules' arguments, which are what Ansible logs to the journal.
+- name: "Start without a file ({{ case.name }})"
+  ansible.builtin.file:
+    path: "{{ scratch.path }}/certbot"
+    state: absent
+
+- name: "Make its folder ({{ case.name }})"
+  when: case.file is defined
+  ansible.builtin.file:
+    path: "{{ scratch.path }}/certbot/runroot"
+    state: directory
+    mode: "0755"
+
+- name: "Lay out the PiKVM ({{ case.name }})"
+  ansible.builtin.copy:
+    dest: "{{ scratch.path }}/{{ item.file }}"
+    content: "{{ item.content }}"
+    mode: "0600"
+  loop: >-
+    {{ [{'file': 'refuse', 'content': case.refuse | default('')}, {'file': 'calls.log', 'content': ''}]
+       + ([{'file': 'certbot/runroot/cloudflare.ini', 'content': case.file}] if case.file is defined else []) }}
+  loop_control:
+    label: "{{ item.file }}"
+
+- name: "Run the role's tasks twice ({{ case.name }})"
+  ansible.builtin.command:
+    argv:
+      - .venv/bin/ansible-playbook
+      - -vvv
+      - -i
+      - "{{ playbook_dir }}/inventory"
+      - "{{ playbook_dir }}/role.yml"
+    chdir: "{{ (playbook_dir ~ '/../../..') | realpath }}"
+  environment:
+    PATH: "{{ scratch.path }}/bin:{{ lookup('ansible.builtin.env', 'PATH') }}"
+    STUB_DIR: "{{ scratch.path }}"
+    ANSIBLE_INJECT_INVOCATION: "true"
+  loop: [first, second]
+  register: case_runs
+  changed_when: false
+  failed_when: false
+
+- name: "Read the calls and the file ({{ case.name }})"
+  ansible.builtin.slurp:
+    src: "{{ scratch.path }}/{{ item }}"
+  loop: [calls.log, certbot/runroot/cloudflare.ini]
+  register: case_files
+
+- name: "Read the file's mode ({{ case.name }})"
+  ansible.builtin.stat:
+    path: "{{ scratch.path }}/certbot/runroot/cloudflare.ini"
+  register: case_stat
+
+- name: "Take down what happened ({{ case.name }})"
+  vars:
+    log: "{{ case_files.results[0].content | b64decode }}"
+    output: "{{ (case_runs.results | map(attribute='stdout') | join) ~ (case_runs.results | map(attribute='stderr') | join) }}"
+  ansible.builtin.set_fact:
+    results: >-
+      {{ results | default([]) + [{
+           'name': case.name,
+           'role_ran': case_runs.results | map(attribute='stdout') | select('search', 'TASK .pikvm_certbot_dns_cloudflare : ') | list | length,
+           'rcs': case_runs.results | map(attribute='rc') | list,
+           'writes': log.splitlines() | map('from_json') | list,
+           'content': case_files.results[1].content | b64decode,
+           'mode': case_stat.stat.mode,
+           'message_shown': case.refuse | default('') in output,
+           'secrets_shown': ['test-new-token', 'test-old-token'] | select('in', log ~ output) | list}] }}

@@ -60,6 +60,15 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_storage_add_backup_01_pbs/tests/inventory \
   roles/pve_storage_add_backup_01_pbs/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pve_cluster_acme/tests/inventory \
+  roles/pve_cluster_acme/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pbs_acme_certificate/tests/inventory \
+  roles/pbs_acme_certificate/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pikvm_certbot_dns_cloudflare/tests/inventory \
+  roles/pikvm_certbot_dns_cloudflare/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/vfio_pci_early_bind/tests/inventory \
   roles/vfio_pci_early_bind/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
@@ -351,6 +360,12 @@ directly and therefore survive the fix.
 contract fails on hosts where the role worked correctly. A check that globbed
 `shells_fish_release_*.asc` failed on a key for a version the role never managed.
 Scope the assertion; report the rest as information.
+
+**A search for secrets needs `ANSIBLE_INJECT_INVOCATION=true`.** Ansible logs a module's
+arguments to the host's journal, but ansible-core 2.21 doesn't print them, not even at
+`-vvv`. A test that searches a run's output then passes without `no_log`. With the variable
+set, the output holds what the journal would get. `roles/pve_cluster_acme/tests/case.yml`
+is the example.
 
 ## What is durable and what is not
 

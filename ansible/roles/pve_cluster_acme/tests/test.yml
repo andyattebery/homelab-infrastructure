@@ -1,0 +1,91 @@
+---
+# Runs the role on localhost against stand-ins for Proxmox's pvesh and pvenode (stub.py). Contacts nothing.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/pve_cluster_acme/tests/inventory \
+#     roles/pve_cluster_acme/tests/test.yml
+- name: Test pve_cluster_acme
+  hosts: localhost
+  gather_facts: false
+  vars:
+    new_text: "CF_Account_ID=test-account-id\nCF_Token=test-new-token"
+    old_text: "CF_Account_ID=test-account-id\nCF_Token=test-old-token"
+    # Proxmox lists this one on every cluster.
+    standalone: {plugin: standalone, type: standalone}
+    current: {plugin: cloudflare, type: dns, api: cf, data: "{{ new_text }}"}
+    outdated: {plugin: cloudflare, type: dns, api: cf, data: "{{ old_text }}"}
+    by_hand: {plugin: my-cloudflare, type: dns, api: cf, data: "{{ old_text }}"}
+    add_plugin: [pvenode, acme, plugin, add, dns, cloudflare, --api, cf, --data, /dev/stdin]
+    set_token: [pvenode, acme, plugin, set, cloudflare, --data, /dev/stdin]
+    cases:
+      - name: the plugin has the current token
+        plugins: ["{{ standalone }}", "{{ current }}"]
+        writes: []
+      - name: the plugin has an old token
+        plugins: ["{{ standalone }}", "{{ outdated }}"]
+        writes: ["{{ set_token }}"]
+      - name: there is no plugin yet
+        plugins: ["{{ standalone }}"]
+        writes: ["{{ add_plugin }}"]
+      # The nodes ask for the plugin by its name, so another one doesn't do.
+      - name: there is only a Cloudflare plugin with another name
+        plugins: ["{{ standalone }}", "{{ by_hand }}"]
+        writes: ["{{ add_plugin }}"]
+      # Both runs try.
+      - name: Proxmox refuses the write
+        plugins: ["{{ standalone }}", "{{ outdated }}"]
+        refuse: cluster not ready - no quorum?
+        rc: 2
+        writes: ["{{ set_token }}", "{{ set_token }}"]
+        after: "{{ outdated }}"
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pve-cluster-acme-test
+      register: scratch
+
+    - name: Create its bin directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/bin"
+        state: directory
+        mode: "0755"
+
+    - name: Put the stand-ins there
+      ansible.builtin.copy:
+        src: stub.py
+        dest: "{{ scratch.path }}/bin/{{ item }}"
+        mode: "0755"
+      loop: [pvesh, pvenode]
+
+    - name: Run every case
+      ansible.builtin.include_tasks: case.yml
+      loop: "{{ cases }}"
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+
+    # The writes are both runs' together, so a second run that writes again shows.
+    - name: What must hold
+      vars:
+        seen: "{{ results | selectattr('name', 'equalto', item.name) | first }}"
+      ansible.builtin.assert:
+        that:
+          - seen.calls > 0
+          - seen.rcs == [item.rc | default(0)] * 2
+          - seen.writes == item.writes
+          - seen.plugin == (item.after | default(current))
+          - seen.message_shown
+          - seen.secrets_shown == []
+        fail_msg: "{{ item.name }}. Got: {{ seen }}"
+        success_msg: "{{ item.name }}"
+      loop: "{{ cases }}"
+      loop_control:
+        label: "{{ item.name }}"

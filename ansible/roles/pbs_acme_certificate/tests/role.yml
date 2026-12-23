@@ -1,0 +1,23 @@
+---
+# The role as a playbook runs it, on a host called pbs-a. case.yml runs this file as a command of its own.
+- name: Run the role
+  hosts: localhost
+  gather_facts: false
+  vars:
+    domain_name: example.test
+    pbs_api_base_url: "{{ lookup('ansible.builtin.env', 'STUB_URL') }}"
+    pbs_api_token_name: "automation@pbs!token"
+    pbs_api_token_value: test-pbs-secret
+    cloudflare_account_id: test-account-id
+    cloudflare_api_token: test-new-token
+    pve_acme_contact_email: admin@example.test
+
+  tasks:
+    - name: Be pbs-a
+      ansible.builtin.set_fact:
+        ansible_hostname: pbs-a
+        cacheable: true
+
+    - name: Run it
+      ansible.builtin.include_role:
+        name: pbs_acme_certificate

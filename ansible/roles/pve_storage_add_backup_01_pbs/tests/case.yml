@@ -27,6 +27,8 @@
   environment:
     PATH: "{{ scratch.path }}/bin:{{ lookup('ansible.builtin.env', 'PATH') }}"
     STUB_DIR: "{{ scratch.path }}"
+    # -vvv then prints the modules' arguments, which Ansible logs to a host's journal.
+    ANSIBLE_INJECT_INVOCATION: "true"
   loop: [first, second]
   register: case_runs
   changed_when: false

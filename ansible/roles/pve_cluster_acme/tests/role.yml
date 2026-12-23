@@ -1,0 +1,14 @@
+---
+# The role as the cluster playbook runs it. case.yml runs this file as a command of its own.
+- name: Run the role
+  hosts: localhost
+  gather_facts: false
+  vars:
+    cloudflare_account_id: test-account-id
+    cloudflare_api_token: test-new-token
+    pve_acme_contact_email: admin@example.test
+
+  tasks:
+    - name: Run it
+      ansible.builtin.include_role:
+        name: pve_cluster_acme

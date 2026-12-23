@@ -1,4 +1,5 @@
-# PVE alerts via prometheus-pve/prometheus-pve-exporter.
+# PVE alerts via prometheus-pve/prometheus-pve-exporter, and the certificates that the nodes and
+# backup-01's PBS serve, via blackbox-exporter.
 #
 # Metric grounding:
 # - pve_up: 1 if the PVE API on the target node is reachable.
@@ -70,3 +71,44 @@ groups:
             Disk usage ratio for {{ $labels.id }} on {{ $labels.instance }} is
             {{ $value | printf "%.1f" }}. Free space for VM disks or backups is
             running low. Consider pruning old backups/snapshots or expanding storage.
+
+      # Certificates of the three nodes and of backup-01's PBS, from the proxmox-cert job in
+      # prometheus.yml. Each host renews its own once a third of the lifetime is left, 30 of 90 days
+      # today, so 14 days left means about two weeks of failed tries.
+      # It fires on the expiry only, for the reason in rules-pikvm.yaml. KeepLast, so a Prometheus
+      # outage neither pages nor clears it.
+      - uid: proxmox-cert-expiring
+        title: Proxmox certificate expiring
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: (probe_ssl_earliest_cert_expiry{job="proxmox-cert"} - time()) < (14 * 86400)
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: pve
+        annotations:
+          summary: 'Certificate of {{ $labels.instance }} {{ if gt $value 0.0 }}expires in {{ $value | humanizeDuration }}{{ else }}has expired{{ end }}'
+          description: |
+            {{ $labels.instance }} tries to renew it every night, so about two weeks of tries have
+            failed. Start one on that host and read what it says:
+              on a node:    sudo pvenode acme cert renew
+              on backup-01: sudo proxmox-backup-manager acme cert order
+                            It prints nothing. sudo proxmox-backup-manager task list --all names
+                            its log, and sudo proxmox-backup-manager task log <UPID> shows it.
+            If Cloudflare refuses the token, a playbook run brings the current one:
+            playbook-prod-proxmox-cluster.yaml --limit nas-host-01 for all three nodes,
+            playbook-backup-01.yaml for backup-01.

@@ -1,7 +1,20 @@
 ---
-- name: Configure account and plugin
-  ansible.builtin.include_tasks:
-    file: account_and_plugin.yaml
-- name: Configure node
-  ansible.builtin.include_tasks:
-    file: node.yaml
+# Every call carries the PBS API token, and the plugin's calls the Cloudflare token too. Ansible logs a module's arguments to the
+# host's journal, so `apply` puts no_log on every task of both files. That also hides why one failed, so the rescue prints PBS's own
+# message.
+- name: Configure ACME
+  block:
+    - name: Configure account and plugin
+      ansible.builtin.include_tasks:
+        file: account_and_plugin.yaml
+        apply:
+          no_log: true
+    - name: Configure node
+      ansible.builtin.include_tasks:
+        file: node.yaml
+        apply:
+          no_log: true
+  rescue:
+    - name: Say what failed, without the secrets
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.msg }} {{ ansible_failed_result.content | default('') }}"

@@ -15,8 +15,13 @@
     - name: Gather facts
       ansible.builtin.setup:
   post_tasks:
+    # Right after a restart a service can still have a file open for writing, and ro then fails with "mount point is busy".
     - name: Disable read/write on filesystem
       ansible.builtin.raw: ro
+      register: pikvm_ro_result
+      until: pikvm_ro_result is succeeded
+      retries: 6
+      delay: 5
       changed_when: false
       tags: always
 

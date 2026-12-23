@@ -45,5 +45,5 @@ groups:
               systemctl start {{ $labels.renewed_by }}
               journalctl -u {{ $labels.renewed_by }}
             The known causes are in that role's README (pikvm_tailscale_certificate for
-            offsite-pikvm, pikvm_certbot_dns_cloudflare for pikvm). For pikvm, also check that the
-            Cloudflare token on it is still valid: its role writes the token only once.
+            offsite-pikvm, pikvm_certbot_dns_cloudflare for pikvm). If Cloudflare refuses pikvm's
+            token, a run of playbook-pikvm.yaml brings the current one.

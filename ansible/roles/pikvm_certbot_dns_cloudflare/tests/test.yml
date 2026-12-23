@@ -1,0 +1,82 @@
+---
+# Runs the role's token file on localhost against a stand-in for kvmd-pstrun (stub.py). Contacts nothing.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/pikvm_certbot_dns_cloudflare/tests/inventory \
+#     roles/pikvm_certbot_dns_cloudflare/tests/test.yml
+- name: Test pikvm_certbot_dns_cloudflare
+  hosts: localhost
+  gather_facts: false
+  vars:
+    new_file: "dns_cloudflare_api_token = test-new-token\n"
+    old_file: "dns_cloudflare_api_token = test-old-token\n"
+    install:
+      [kvmd-pstrun, --, install, -D, -m, "600", -o, kvmd-certbot, -g, kvmd-certbot, /dev/stdin,
+       "{{ scratch.path }}/certbot/runroot/cloudflare.ini"]
+    cases:
+      - name: there is no file yet
+        writes: 1
+      - name: the file has the current token
+        file: "{{ new_file }}"
+        writes: 0
+      - name: the file has an old token
+        file: "{{ old_file }}"
+        writes: 1
+      # Both runs try.
+      - name: the storage can't be made writable
+        file: "{{ old_file }}"
+        refuse: PST write is not allowed
+        rc: 2
+        writes: 2
+        after: "{{ old_file }}"
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pikvm-certbot-test
+      register: scratch
+
+    - name: Create its bin directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}/bin"
+        state: directory
+        mode: "0755"
+
+    - name: Put the stand-in there
+      ansible.builtin.copy:
+        src: stub.py
+        dest: "{{ scratch.path }}/bin/kvmd-pstrun"
+        mode: "0755"
+
+    - name: Run every case
+      ansible.builtin.include_tasks: case.yml
+      loop: "{{ cases }}"
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+
+    # The writes are both runs' together, so a second run that writes again shows.
+    - name: What must hold
+      vars:
+        seen: "{{ results | selectattr('name', 'equalto', item.name) | first }}"
+      ansible.builtin.assert:
+        that:
+          - seen.role_ran == 2
+          - seen.rcs == [item.rc | default(0)] * 2
+          - seen.writes == [install] * item.writes
+          - seen.content == (item.after | default(new_file))
+          - seen.mode == '0600'
+          - seen.message_shown
+          - seen.secrets_shown == []
+        fail_msg: "{{ item.name }}. Got: {{ seen }}"
+        success_msg: "{{ item.name }}"
+      loop: "{{ cases }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
