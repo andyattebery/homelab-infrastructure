@@ -165,6 +165,8 @@
       vars:
         docker_compose_traefik_enable_dashboard: true
         docker_compose_traefik_enable_host_network: true
+        # Prometheus reads here when the web certificates run out (the traefik job in prometheus.yml).
+        docker_compose_traefik_metrics_port: 9982
       tags: traefik
     # Gives each container labelled tsdproxy.enable its own Tailscale device at
     # <tsdproxy.name>.<tailnet>.ts.net — jellyfin, in files/media-01/docker-compose-media.yml.

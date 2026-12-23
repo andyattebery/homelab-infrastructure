@@ -138,7 +138,7 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_vm_disk_options/tests/inventory \
   roles/pve_vm_disk_options/tests/test.yml
 
-# these seven fixture tests need the `docker` CLI -- the only ones with an external
+# these eight fixture tests need the `docker` CLI -- the only ones with an external
 # dependency. None needs a daemon: `docker compose config` renders and exits,
 # starts nothing.
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
@@ -169,6 +169,10 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook \
     -i roles/docker_compose_llama_server/tests/inventory \
     roles/docker_compose_llama_server/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_traefik/tests/inventory \
+    roles/docker_compose_traefik/tests/test.yml
 
 # this one needs a running Docker daemon, not just the CLI: it starts a few busybox
 # containers in a throwaway Compose project and checks that docker_compose_state:

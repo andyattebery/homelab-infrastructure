@@ -1,0 +1,81 @@
+# Certificates of the web pages behind Traefik, from the traefik and web-cert jobs in prometheus.yml.
+#
+# Traefik renews a certificate once it has 30 days left, and tries at every start and once a day. So 14 days left means about
+# two weeks of failed tries.
+#
+# An answer counts for a day ([1d] in both rules), so that a reboot doesn't look like a repair. After that the second rule takes
+# over. KeepLast, so Prometheus being away is no alarm by itself.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: traefik
+    folder: Infrastructure
+    interval: 5m
+    rules:
+      # The newest certificate per set of names (sans), because Traefik goes on reporting a renewed one's predecessor until it
+      # restarts. By sans and not by cn, because a certificate doesn't have to have a common name.
+      # A page that never got a certificate stays quiet: Traefik's metric doesn't have it, and a probe gets the self-signed one,
+      # which is good for a year. The browser says so on the first visit.
+      - uid: web-cert-expiring
+        title: Web certificate expiring
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: (max by (host, instance, sans) (last_over_time(traefik_tls_certs_not_after[1d]) or last_over_time(probe_ssl_earliest_cert_expiry{job="web-cert"}[1d])) - time()) < (14 * 86400)
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: traefik
+        annotations:
+          summary: 'Certificate of {{ $labels.sans }} {{ if gt $value 0.0 }}expires in {{ $value | humanizeDuration }}{{ else }}has expired{{ end }}'
+          description: |
+            Traefik on {{ $labels.host }} has failed to renew it for about two weeks. There:
+              docker restart traefik (tries again)
+              docker exec traefik grep -i acme /logs/traefik.log | tail (says why)
+            More in docker_compose_traefik's README, "When a renewal fails".
+
+      # Without this, nothing would say that the rule above has gone blind. The first part is every host in the traefik job, whether
+      # it answers or not, with the value 1. cloud-01 and wsl-01 aren't in it: wsl-01 is a PC that is off at times.
+      - uid: web-certs-not-watched
+        title: Web certificates not watched
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: count by (host, instance) (up{job="traefik"}) unless count by (host, instance) (last_over_time(traefik_tls_certs_not_after[1d]))
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: traefik
+        annotations:
+          summary: 'Nothing watches the web certificates on {{ $labels.host }}'
+          description: |
+            Prometheus has had no certificate dates from Traefik on {{ $labels.host }} for a day, so nothing
+            would say that a renewal fails there. If the machine or its Traefik is off, this clears once
+            it is back. Otherwise https://prometheus.<domain_name>/targets shows why, under traefik.
+            If that is up, Traefik no longer reports traefik_tls_certs_not_after, or holds no certificate.

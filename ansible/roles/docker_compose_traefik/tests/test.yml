@@ -1,0 +1,82 @@
+---
+# Renders the role's compose file on localhost, with the metrics port and without. Starts nothing, contacts no host, and needs only the
+# docker CLI, because `docker compose config` renders and exits.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/docker_compose_traefik/tests/inventory \
+#     roles/docker_compose_traefik/tests/test.yml
+#
+# What it is for: Traefik's metrics have no login, and the role also runs on a host that is on the internet. So a host that doesn't
+# ask for the port must not get it.
+- name: Test docker_compose_traefik
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # What docker_compose writes into every .env, and the role's two required inputs.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+    certbot_email: certbot@example.test
+    cloudflare_api_token: made-up
+    # These turn off the steps of docker_compose that need root, a docker group or a daemon.
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_copy_scripts: false
+    docker_compose_should_pull: false
+    docker_compose_should_run_up: false
+    docker_compose_dst_directory_path: "{{ scratch.path }}"
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: traefik-tests
+      register: scratch
+
+    - name: Run the cases
+      block:
+        - name: Deploy without a metrics port
+          ansible.builtin.include_role:
+            name: docker_compose_traefik
+
+        - name: Render it
+          ansible.builtin.command:
+            cmd: docker compose --env-file {{ scratch.path }}/.env --file {{ scratch.path }}/docker-compose-traefik.yaml config --format json
+          register: without_port
+          changed_when: false
+
+        - name: Deploy with a metrics port
+          vars:
+            docker_compose_traefik_metrics_port: 9982
+          ansible.builtin.include_role:
+            name: docker_compose_traefik
+
+        - name: Render it
+          ansible.builtin.command:
+            cmd: docker compose --env-file {{ scratch.path }}/.env --file {{ scratch.path }}/docker-compose-traefik.yaml config --format json
+          register: with_port
+          changed_when: false
+
+        - name: What must hold
+          vars:
+            ports: "{{ (item.rendered.stdout | from_json).services.traefik.ports }}"
+            published: "{{ ports | map(attribute='published') | zip(ports | map(attribute='target')) | map('join', ':') | list }}"
+          ansible.builtin.assert:
+            that: published == item.want
+            fail_msg: "It publishes {{ published }}, not {{ item.want }}"
+          loop:
+            - { case: no port asked for, rendered: "{{ without_port }}", want: ['80:80', '443:443'] }
+            - { case: a port asked for, rendered: "{{ with_port }}", want: ['80:80', '443:443', '9982:8080'] }
+          loop_control:
+            label: "{{ item.case }}"
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ scratch.path }}"
+            state: absent

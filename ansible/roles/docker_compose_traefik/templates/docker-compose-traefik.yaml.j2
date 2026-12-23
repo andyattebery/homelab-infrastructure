@@ -62,6 +62,10 @@ services:
     ports:
       - "80:80"
       - "443:443"
+{% if docker_compose_traefik_metrics_port %}
+      # Traefik's own port 8080 has /metrics and nothing else. The dashboard's API is on it only with --api.insecure.
+      - "{{ docker_compose_traefik_metrics_port }}:8080"
+{% endif %}
     environment:
       - "CF_DNS_API_TOKEN=${CLOUDFLARE_API_TOKEN}"
     volumes:

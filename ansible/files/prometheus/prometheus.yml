@@ -197,6 +197,62 @@ scrape_configs:
     target_label: instance
   - target_label: __address__
     replacement: blackbox-exporter:9115
+# When the web certificates that Traefik holds run out, for rules-traefik.yaml. One metric has them all, so a new page is covered by
+# itself. Everything else Traefik reports is dropped. docker-01's is on this container's network, the others publish the port
+# (docker_compose_traefik_metrics_port). host names the machine for the alerts' texts. Pace as for bmc-cert.
+- job_name: traefik
+  scrape_interval: 4m
+  static_configs:
+  - targets:
+      - traefik:8080
+    labels:
+      host: docker-01
+  - targets:
+      - nas-01.{{ domain_name }}:9982
+    labels:
+      host: nas-01
+  - targets:
+      - media-01.{{ domain_name }}:9982
+    labels:
+      host: media-01
+  metric_relabel_configs:
+  - source_labels: [__name__]
+    regex: traefik_tls_certs_not_after
+    action: keep
+# The one page each that cloud-01 and wsl-01 serve, for the same rule. Their Traefiks aren't read: cloud-01 is on the internet, and
+# Windows' firewall keeps the port shut on wsl-01. So a new page on one of them needs a line here. Module, pace and timeout as for
+# bmc-cert.
+- job_name: web-cert
+  metrics_path: /probe
+  scrape_interval: 4m
+  scrape_timeout: 20s
+  params:
+    module: [tls_cert]
+  static_configs:
+  - targets:
+      - freshrss.{{ hostvars['cloud-01'].domain_name }}:443
+    labels:
+      host: cloud-01
+  # TabbyAPI. Its name has no DNS entry, so this asks the machine for that page's certificate.
+  - targets:
+      - wsl-01.{{ domain_name }}:443
+    labels:
+      host: wsl-01
+      __param_hostname: tabbyapi.{{ domain_name }}
+  relabel_configs:
+  - source_labels: [__address__]
+    target_label: __param_target
+  - source_labels: [__param_target]
+    target_label: instance
+  # The page's name, under the label that Traefik's metric has it in.
+  - source_labels: [__param_target]
+    regex: (.*):443
+    target_label: sans
+  - source_labels: [__param_hostname]
+    regex: (.+)
+    target_label: sans
+  - target_label: __address__
+    replacement: blackbox-exporter:9115
 - job_name: node-offsite
   scrape_interval: 5m
   scrape_timeout: 30s

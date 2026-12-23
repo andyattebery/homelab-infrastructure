@@ -154,8 +154,10 @@
         # covering the entire request body, so without this every such upload dies at one minute --
         # and it dies as a transport error, not as a refusal that says what to do.
         #
-        # Only nas-01 sets it. The other five hosts running this role keep the 60s default.
+        # Only nas-01 sets it. The other four hosts running this role keep the 60s default.
         docker_compose_traefik_websecure_read_timeout: "0"
+        # Prometheus reads here when the web certificates run out (the traefik job in prometheus.yml).
+        docker_compose_traefik_metrics_port: 9982
       tags: traefik
     # - role: docker_compose_tsdproxy
     - role: docker_compose_dashboard_services_manager_provider

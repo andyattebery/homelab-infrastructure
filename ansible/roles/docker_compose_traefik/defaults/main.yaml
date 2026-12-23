@@ -7,6 +7,10 @@ docker_compose_traefik_enable_access_log: false
 docker_compose_traefik_enable_tailscale: false
 docker_compose_traefik_file_provider_path: ""
 
+# The host port for Traefik's metrics. Empty publishes nothing. They have no login and name every page and certificate, so leave it
+# empty on a host that is on the internet.
+docker_compose_traefik_metrics_port: ""
+
 # How long the websecure entrypoint will spend reading a request, ISO-ish Go duration ("0", "300s").
 #
 # Empty means emit no flag, which leaves Traefik's own default in force -- and that default is the reason
@@ -15,5 +19,5 @@ docker_compose_traefik_file_provider_path: ""
 # cut off mid-body. A large upload is exactly that shape.
 #
 # Set it only on a host that serves such an endpoint. Raising it weakens a slowloris protection for every
-# router on the entrypoint, which is why it is not simply raised everywhere: six hosts run this role.
+# router on the entrypoint, which is why it is not simply raised everywhere: five hosts run this role.
 docker_compose_traefik_websecure_read_timeout: ""
