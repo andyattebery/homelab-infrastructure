@@ -97,10 +97,13 @@ for arg in "$@"; do
   ARGS="$ARGS '$(echo "$arg" | sed "s/'/'\\\\''/g")'"
 done
 
+# Nix runs as root in here, and libgit2 won't open a repository that root doesn't own: claude-01's
+# clone is claude's ("repository path '/work' is not owned by current user"). macOS's Docker shows the
+# mount as root's, so the Mac never met it. The setting lives in the container's own layer (--rm).
 docker run --rm $TTY_FLAG $PLATFORM $EXTRA_DOCKER_FLAGS $SSH_FLAGS \
   -v "$REPO_ROOT:/work" \
   -v "$STORE_VOL:/nix" \
   -w /work/nix \
   -e NIX_CONFIG="$NIX_CONFIG_LINES" \
   "$IMAGE" \
-  sh -c "nix $ARGS"
+  sh -c "git config --global --add safe.directory /work && nix $ARGS"
