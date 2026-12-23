@@ -126,6 +126,10 @@ After running `populate-secrets-from-op.sh`:
 
 The age private key for sops encryption is stored in 1Password. The populate script uses `op run` to inject it at runtime -- no key file on disk.
 
+Name outputs to write only those. `populate-secrets-from-op.sh vars` writes `vars.nix` alone: all a deploy needs, and what a
+machine without sops runs, such as claude-01 (`docs/claude-01.md`). `ssh-keys` writes `ssh-keys.nix` alone, after a key change.
+With no name it writes all three.
+
 ## Docker Compose
 
 The `services.docker-compose` module (defined in `docker-host.nix`) manages Docker Compose stacks as systemd services. Each stack is its own compose project with its own working directory.
@@ -154,8 +158,10 @@ composeFile = ../../ansible/roles/docker_compose_wireguard/files/docker-compose-
 ## Running Nix from Mac
 
 Nix is not installed on the Mac. Docker (OrbStack) must be running. Three CLI tools come from
-Homebrew and the scripts check for them: `op` and `sops` (`populate-secrets-from-op.sh`) and `age`
-(`host-age-key.sh`, `brew install age`).
+Homebrew and the scripts check for them: `op` and `sops` (`populate-secrets-from-op.sh`; `sops` only
+for `secrets.yaml`) and `age` (`host-age-key.sh`, `brew install age`).
+
+claude-01 runs the same scripts from its own clone; `docs/claude-01.md` says what it needs there.
 
 A host's age key lives in 1Password as a `nix` section on the host's own item, beside whatever else
 that item already holds, in **two single-line fields**:
@@ -176,7 +182,7 @@ nix/scripts/nix-shell.sh flake check       # validate
 nix/scripts/nix-shell.sh flake update      # update dependencies
 nix/scripts/nix-shell.sh flake show        # show outputs
 nix/scripts/nix-shell.sh --x86 build ...   # x86 build (slow, QEMU emulation)
-nix/scripts/nix-shell.sh --ssh run ...     # run with SSH agent forwarding (for deploy-rs)
+nix/scripts/nix-shell.sh --ssh run ...     # run with ~/.ssh mounted and, on macOS, the agent (for deploy-rs)
 nix/scripts/nix-shell.sh --sandbox build ... # sandboxed build in a --privileged container
                                              # (whole-system builds; used by build-image.sh)
 ```
@@ -224,7 +230,7 @@ A deploy doesn't update pi-meshtastic's MeshMonitor or its serial bridge: both a
 
 ### How it works
 
-1. `nix-shell.sh --ssh` starts a Docker container with the repo mounted and SSH agent forwarded
+1. `nix-shell.sh --ssh` starts a Docker container with the repo and `~/.ssh` mounted and, on macOS, the SSH agent forwarded
 2. deploy-rs evaluates the flake inside the container, reading `vars.nix` (with real values) at eval time
 3. The derivation is sent to the target host via SSH
 4. The host builds the derivation natively (`remoteBuild = true`), fetching from cache.nixos.org as needed

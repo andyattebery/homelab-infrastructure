@@ -23,7 +23,7 @@ TPL="$SCRIPT_DIR/../secrets/vars.nix.tpl"
 
 fail() {
     echo "Error: $*" >&2
-    echo "  Run: $SCRIPT_DIR/populate-secrets-from-op.sh" >&2
+    echo "  Run: $SCRIPT_DIR/populate-secrets-from-op.sh vars" >&2
     exit 1
 }
 

@@ -42,7 +42,15 @@ filter-syscalls = false"
       shift
       ;;
     --ssh)
-      SSH_FLAGS="-v $HOME/.ssh:/root/.ssh:ro -v /run/host-services/ssh-auth.sock:/agent.sock -e SSH_AUTH_SOCK=/agent.sock"
+      # The caller's ~/.ssh, read-only: keys, known_hosts, config. ssh runs as root in here, so it refuses a
+      # config file root doesn't own (claude-01's is root's: docs/claude-01.md), and it can't record a new
+      # host's key, so that has to happen outside first (README, "Provisioning a new host").
+      SSH_FLAGS="-v $HOME/.ssh:/root/.ssh:ro"
+      # The agent: on macOS, the socket Docker Desktop and OrbStack forward. Elsewhere none, so ssh uses the
+      # key files. claude-01 logs in with its own key, and an agent forwarded to it would hide whether that works.
+      if [ "$(uname)" = Darwin ]; then
+        SSH_FLAGS="$SSH_FLAGS -v /run/host-services/ssh-auth.sock:/agent.sock -e SSH_AUTH_SOCK=/agent.sock"
+      fi
       shift
       ;;
     --sandbox)

@@ -24,6 +24,7 @@ users:
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILzB/Pe+lol11t3Fwit7haMr7QsSpG4y/mAokuvZPXsu"
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFM8kpGI/ndVzIGhlOG8vcFzKky9SenwP9+7cvZcsA88"
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ4o8GVZBMulmiIVoqt5OJ2n5tlU4bx1+Mlnfkz974x/"
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILoIcodTtg0WulZNlwm4e7+d+DN+k/jPkzXceM3ZB5hC"
 ssh_pwauth: false
 
 timezone: America/Chicago
