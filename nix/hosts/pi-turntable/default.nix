@@ -1,4 +1,4 @@
-{ config, pkgs, vars, nixos-raspberrypi, dsm, needledrop, ... }:
+{ config, lib, pkgs, vars, nixos-raspberrypi, dsm, needledrop, ... }:
 let
   # One value each for the whole audio path. OwnTone and needledrop both read these, so the capture
   # rate cannot drift between them.
@@ -46,6 +46,17 @@ in {
     secretsFile = config.sops.secrets."pi-turntable-wifi".path;
     networks.${vars.pi-turntable.wifiSsid}.pskRaw = "ext:wifi_psk";
   };
+
+  # BCM43455 firmware 7.45.265, not the 7.45.286 that nixos-raspberrypi's v6_18_65 bundle pairs with
+  # this kernel (raspberrypiWirelessFirmware_20261123). On 7.45.286 joins fail with
+  # `ASSOC-REJECT bssid=00:00:00:00:00:00 status_code=16`, sometimes without recovering, and Wi-Fi is
+  # this host's only network: raspberrypi/linux#7806. Raspberry Pi reverted the firmware
+  # (RPi-Distro/firmware-nonfree#71), and nixos-raspberrypi's develop branch followed (19350acc,
+  # raspberrypiWirelessFirmware_20261209). Drop this once the locked nixos-raspberrypi's default
+  # bundle carries that release.
+  nixpkgs.overlays = lib.mkAfter [
+    (final: prev: { raspberrypiWirelessFirmware = prev.raspberrypiWirelessFirmware_20260321; })
+  ];
 
   # OwnTone plays the named pipes it finds in its library. needledrop writes the turntable into
   # Turntable while a record plays, and its track info into Turntable.metadata.
