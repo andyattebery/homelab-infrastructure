@@ -1,12 +1,13 @@
 # Certificates of the two PiKVMs, from the pikvm-cert job in prometheus.yml.
 #
-# Each PiKVM renews its own once less than 30 days are left: offsite-pikvm through Tailscale
-# (roles/pikvm_tailscale_certificate), pikvm through certbot (roles/pikvm_certbot_dns_cloudflare).
-# So 14 days left means about two weeks of failed tries. offsite-pikvm's certificate expired on
-# 2026-12-02 that way, and nothing said so.
+# Each PiKVM renews its own: offsite-pikvm with 30 days left, through Tailscale
+# (roles/pikvm_tailscale_certificate), pikvm with a third of the lifetime left, through certbot
+# (roles/pikvm_certbot_dns_cloudflare). So 14 days left means a week or more of failed tries.
+# offsite-pikvm's certificate expired on 2026-12-02 that way, and nothing said so.
 #
 # It fires on the expiry only. blackbox reports an expiry only when the TLS handshake worked, so a
-# PiKVM that is off or can't be reached has no series, and the rule stays quiet.
+# PiKVM that is off or can't be reached gives no new one. The last one counts for a day ([1d]), so
+# that a reboot or one missed reading doesn't look like a repair. After that the rule is quiet.
 apiVersion: 1
 groups:
   - orgId: 1
@@ -27,7 +28,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: (probe_ssl_earliest_cert_expiry{job="pikvm-cert"} - time()) < (14 * 86400)
+              expr: (last_over_time(probe_ssl_earliest_cert_expiry{job="pikvm-cert"}[1d]) - time()) < (14 * 86400)
               instant: true
               refId: A
         for: 1h
@@ -40,8 +41,8 @@ groups:
         annotations:
           summary: 'Certificate of {{ $labels.instance }} {{ if gt $value 0.0 }}expires in {{ $value | humanizeDuration }}{{ else }}has expired{{ end }}'
           description: |
-            {{ $labels.instance }} renews it by itself with 30 days left, so about two weeks of
-            tries have failed. On the PiKVM, start one now and read what it says:
+            {{ $labels.instance }} renews it by itself, and a week or more of tries have failed.
+            On the PiKVM, start one now and read what it says:
               systemctl start {{ $labels.renewed_by }}
               journalctl -u {{ $labels.renewed_by }}
             The known causes are in that role's README (pikvm_tailscale_certificate for

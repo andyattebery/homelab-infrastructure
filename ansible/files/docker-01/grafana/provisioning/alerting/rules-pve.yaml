@@ -73,10 +73,11 @@ groups:
             running low. Consider pruning old backups/snapshots or expanding storage.
 
       # Certificates of the three nodes and of backup-01's PBS, from the proxmox-cert job in
-      # prometheus.yml. Each host renews its own once a third of the lifetime is left, 30 of 90 days
-      # today, so 14 days left means about two weeks of failed tries.
-      # It fires on the expiry only, for the reason in rules-pikvm.yaml. KeepLast, so a Prometheus
-      # outage neither pages nor clears it.
+      # prometheus.yml. Each host renews its own once a third of the lifetime is left, so 14 days left
+      # means a week or more of failed tries.
+      # It fires on the expiry only, and the last answer counts for a day, for the reasons in
+      # rules-pikvm.yaml. KeepLast alone wouldn't do: it holds the alert while Prometheus can't be
+      # asked, but not once it is back and has read nothing yet.
       - uid: proxmox-cert-expiring
         title: Proxmox certificate expiring
         condition: A
@@ -90,7 +91,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: (probe_ssl_earliest_cert_expiry{job="proxmox-cert"} - time()) < (14 * 86400)
+              expr: (last_over_time(probe_ssl_earliest_cert_expiry{job="proxmox-cert"}[1d]) - time()) < (14 * 86400)
               instant: true
               refId: A
         for: 1h
@@ -103,7 +104,7 @@ groups:
         annotations:
           summary: 'Certificate of {{ $labels.instance }} {{ if gt $value 0.0 }}expires in {{ $value | humanizeDuration }}{{ else }}has expired{{ end }}'
           description: |
-            {{ $labels.instance }} tries to renew it every night, so about two weeks of tries have
+            {{ $labels.instance }} tries to renew it every night, and a week or more of tries have
             failed. Start one on that host and read what it says:
               on a node:    sudo pvenode acme cert renew
               on backup-01: sudo proxmox-backup-manager acme cert order

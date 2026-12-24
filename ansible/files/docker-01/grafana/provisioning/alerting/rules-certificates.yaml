@@ -1,0 +1,119 @@
+# Every certificate that no other file here watches, from the other-cert job in prometheus.yml. The others: Traefik's pages
+# (rules-traefik.yaml), the PiKVMs (rules-pikvm.yaml), Proxmox (rules-pve.yaml) and the BMCs (rules-ipmi.yaml).
+#
+# Let's Encrypt's certificates are renewed with 30 of their 90 days left. From 10 February 2027 on they last 64 days, and most are
+# then renewed with 21 left. So 14 days left means a week or more of failed tries. (When the UniFi gateway renews isn't known.) From
+# 16 February 2028 on they last 45 days and are renewed with 15 left, so the limit has to come down before that.
+#
+# KeepLast, so Prometheus being away is no alarm by itself.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: certificates
+    folder: Infrastructure
+    interval: 5m
+    rules:
+      # Every renewed_by in the job needs its text below: who renews, and as far as that is known, how to try again and where the
+      # reason is.
+      - uid: other-cert-expiring
+        title: Certificate expiring
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              # - An always-on address: its last answer counts for 26 hours, so that a restart doesn't look like a repair. If it
+              #   stays away, the rule below fires after 25, before this one ends.
+              # - A machine that may be off (off_ok) counts only while it is on. 15 minutes bridge its restart. It must also have
+              #   answered for an hour in the last day, 15 readings, because after months off it comes back with an old certificate
+              #   and needs a moment to renew it.
+              # - The last line ends an alert within an hour once its address is gone from prometheus.yml or has other labels.
+              expr: >-
+                (max by (host, instance, renewed_by) (
+                last_over_time(probe_ssl_earliest_cert_expiry{job="other-cert", off_ok=""}[26h])
+                or (last_over_time(probe_ssl_earliest_cert_expiry{job="other-cert", off_ok="true"}[15m])
+                and count_over_time(probe_ssl_earliest_cert_expiry{job="other-cert", off_ok="true"}[1d]) > 15)
+                ) - time()) < (14 * 86400)
+                and on (host, instance) last_over_time(up{job="other-cert"}[1h])
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: tls
+        annotations:
+          summary: 'Certificate of {{ $labels.instance }} {{ if gt $value 0.0 }}expires in {{ $value | humanizeDuration }}{{ else }}has expired{{ end }}'
+          description: |
+            {{ if eq $labels.renewed_by "nixos" -}}
+            {{ $labels.host }} tries to renew it every day. There:
+              sudo systemctl start acme-order-renew-{{ reReplaceAll ":.*" "" $labels.instance }} (tries again)
+              journalctl -u 'acme-order-*' (says why)
+            If that worked, restart nginx or adguardhome, whichever serves it.
+            {{- else if eq $labels.renewed_by "tsdproxy" -}}
+            Tailscale renews it when the page is opened, and this check opens it every 4 minutes. For the reason, give the page's container the label tsdproxy.tsnet_verbose=true. Then on {{ $labels.host }}:
+              docker logs tsdproxy | grep 'cert('
+            {{- else if eq $labels.renewed_by "tailscale-app" -}}
+            The Tailscale app there renews it by itself. For the reason, turn off log_suppression in the app and look for cert( in its log.
+            {{- else if eq $labels.renewed_by "home-assistant" -}}
+            Its Let's Encrypt app tries every morning at 05:05. To try again, start the app. Its log says why that fails.
+            If the log says that nothing is due, restart Home Assistant: it reads a new certificate only when it starts.
+            {{- else if eq $labels.renewed_by "unifi" -}}
+            The gateway renews it by itself, but hasn't yet.
+            {{- else if eq $labels.renewed_by "caddy" -}}
+            Caddy on {{ $labels.host }} renews it while the machine is on. There:
+              sudo systemctl restart caddy (tries again)
+              sudo journalctl -u caddy | grep -i acme | tail (says why)
+            If Cloudflare refuses the token, run playbook-{{ $labels.host }}.yaml, then restart caddy again.
+            {{- else if eq $labels.renewed_by "certbot" -}}
+            certbot on {{ $labels.host }} renews it, but go2rtc reads it only when it starts. There:
+              sudo certbot renew (says why it fails)
+              sudo systemctl restart go2rtc
+            If Cloudflare refuses the token, run playbook-{{ $labels.host }}.yaml first.
+            {{- else if eq $labels.renewed_by "cert-manager" -}}
+            cert-manager in the Talos cluster goes on trying by itself. From talos/ in the repo:
+              kubectl -n istio-ingress describe certificate,order,challenge (says why)
+            If Cloudflare refuses the token, scripts/ingress.sh brings the current one.
+            {{- else -}}
+            rules-certificates.yaml has no text for renewed_by {{ $labels.renewed_by }}.
+            {{- end }}
+
+      # Without this, nothing would say that the rule above has gone blind for an address. The first part is every address in the job,
+      # whether it answers or not, with the value 1, without the machines that may be off.
+      - uid: other-certs-not-watched
+        title: Certificate not watched
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: count by (host, instance) (up{job="other-cert", off_ok=""}) unless count by (host, instance) (last_over_time(probe_ssl_earliest_cert_expiry{job="other-cert"}[1d]))
+              instant: true
+              refId: A
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: tls
+        annotations:
+          summary: 'Nothing watches the certificate of {{ $labels.instance }}'
+          description: |
+            No certificate from it in the last day. If {{ $labels.host }} is off, this clears once it is back.
+            If the page has moved or is gone, change its line in prometheus.yml, job other-cert.
+            A Tailscale page also stops answering once its certificate has run out.

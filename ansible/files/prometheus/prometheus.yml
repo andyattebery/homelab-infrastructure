@@ -127,9 +127,10 @@ scrape_configs:
     replacement: blackbox-exporter:9115
 # The certificate each BMC serves, probed by blackbox's tls_cert module, for rules-ipmi.yaml's
 # bmc-cert-expiring. 4m rather than the 15s default, which would be 5,760 TLS handshakes a day per
-# BMC; it stays under Prometheus's 5m lookback, so a series never looks absent between scrapes. The
-# 20s timeout leaves the module's 15s in charge. certbot_container names the container that installs
-# each certificate, which the alert's description points at.
+# BMC; it stays under Prometheus's 5m lookback, so a series never looks absent between scrapes. It
+# does after one missed scrape, so the rules look back further by themselves. The 20s timeout leaves
+# the module's 15s in charge. certbot_container names the container that installs each certificate,
+# which the alert's description points at.
 - job_name: bmc-cert
   metrics_path: /probe
   scrape_interval: 4m
@@ -251,6 +252,106 @@ scrape_configs:
   - source_labels: [__param_hostname]
     regex: (.+)
     target_label: sans
+  - target_label: __address__
+    replacement: blackbox-exporter:9115
+# Every certificate that no job above reads, for rules-certificates.yaml. A new one needs a line here. Module, pace and timeout as for
+# bmc-cert. The labels are for the alerts:
+# - host is the machine that renews it, and renewed_by says how. rules-certificates.yaml has a text for each renewed_by.
+# - off_ok marks a machine that is off for long stretches. It alerts only while it is on, and its silence is no alarm.
+- job_name: other-cert
+  metrics_path: /probe
+  scrape_interval: 4m
+  scrape_timeout: 20s
+  params:
+    module: [tls_cert]
+  static_configs:
+  # nginx serves the pages here, AdGuard Home's and two more, all with this wildcard. AdGuard Home serves DNS over TLS on 853 from
+  # the same file. On the other two AdGuard Home serves both ports itself, so one is enough.
+  - targets:
+      - adguardhome.{{ domain_name }}:443
+      - adguardhome.{{ domain_name }}:853
+    labels:
+      host: network-01
+      renewed_by: nixos
+  - targets:
+      - adguardhome-02.{{ domain_name }}:443
+    labels:
+      host: pi-rack
+      renewed_by: nixos
+  - targets:
+      - adguardhome-03.{{ domain_name }}:443
+    labels:
+      host: network-03
+      renewed_by: nixos
+  - targets:
+      - meshmonitor.{{ domain_name }}:443
+    labels:
+      host: pi-meshtastic
+      renewed_by: nixos
+  - targets:
+      - owntone.{{ domain_name }}:443
+    labels:
+      host: pi-turntable
+      renewed_by: nixos
+  - targets:
+      - homeassistant.{{ domain_name }}:8123
+    labels:
+      host: homeassistant
+      renewed_by: home-assistant
+  - targets:
+      - unifi.{{ domain_name }}:443
+    labels:
+      host: unifi
+      renewed_by: unifi
+  # tsdproxy's pages get a new certificate only when somebody opens them. This probe does.
+  - targets:
+      - beszel.{{ tailscale_tailnet }}:443
+      - healthchecks.{{ tailscale_tailnet }}:443
+      - podsync.{{ tailscale_tailnet }}:443
+    labels:
+      host: docker-01
+      renewed_by: tsdproxy
+  - targets:
+      - immich.{{ tailscale_tailnet }}:443
+      - scrutiny.{{ tailscale_tailnet }}:443
+    labels:
+      host: nas-01
+      renewed_by: tsdproxy
+  - targets:
+      - jellyfin.{{ tailscale_tailnet }}:443
+    labels:
+      host: media-01
+      renewed_by: tsdproxy
+  - targets:
+      - offsite-homeassistant.{{ tailscale_tailnet }}:443
+    labels:
+      host: offsite-homeassistant
+      renewed_by: tailscale-app
+  - targets:
+      - comfyui.htpc-01.{{ domain_name }}:443
+      - llama-swap.htpc-01.{{ domain_name }}:443
+    labels:
+      host: htpc-01
+      renewed_by: caddy
+      off_ok: "true"
+  - targets:
+      - pi-camera.{{ domain_name }}:443
+    labels:
+      host: pi-camera
+      renewed_by: certbot
+      off_ok: "true"
+  # Every name under picluster leads to the Talos cluster's Gateway, whose certificate is a wildcard. So any name will do.
+  - targets:
+      - gateway.picluster.{{ domain_name }}:443
+    labels:
+      host: pi-cluster
+      renewed_by: cert-manager
+      off_ok: "true"
+  relabel_configs:
+  - source_labels: [__address__]
+    target_label: __param_target
+  - source_labels: [__param_target]
+    target_label: instance
   - target_label: __address__
     replacement: blackbox-exporter:9115
 - job_name: node-offsite

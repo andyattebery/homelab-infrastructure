@@ -1,5 +1,5 @@
 # Blackbox probes: DNS resolution for the AdGuard HA cluster (dns_probe_a), and the TLS certificate
-# each BMC, PiKVM and Proxmox host serves, and two web pages (tls_cert).
+# that each BMC, PiKVM and Proxmox host serves, and each web page that Prometheus can't ask Traefik about (tls_cert).
 #
 # dns_probe_a:
 #
@@ -36,7 +36,7 @@ modules:
           - ".*"
 
   # What a BMC, a PiKVM, a Proxmox host or a web page actually serves, for the bmc-cert, pikvm-cert,
-  # proxmox-cert and web-cert jobs in prometheus.yml. It measures the outcome rather than asking
+  # proxmox-cert, web-cert and other-cert jobs in prometheus.yml. It measures the outcome rather than asking
   # whatever renews the certificate whether it succeeded, so it stays honest when that is broken or gone.
   tls_cert:
     prober: tcp
