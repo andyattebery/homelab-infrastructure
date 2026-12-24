@@ -1,0 +1,41 @@
+---
+# Every check in Healthchecks, of all machines at once. It talks to Healthchecks only and logs in nowhere:
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-healthchecks.yaml
+#
+# A check is an entry of healthchecks_checks in the host_vars of the machine whose job pings it. That machine's playbook makes it
+# too, right before the job (roles/healthchecks_checks/README.md).
+- name: Create or update every machine's checks
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Configure healthchecks_checks
+      when: healthchecks_checks is defined
+      ansible.builtin.include_role:
+        name: healthchecks_checks
+
+- name: Compare Healthchecks with the repo
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: List the checks in Healthchecks
+      vars:
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      community.healthchecksio.checks_info:
+        management_api_base_url: "{{ healthchecks_checks_url }}/api/v3"
+        management_api_token: "{{ healthchecks_checks_api_key }}"
+      register: healthchecks_existing
+
+    - name: Stop at a check that no machine declares
+      vars:
+        declared: "{{ groups['all'] | map('extract', hostvars, 'healthchecks_checks') | select('defined') | flatten(levels=1) | map(attribute='name') }}"
+        undeclared: "{{ healthchecks_existing.data.checks | map(attribute='name') | difference(declared) }}"
+      ansible.builtin.assert:
+        that: undeclared | length == 0
+        fail_msg: >-
+          In Healthchecks, but not in the repo: {{ undeclared | join(', ') }}. Declare them in the host_vars of the machine that pings
+          them, or delete them in Healthchecks.
+        quiet: true

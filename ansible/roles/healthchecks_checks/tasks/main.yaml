@@ -1,0 +1,55 @@
+---
+- name: Check the required inputs
+  ansible.builtin.assert:
+    that:
+      - healthchecks_checks_url | default('') is match('^https?://[^/]+$')
+      - healthchecks_checks_api_key | default('') | length > 0
+      - healthchecks_checks | default([]) | length > 0
+      - healthchecks_checks | default([]) | map(attribute='name', default='') | select | unique | length == healthchecks_checks | default([]) | length
+      - healthchecks_checks | default([]) | map(attribute='schedule', default='') | select | length == healthchecks_checks | default([]) | length
+      - healthchecks_checks | default([]) | map(attribute='grace_hours', default=0) | select | length == healthchecks_checks | default([]) | length
+    fail_msg: >-
+      healthchecks_checks needs healthchecks_checks_url without a slash at the end, healthchecks_checks_api_key, and a list
+      healthchecks_checks whose entries each have a name of their own, a schedule and grace_hours (README, Inputs).
+    quiet: true
+
+- name: Create or update the checks, from the machine that runs Ansible
+  delegate_to: localhost
+  become: false
+  vars:
+    # A task that runs on localhost gets a Python that Ansible looks for, and that can be one that doesn't work.
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  block:
+    - name: Check that Healthchecks answers
+      # When it can't be reached, the module below fails without saying so. For a minute, since the playbook of the machine it
+      # runs on can have restarted it right before.
+      ansible.builtin.uri:
+        url: "{{ healthchecks_checks_url }}/api/v3/status/"
+      register: healthchecks_checks_answer
+      until: healthchecks_checks_answer.status == 200
+      retries: 12
+      delay: 5
+
+    - name: Create or update the checks
+      community.healthchecksio.checks:
+        management_api_base_url: "{{ healthchecks_checks_url }}/api/v3"
+        management_api_token: "{{ healthchecks_checks_api_key }}"
+        # An existing check is found by its name, and keeps its UUID and its history.
+        unique:
+          - name
+        name: "{{ item.name }}"
+        schedule: "{{ item.schedule }}"
+        tz: "{{ healthchecks_checks_tz }}"
+        grace: "{{ (item.grace_hours * 3600) | int }}"
+        # Always given: a check that the API makes without it has no integration, and tells nobody.
+        channels: "{{ healthchecks_checks_channels }}"
+      loop: "{{ healthchecks_checks }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: healthchecks_checks_result
+
+- name: Keep the checks' UUIDs for the jobs that ping them
+  ansible.builtin.set_fact:
+    healthchecks_checks_uuids: >-
+      {{ healthchecks_checks_uuids | default({})
+         | combine(dict(healthchecks_checks | map(attribute='name') | zip(healthchecks_checks_result.results | map(attribute='uuid')))) }}

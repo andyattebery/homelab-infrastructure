@@ -165,6 +165,11 @@ healthchecks_pushover_token: "{{ vault_healthchecks_pushover_token }}"
 healthchecks_server_url: "https://healthchecks.{{ domain_name }}"
 healthchecks_readonly_api_key: "{{ vault_healthchecks_readonly_api_key }}"
 healthchecks_secret_key: "{{ vault_healthchecks_secret_key }}"
+# Ansible makes and updates every check in Healthchecks (roles/healthchecks_checks). By the tailnet name, which works away from
+# home too.
+healthchecks_checks_url: "https://healthchecks.{{ tailscale_tailnet }}"
+healthchecks_checks_api_key: "{{ vault_healthchecks_readwrite_api_key }}"
+healthchecks_checks_tz: "{{ timezone }}"
 
 homeassistant_access_token: "{{ vault_homeassistant_access_token }}"
 # Raises HuggingFace's download rate limit, which is the binding constraint when pulling

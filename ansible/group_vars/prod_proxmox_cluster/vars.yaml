@@ -1,6 +1,8 @@
 ---
 # pve_backup_job_script_job_init_commands:
 #       - /usr/local/bin/remote_power_control backup-01.{{ domain_name }} pikvm on
+# Each node's own check, declared in its host_vars.
+pve_backup_job_script_healthchecks_io_uuid: "{{ healthchecks_checks_uuids['proxmox backup - ' ~ inventory_hostname] }}"
 
 # pve_cluster_ceph
 pve_ceph_network: 10.1.40.0/24

@@ -294,6 +294,11 @@
       ansible.builtin.import_role:
         name: textfile_collector_pve_pci_mapping
 
+    - name: Configure healthchecks_checks
+      ansible.builtin.import_role:
+        name: healthchecks_checks
+      tags: healthchecks
+
     - name: Configure PVE backup job script
       ansible.builtin.import_role:
         name: pve_backup_job_script

@@ -5,3 +5,9 @@ nut_client_password: "{{ vault_nut_client_password }}"
 # SSH, and its own token lets the agent take that entry over, with its history, rather than register a
 # second system (roles/beszel_agent/README.md).
 beszel_token: "{{ vault_beszel_token }}"
+
+# This machine's check in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+healthchecks_checks:
+  - name: "syncoid - backup-01/pbs -> offsite-nas/pbs"
+    schedule: "0 4 * * *"
+    grace_hours: 4

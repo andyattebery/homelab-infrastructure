@@ -35,8 +35,6 @@ kernel_parameters_new_parameters:
 # PCIe runtime PM intentionally NOT enabled — see vm-host-01 note.
 power_saving_sata_all_devices: true
 
-pve_backup_job_script_healthchecks_io_uuid: fb415cb4-de93-409e-b274-5249217b17ac
-
 nut_client_username: "vm-host-02"
 nut_client_password: "{{ vault_nut_client_password }}"
 
@@ -44,3 +42,9 @@ nut_client_password: "{{ vault_nut_client_password }}"
 # SSH, and its own token lets the agent take that entry over, with its history, rather than register a
 # second system (roles/beszel_agent/README.md).
 beszel_token: "{{ vault_beszel_token }}"
+
+# This machine's check in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+healthchecks_checks:
+  - name: "proxmox backup - vm-host-02"
+    schedule: "30 0 * * *"
+    grace_hours: 1

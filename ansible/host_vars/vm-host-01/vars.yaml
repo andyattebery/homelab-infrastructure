@@ -45,8 +45,6 @@ kernel_parameters_new_parameters:
 # documented to flap under aggressive ASPM/runtime-PM. SATA-only is fine.
 power_saving_sata_all_devices: true
 
-pve_backup_job_script_healthchecks_io_uuid: bcc471ae-d0f3-4e7f-8db5-4b5465721be0
-
 nut_client_username: "vm-host-01"
 nut_client_password: "{{ vault_nut_client_password }}"
 
@@ -63,3 +61,9 @@ e1000e_disable_offloads_nics:
 # SSH, and its own token lets the agent take that entry over, with its history, rather than register a
 # second system (roles/beszel_agent/README.md).
 beszel_token: "{{ vault_beszel_token }}"
+
+# This machine's check in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+healthchecks_checks:
+  - name: "proxmox backup - vm-host-01"
+    schedule: "0 0 * * *"
+    grace_hours: 2

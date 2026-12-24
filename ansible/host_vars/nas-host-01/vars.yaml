@@ -58,8 +58,6 @@ kernel_parameters_new_parameters:
 
 power_saving_sata_all_devices: true
 
-pve_backup_job_script_healthchecks_io_uuid: f3d49b86-6d6b-410a-a252-299d84f43fd3
-
 nut_client_username: "nas-host-01"
 nut_client_password: "{{ vault_nut_client_password }}"
 
@@ -180,3 +178,9 @@ beszel_token: "{{ vault_beszel_token }}"
 # own names change at a boot (roles/beszel_agent/README.md, Traps).
 beszel_agent_extra_env:
   FILESYSTEM: rpool
+
+# This machine's check in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+healthchecks_checks:
+  - name: "proxmox backup - nas-host-01"
+    schedule: "0 1 * * *"
+    grace_hours: 4

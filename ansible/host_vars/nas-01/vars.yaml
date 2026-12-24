@@ -37,3 +37,21 @@ _nas_01_media_disk_shares_yaml: |
     vfs_objects: streams_xattr
     veto_files: /.snapshots/
   {% endfor %}
+
+# This machine's checks in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+healthchecks_checks:
+  - name: "syncoid - nas-01/tank -> backup-01/tank"
+    schedule: "0 2 * * *"
+    grace_hours: 4
+  - name: "syncoid - nas-01/sink -> backup-01/sink"
+    schedule: "0 2 * * *"
+    grace_hours: 4
+  - name: "syncoid - nas-01/tank -> offsite-nas/tank"
+    schedule: "0 3 * * *"
+    grace_hours: 4
+  - name: "syncoid - nas-01/sink -> offsite-nas/sink"
+    schedule: "0 3 * * *"
+    grace_hours: 2
+  - name: "snapraid-btrfs-runner - nas-01"
+    schedule: "0 4 * * *"
+    grace_hours: 8

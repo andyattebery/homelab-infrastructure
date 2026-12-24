@@ -426,6 +426,10 @@
     #     snapraid_btrfs_runner_install_timer_template_path: "files/nas-01/snapraid-btrfs-runner.timer"
     #   ansible.builtin.include_role:
     #     name: snapraid_btrfs_runner_install
+    - name: Configure healthchecks_checks
+      ansible.builtin.import_role:
+        name: healthchecks_checks
+      tags: healthchecks
     - name: Configure syncoid to backup-01
       ansible.builtin.include_role:
         name: syncoid_source
@@ -440,11 +444,11 @@
           - syncoid_source_dataset: tank
             syncoid_destination_dataset: backups/tank
             syncoid_destination_dataset_mountpoint: /mnt/backups/tank
-            syncoid_healthchecks_uuid: 8493a848-6cfd-4ab9-9931-c94a6b053b21
+            syncoid_healthchecks_uuid: "{{ healthchecks_checks_uuids['syncoid - nas-01/tank -> backup-01/tank'] }}"
           - syncoid_source_dataset: sink
             syncoid_destination_dataset: backups/sink
             syncoid_destination_dataset_mountpoint: /mnt/backups/sink
-            syncoid_healthchecks_uuid: b5eaeb0d-e04c-49da-bf13-020e82560a2a
+            syncoid_healthchecks_uuid: "{{ healthchecks_checks_uuids['syncoid - nas-01/sink -> backup-01/sink'] }}"
     - name: Configure remote_power_control client
       ansible.builtin.include_role:
         name: remote_power_control
@@ -482,11 +486,11 @@
               - syncoid_source_dataset: tank
                 syncoid_destination_dataset: backups/tank
                 syncoid_destination_dataset_mountpoint: /mnt/backups/tank
-                syncoid_healthchecks_uuid: bc333132-22d4-49de-a975-15ff8683b037
+                syncoid_healthchecks_uuid: "{{ healthchecks_checks_uuids['syncoid - nas-01/tank -> offsite-nas/tank'] }}"
               - syncoid_source_dataset: sink
                 syncoid_destination_dataset: backups/sink
                 syncoid_destination_dataset_mountpoint: /mnt/backups/sink
-                syncoid_healthchecks_uuid: e79fc71c-6322-484a-93ef-74f63c6e6ef9
+                syncoid_healthchecks_uuid: "{{ healthchecks_checks_uuids['syncoid - nas-01/sink -> offsite-nas/sink'] }}"
     # The hub's exchange directory. Created here rather than by the role because it is a host path,
     # and BEFORE the role because Docker creates a missing bind source itself, as root.
     #

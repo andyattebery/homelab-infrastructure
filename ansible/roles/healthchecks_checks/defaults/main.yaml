@@ -1,0 +1,5 @@
+---
+# The time zone the schedules are in.
+healthchecks_checks_tz: UTC
+# Which of the project's integrations hear from the checks: "*" for all of them, or their UUIDs with commas between.
+healthchecks_checks_channels: "*"

@@ -41,6 +41,7 @@ vault_healthchecks_superuser_password: {{ op://Home Lab/Healthchecks/password }}
 vault_healthchecks_pushover_subscription_url: {{ op://Home Lab/Pushover - API/subscription urls/healthchecks }}
 vault_healthchecks_pushover_token: {{ op://Home Lab/Pushover - API/tokens/healthchecks }}
 vault_healthchecks_readonly_api_key: {{ op://Home Lab/Healthchecks/api keys/read only }}
+vault_healthchecks_readwrite_api_key: {{ op://Home Lab/Healthchecks/api keys/read write }}
 vault_healthchecks_secret_key: {{ op://Home Lab/Healthchecks/config/secret key }}
 vault_homeassistant_access_token: {{ op://Home Lab/Home Assistant/access tokens/ansible }}
 vault_hugging_face_access_token: {{ op://Home Lab/Hugging Face - Tokens/access tokens/ansible }}

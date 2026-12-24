@@ -33,6 +33,10 @@ collections:
   # /etc/locale.gen to matter — oefenweb.locales creates that file before calling it.
   - name: community.general
     version: ">=13.3.0,<14.0.0"
+  # The checks in Healthchecks, made by roles/healthchecks_checks. 2.0.0 is the first with Healthchecks' API v3. Its authors
+  # test it on Healthchecks 4.3; it was tried here on 5.1.
+  - name: community.healthchecksio
+    version: ">=2.0.0,<3.0.0"
   # Nothing references this directly; it is a dependency of community.docker and
   # community.general. Listed because it has to be installed like any other dependency
   # now that no bundled copy exists, and unlisted it would be the one unpinned thing here.
