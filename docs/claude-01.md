@@ -2,7 +2,7 @@
 
 claude-01 is VM 130 on vm-host-02. It runs Claude Code's Remote Control server, so Claude Code sessions are
 started and continued from the Claude app (iPhone), the Mac's Claude app and claude.ai while the Mac is
-closed. It is headless: no desktop, no browser. Computer use isn't available on Linux.
+closed. It is headless: no desktop, and no browser but the Playwright MCP server's. Computer use isn't available on Linux.
 
 - **OS:** Ubuntu 26.04, cloned from template 1002 (`ubuntu-2604-cloudinit-template`).
 - **Size:** 4 vCPUs (`cpu: x86-64-v3`), 8 GB ballooning down to 4 GB, a 64 GB disk on `pve_pool`.
@@ -22,6 +22,7 @@ closed. It is headless: no desktop, no browser. Computer use isn't available on 
 | `playbook-claude-01.yaml` | `vm` | Clone, size, cloud-init, MAC, disk and start, through the token, on whichever node holds the VM |
 | `playbook-claude-01.yaml` | `claude` | Claude Code from Anthropic's apt repo, the `claude` account, the Remote Control user unit |
 | `playbook-claude-01.yaml` | (none) | Docker and mise, for Claude to run this repo; your shared Claude settings and `CLAUDE.md`; Claude's own mise and git dotfiles. Only a full run applies them |
+| `playbook-claude-01.yaml` | `playwright_mcp` | The Playwright MCP server's container, and its entry in Claude's config |
 | `playbook-claude-01.yaml` | `baseline` | `configure_server` |
 | `playbook-claude-01.yaml` | `rc_restart`, `reboot`, `failover_test`, `failover_away`, `failover_home` | On demand only (`never`); see "Checks" |
 
@@ -106,6 +107,22 @@ A full run resets the clone to GitHub: a change that isn't committed is discarde
 the run, because the reset would drop it. The restart loop puts mise's shims first on `PATH`
 (`mise activate bash --shims`), so sessions, their commands and MCP servers find the tools. A shim fails in a folder whose
 mise config isn't trusted. On a rebuilt VM, nothing in the two lists is installed until `mise install` runs as `claude`.
+
+## The Playwright MCP server
+
+Claude's sessions drive a headless Chromium through it. It is the container `playwright-mcp`, deployed by the
+`docker_compose` role from `ansible/files/claude-01/docker-compose-playwright-mcp.yaml`. Claude's user config
+(`~claude/.claude.json`) points every session to it, at `http://127.0.0.1:8931/mcp`. A session that was already running
+gets it when it is restarted.
+
+- **It has no login.** It listens on loopback only, and anything on claude-01 can use it.
+- **It uses the host's network,** so it opens what a session serves on `localhost`, and everything claude-01 reaches on
+  the LAN and the tailnet.
+- **Each session gets a browser of its own,** with an empty profile: no sign-ins, and nothing kept when it ends.
+- **Files** (screenshots, page snapshots, console logs) go to `/opt/docker-compose/playwright-mcp/`, one folder per
+  session. Only `claude` and root can read them. Nothing cleans them up. The server sees no other folder of the machine,
+  so it can't upload a file from a project unless it is copied there first.
+- **Updates:** the image is `latest`, pulled by each run of the tag.
 
 ## One-time sign-ins
 

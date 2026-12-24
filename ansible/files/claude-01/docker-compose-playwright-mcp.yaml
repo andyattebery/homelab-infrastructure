@@ -1,0 +1,25 @@
+---
+services:
+  playwright-mcp:
+    image: mcr.microsoft.com/playwright/mcp:latest
+    container_name: playwright-mcp
+    # So the browser also opens what a session serves on localhost. The server has no login: --host keeps it off the LAN.
+    network_mode: host
+    # Claude's account, so its sessions can read the files the server writes.
+    user: "{{ ansible_facts['getent_passwd'][claude_01_user][1] }}:{{ ansible_facts['getent_passwd'][claude_01_user][2] }}"
+    environment:
+      - HOME=/tmp
+      - TZ=${TZ}
+    command:
+      - --host=127.0.0.1
+      - --port={{ claude_01_playwright_mcp_port }}
+      # A browser per session. Without it, a second session gets "Browser is already in use".
+      - --isolated
+      # A session's own folder doesn't exist in the container. Files go to the volume, at the path the host has too.
+      - --ignore-roots
+      - --output-dir=${DOCKER_DATA_DIRECTORY}/playwright-mcp
+      - --file-paths=absolute
+    working_dir: ${DOCKER_DATA_DIRECTORY}/playwright-mcp
+    volumes:
+      - ${DOCKER_DATA_DIRECTORY}/playwright-mcp:${DOCKER_DATA_DIRECTORY}/playwright-mcp
+    restart: unless-stopped

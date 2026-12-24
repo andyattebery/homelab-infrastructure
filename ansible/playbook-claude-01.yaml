@@ -7,6 +7,7 @@
 #   --tags vm            play 1: the VM itself, through the PVE API token
 #   --tags claude        play 2: Claude Code and the Remote Control server
 #   --tags baseline      play 2: the fleet baseline (configure_server)
+#   --tags playwright_mcp  play 2: the Playwright MCP server, a browser for Claude's sessions
 #   --tags rc_restart    play 3: restart the Remote Control unit, then wait for it
 #   --tags reboot        play 3: reboot, then wait for the Remote Control server
 #   --tags failover_test plays 4-6: vm-host-02 into node maintenance and back, with a ticker that
@@ -423,7 +424,7 @@
       register: claude_rc_unit
 
     - name: Look up the account's uid
-      tags: [claude]
+      tags: [claude, playwright_mcp]
       ansible.builtin.getent:
         database: passwd
         key: "{{ claude_01_user }}"
@@ -440,6 +441,38 @@
         daemon_reload: "{{ claude_rc_unit.changed }}"
         enabled: true
         state: started
+
+    # A browser for Claude's sessions: the Playwright MCP server, in a container because Chromium needs
+    # system libraries this machine doesn't have. docs/claude-01.md, "The Playwright MCP server".
+    - name: Deploy the Playwright MCP server
+      tags: [playwright_mcp]
+      ansible.builtin.include_role:
+        name: docker_compose
+        # Tags on include_role reach only the include itself.
+        apply:
+          tags: [playwright_mcp]
+      vars:
+        docker_compose_src_file_path: files/claude-01/docker-compose-playwright-mcp.yaml
+        docker_compose_data_dirs:
+          - {dst_relative_dir_path: playwright-mcp, owner: "{{ claude_01_user }}", group: "{{ claude_01_user }}", mode: "0700"}
+
+    # In Claude's own user config (~/.claude.json), so every folder's sessions have it.
+    - name: Look for the Playwright MCP server in Claude's config
+      tags: [playwright_mcp]
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.command: claude mcp get playwright
+      register: claude_playwright_mcp
+      changed_when: false
+      failed_when: false
+
+    # If the server is there with another address, this fails with "already exists": take the old one out
+    # with `claude mcp remove --scope user playwright`.
+    - name: Add the Playwright MCP server to Claude's config
+      tags: [playwright_mcp]
+      when: claude_01_playwright_mcp_url not in claude_playwright_mcp.stdout
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.command: claude mcp add --scope user --transport http playwright {{ claude_01_playwright_mcp_url }}
+      changed_when: true
 
     # The fleet baseline: beszel_agent and node_exporter, geerlingguy.security, fish and the dotfiles,
     # topgrade. host_vars adds the Claude Code repo's origin to unattended-upgrades.

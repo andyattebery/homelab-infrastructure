@@ -31,6 +31,10 @@ claude_01_rc_unit: claude-remote-control.service
 # mode it exits by itself after about 10 minutes without network.
 claude_01_rc_loop: /usr/local/bin/claude-rc-loop
 
+# The Playwright MCP server's port, on loopback only, and the address Claude's config has for it.
+claude_01_playwright_mcp_port: 8931
+claude_01_playwright_mcp_url: "http://127.0.0.1:{{ claude_01_playwright_mcp_port }}/mcp"
+
 # apt installs of Claude Code don't update themselves, so unattended-upgrades takes its repo too.
 # The values are the repo's own Release file (Origin: Anthropic, Codename: stable; it has no Suite),
 # in geerlingguy.security's documented format. New sessions start on an upgraded version without
