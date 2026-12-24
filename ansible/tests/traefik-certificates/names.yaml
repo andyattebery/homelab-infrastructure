@@ -1,0 +1,7 @@
+# What the trial takes out: made-up names, with a dot and a hyphen in some, as real ones have. Give your own with NAMES=<file>.
+gone:
+  docker-01: [old-1, old-2, old-app-server, old.sub]
+  nas-01: [old-1, old-3, old.host.sub]
+  media-01: [old-4, old-app-tts]
+old_files:
+  nas-01: ["acme.json\n- --an.option=true"]

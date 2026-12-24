@@ -80,7 +80,12 @@ real time during outages; check the file before concluding Traefik is silent:
 ## Certificates
 
 Traefik renews a certificate once it has 30 days left. It tries at every start and once a day, for every
-certificate it holds, those of pages that are gone too. Nothing removes those.
+certificate it holds, those of pages that are gone too, and it can't drop one.
+`playbook-traefik-remove-certificates.yaml` shows which ones no page uses, and takes out those you name.
+
+They are in `traefik/letsencrypt/acme.json` in the host's data directory, each with its private key. A renewal
+keeps the key, so an old copy of that file stays dangerous. Don't edit it by hand: Traefik writes the whole file
+back from memory. If others can read it, Traefik ignores it, and every page gets a self-signed certificate.
 
 The metric `traefik_tls_certs_not_after` has the end date of each. It is on port 8080 inside the `traefik`
 network, and on `docker_compose_traefik_metrics_port` for a Prometheus on another host. Prometheus's `traefik`
@@ -100,6 +105,7 @@ add it to that job. Two traps:
   token). It says the second only with `docker_compose_traefik_log_level: INFO`.
 - **Cloudflare refuses the token:** a run of the host's playbook brings the current one.
 - **A page that is gone** can be in the alert too. What stops its renewal stops the others' as well.
+  `playbook-traefik-remove-certificates.yaml` takes its certificate out.
 - **Several pages of a host at once:** the push message shows only the first of them. Its title has the number,
   and Grafana lists them all.
 

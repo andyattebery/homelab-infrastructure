@@ -1,0 +1,78 @@
+---
+# Takes the certificates of pages that are gone out of Traefik. Traefik renews every certificate it holds, whether a page uses it or not,
+# and can't drop one by itself (traefik/traefik#3376).
+#
+#   .venv/bin/ansible-playbook playbook-traefik-remove-certificates.yaml                      # shows which ones no page uses
+#   .venv/bin/ansible-playbook playbook-traefik-remove-certificates.yaml -e @<file>           # shows what would go
+#   .venv/bin/ansible-playbook playbook-traefik-remove-certificates.yaml -e @<file> --limit <host> -e remove_certificates=true
+#
+# The file has the names, without the domain. Keep it in tasks/: this repo is public, and what used to run here is nobody's business.
+#
+#   gone:
+#     docker-01: [some-page, another-page]
+#   old_files:                         # other files beside acme.json. An old copy of it holds the same keys
+#     nas-01: [acme.json.bak]
+#
+# A name that still has a page stops the run, and so does one that shares its certificate with a name that isn't listed. A name that is
+# gone already is skipped. Traefik doesn't list a page whose container is stopped or unhealthy, so look for those first. If a page comes
+# back, Traefik orders a new certificate for it by itself.
+#
+# Traefik keeps its certificates in memory and writes them back, so it is stopped meanwhile: every page on the host is gone for some
+# seconds. files/traefik-certificates.py puts everything back unless Traefik then has exactly the certificates that should stay, and every
+# page a valid one. Try a change to either file with tests/traefik-certificates/run.sh first.
+- name: Take the certificates of pages that are gone out of Traefik
+  hosts: docker-01:nas-01:media-01
+  become: true
+  gather_facts: false
+  # One host after the other. If one fails, the next isn't touched.
+  serial: 1
+
+  vars:
+    remove_certificates: false
+    gone: {}
+    old_files: {}
+
+  tasks:
+    - name: Find the folder that holds Traefik's certificates
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - --format
+          - '{% raw %}{{range .Mounts}}{{if eq .Destination "/letsencrypt"}}{{.Source}}{{end}}{{end}}{% endraw %}'
+          - traefik
+      register: folder
+      changed_when: false
+
+    # In the background on the host, so that a lost connection can't leave Traefik stopped. It needs three minutes at the very most, and
+    # Ansible would kill it at the limit, so the limit is far from that.
+    - name: Take out what is on the list, or only show it
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', '-I', '-', folder.stdout, 'traefik.' ~ inventory_hostname ~ '.' ~ domain_name]
+             + (['--remove'] if remove_certificates | bool else [])
+             + (gone[inventory_hostname] | default([]) | map('regex_replace', '$', '.' ~ domain_name) | list) }}
+        stdin: "{{ lookup('ansible.builtin.file', 'traefik-certificates.py') }}"
+      async: 900
+      poll: 2
+      register: certificates
+      changed_when: "' taken out, ' in certificates.stdout"
+      # The task after next stops the run, with the reason in a line of its own.
+      failed_when: false
+
+    - name: Say what it found
+      ansible.builtin.debug:
+        msg: "{{ certificates.stdout_lines | map('replace', '.' ~ domain_name, '') | list }}"
+
+    - name: Stop if it refused, or had to put everything back
+      ansible.builtin.assert:
+        that: certificates.rc == 0
+        fail_msg: "{{ certificates.stderr_lines }}"
+        quiet: true
+
+    - name: Delete the old files beside it
+      when: remove_certificates | bool
+      ansible.builtin.file:
+        path: "{{ folder.stdout }}/{{ item }}"
+        state: absent
+      loop: "{{ old_files[inventory_hostname] | default([]) | difference(['acme.json']) }}"

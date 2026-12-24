@@ -11,7 +11,7 @@ one that can actually fail for the right reason.**
 | --- | --- | --- | --- |
 | Invariant check | `tests/test-*.yml` | nothing (`connection: local`) | facts that must hold repo-wide — inventory, `host_vars`, vault wiring, and rules about the roles' own source |
 | Role fixture test | `roles/<role>/tests/test.yml` | nothing (localhost + tempdir) | a role's decision logic, with its paths pointed at a scratch directory |
-| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Six subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/` and `service-roles/` |
+| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Seven subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/` and `traefik-certificates/` |
 | pytest | `roles/<role>/tests/*.py`; `tests/<subject>/` for Python a playbook ships | nothing (I/O injected) | vendored Python that ships inside a role or from `files/` |
 
 ## Running them
@@ -238,6 +238,8 @@ tests/nvfd/run-all.sh
 # the exporters, the Beszel agent, the Scrutiny collector and power_saving on a Debian 13 stand-in, run twice. It installs their newest
 # releases from GitHub
 tests/service-roles/run.sh setup.yml verify.yml
+# the real playbook-traefik-remove-certificates.yaml against machines with a Docker of their own, the role's Traefik and made-up certificates
+tests/traefik-certificates/run.sh
 
 # pytest
 .venv/bin/pytest roles/docker_compose_certbot_asrock_ipmi/tests/ -q
