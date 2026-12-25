@@ -1,0 +1,11 @@
+# Written by Ansible (role restic_maintenance).
+[Unit]
+Description=Start restic-{{ restic_maintenance_name }}-{{ job.name }}.service on {{ job.on_calendar }}
+
+[Timer]
+OnCalendar={{ job.on_calendar }}
+# A run missed while the machine was off is made up when it's back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

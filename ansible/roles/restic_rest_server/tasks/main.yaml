@@ -1,0 +1,90 @@
+---
+- name: Install restic's REST server, and what the htpasswd module needs
+  ansible.builtin.apt:
+    name:
+      - restic-rest-server
+      - python3-passlib
+      - python3-bcrypt
+    state: present
+
+# Before the data folder: `zfs create` makes the mountpoint itself, and whatever is written to a folder made
+# first ends up hidden underneath the dataset.
+- name: Create the ZFS dataset
+  when: restic_rest_server_zfs_dataset | length > 0
+  community.general.zfs:
+    name: "{{ restic_rest_server_zfs_dataset }}"
+    state: present
+    extra_zfs_properties: "{{ restic_rest_server_zfs_properties }}"
+
+- name: Read where the dataset is mounted
+  when: restic_rest_server_zfs_dataset | length > 0
+  ansible.builtin.command:
+    argv: [zfs, get, -H, -o, value, "mountpoint,mounted", "{{ restic_rest_server_zfs_dataset }}"]
+  register: restic_rest_server_zfs_mount
+  changed_when: false
+
+- name: Check that the data folder is the dataset's
+  when: restic_rest_server_zfs_dataset | length > 0
+  ansible.builtin.assert:
+    that: restic_rest_server_zfs_mount.stdout_lines == [restic_rest_server_data_dir, 'yes']
+    fail_msg: >-
+      {{ restic_rest_server_zfs_dataset }} is mounted at {{ restic_rest_server_zfs_mount.stdout_lines[0] }}
+      (mounted: {{ restic_rest_server_zfs_mount.stdout_lines[1] }}), and restic_rest_server_data_dir is
+      {{ restic_rest_server_data_dir }}. They have to be the same, or the backups go to whatever filesystem is there.
+    quiet: true
+
+- name: Give the data folder to the server's user
+  ansible.builtin.file:
+    path: "{{ restic_rest_server_data_dir }}"
+    state: directory
+    owner: restic-rest-server
+    group: restic-rest-server
+    mode: "0750"
+
+- name: Add the users to the htpasswd file
+  community.general.htpasswd:
+    path: /etc/restic-rest-server/users.htpasswd
+    name: "{{ item.name }}"
+    password: "{{ item.password }}"
+    hash_scheme: bcrypt
+    owner: root
+    group: restic-rest-server
+    mode: "0640"
+  loop: "{{ restic_rest_server_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  notify: Restart restic-rest-server
+
+- name: Set the server's options
+  ansible.builtin.template:
+    src: restic-rest-server.default.j2
+    dest: /etc/default/restic-rest-server
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart restic-rest-server
+
+- name: Create the folder for the service's override
+  ansible.builtin.file:
+    path: /etc/systemd/system/restic-rest-server.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make the server start after what it needs
+  ansible.builtin.template:
+    src: override.conf.j2
+    dest: /etc/systemd/system/restic-rest-server.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart restic-rest-server
+
+- name: Enable and start restic's REST server
+  ansible.builtin.systemd_service:
+    name: restic-rest-server
+    enabled: true
+    state: started
+    daemon_reload: true

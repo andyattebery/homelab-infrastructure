@@ -61,6 +61,24 @@
       vars:
         tailscale_args: "--accept-dns=true"
 
+    - name: Configure restic_rest_server
+      ansible.builtin.import_role:
+        name: restic_rest_server
+      vars:
+        restic_rest_server_zfs_dataset: backups/restic
+        restic_rest_server_data_dir: /mnt/backups/restic
+        restic_rest_server_zfs_properties:
+          atime: "off"
+          refquota: 2T
+        # Tailscale only: the Mac reaches it by backup-01's tailnet name.
+        restic_rest_server_listen: "{{ ansible_facts['tailscale0']['ipv4']['address'] }}:8000"
+        restic_rest_server_systemd_requires:
+          - tailscaled.service
+          - sys-subsystem-net-devices-tailscale0.device
+        restic_rest_server_users:
+          - name: macbook-pro-01
+            password: "{{ restic_rest_server_macbook_pro_01_password }}"
+
     - name: Configure backup_destination
       ansible.builtin.import_role:
         name: backup_destination
@@ -110,11 +128,57 @@
             daily: 2
             monthly: 0
             yearly: 0
+          backups/restic:
+            autosnap: true
+            autoprune: true
+            recursive: true
+            frequently: 0
+            hourly: 0
+            # What undoes a bad cleanup (roles/restic_maintenance). The cleanup's own check comes right after it, so two weeks are enough
+            # to notice.
+            daily: 14
+            monthly: 0
+            yearly: 0
 
     - name: Configure healthchecks_checks
       ansible.builtin.import_role:
         name: healthchecks_checks
       tags: healthchecks
+
+    - name: Configure restic_maintenance
+      ansible.builtin.import_role:
+        name: restic_maintenance
+      vars:
+        restic_maintenance_name: macbook-pro-01
+        restic_maintenance_repository: /mnt/backups/restic/macbook-pro-01
+        restic_maintenance_password: "{{ restic_maintenance_macbook_pro_01_password }}"
+        restic_maintenance_zfs_dataset: backups/restic
+        # After the night's copies. Their checks in Healthchecks have the same times (host_vars/backup-01/vars.yaml).
+        restic_maintenance_cleanup_on_calendar: "Sun *-*-* 08:30:00"
+        restic_maintenance_test_restore_on_calendar: "Sun *-*-* 10:30:00"
+        restic_maintenance_read_data_on_calendar: "*-*-20 09:30:00"
+        restic_maintenance_sets:
+          - path: /Users/andy
+            keep: { daily: 30, monthly: 12 }
+            test_databases:
+              - Library/Messages/chat.db
+              - Library/Safari/History.db
+              - Library/Application Support/Chromium/Default/History
+          # Fewer of these: each one stores 0.53 GB again, macOS's icons and names of the apps (research/mac-backup/churn.md).
+          - path: /Users/andy/Library/Containers
+            keep: { daily: 7, monthly: 3 }
+            test_databases:
+              - com.apple.Safari/Data/Library/Safari/CloudTabs.db
+        restic_maintenance_cleanup_healthchecks_uuid: "{{ healthchecks_checks_uuids['macbook-pro-01-backup-cleanup'] }}"
+        restic_maintenance_test_restore_healthchecks_uuid: "{{ healthchecks_checks_uuids['macbook-pro-01-backup-test-restore'] }}"
+        restic_maintenance_read_data_healthchecks_uuid: "{{ healthchecks_checks_uuids['macbook-pro-01-backup-read-data'] }}"
+
+    # What restic knows of each backup, for the Grafana dashboard "Restic Backups". The command is restic_maintenance's, so that comes first.
+    - name: Configure textfile_collector_restic
+      ansible.builtin.import_role:
+        name: textfile_collector_restic
+      vars:
+        textfile_collector_restic_snapshots_command: /usr/local/bin/restic-macbook-pro-01 --no-lock snapshots --json
 
     - name: Configure offsite-nas as a syncoid destination
       vars:

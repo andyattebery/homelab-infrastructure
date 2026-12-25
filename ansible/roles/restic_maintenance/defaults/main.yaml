@@ -1,0 +1,16 @@
+---
+# The user the repository's files belong to. Its server has to go on reading and deleting them, so no job runs as root.
+restic_maintenance_user: restic-rest-server
+# The ZFS dataset the repository is in. With one, the cleanup deletes nothing unless it has a snapshot from the last 48 hours.
+restic_maintenance_zfs_dataset: ""
+# When the jobs run, as systemd calendar expressions.
+restic_maintenance_cleanup_on_calendar: "Sun *-*-* 08:30:00"
+restic_maintenance_test_restore_on_calendar: "Sun *-*-* 10:30:00"
+restic_maintenance_read_data_on_calendar: "*-*-20 09:30:00"
+# How long the cleanup waits for a backup that is still running, or that fell asleep with its computer.
+restic_maintenance_lock_wait: 12h
+restic_maintenance_restic_path: /usr/local/bin/restic
+# The password and the test restore's settings.
+restic_maintenance_config_dir: /etc/restic-maintenance
+# The scripts the jobs run.
+restic_maintenance_lib_dir: /usr/local/lib/restic-maintenance

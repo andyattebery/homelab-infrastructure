@@ -1,0 +1,74 @@
+---
+# Forgets single backups in the Mac's restic repository on backup-01, by their IDs. The weekly cleanup (roles/restic_maintenance) can't do
+# that: restic's rule keeps the oldest backup while there are fewer days or months than it asks for.
+#
+#   .venv/bin/ansible-playbook playbook-backup-01-forget-restic-backups.yaml                                    # shows what would go
+#   .venv/bin/ansible-playbook playbook-backup-01-forget-restic-backups.yaml -e '{"forget_backups": true}'
+#
+# Put the IDs in `unwanted` first, so that the list can be read as a diff before anything runs. One that is gone already is skipped.
+# For 14 days a ZFS snapshot of backups/restic can bring them back, so without one from the last 48 hours nothing is forgotten. The next
+# cleanup deletes the data that only they had. The space comes back when those ZFS snapshots are gone too.
+- name: Forget single restic backups
+  hosts: backup-01
+  become: true
+  gather_facts: false
+
+  vars:
+    forget_backups: false
+    restic: /usr/local/bin/restic-macbook-pro-01
+    unwanted:
+      # The first five, from before noon on 2026-12-23. They hold 131 GB that was left out from then on, by choice
+      # (research/mac-backup/design.md, "Left out because it comes back").
+      - 31bc416e7f1f1db17785f1ab9fc58dbadc23a05d13fef78a1fead8b5fe2ca693
+      - 368ea6fcd658848f0ee1f451ddd4f3275d6649c2b82b0ad6d01381ed4f90f663
+      - 1f316bcda99e4d000017eff350ec432ad6fb827d48c7094eaf7fd799fe617763
+      - 2689486a6bdfdf45cb5116d29a086026a78817c8c98ecb4a02669e152b2e9531
+      - 54a0372320e380d7ecaee2f41d8a342ae8183c868b906c6240a9ea74ebd82015
+
+  tasks:
+    - name: Read which backups there are
+      ansible.builtin.command:
+        argv: ["{{ restic }}", --no-lock, snapshots, --json]
+      register: listed
+      changed_when: false
+
+    - name: Sort them into those that go and those that stay
+      vars:
+        all_backups: "{{ listed.stdout | from_json | sort(attribute='time') }}"
+      ansible.builtin.set_fact:
+        going: "{{ all_backups | selectattr('id', 'in', unwanted) | list }}"
+        staying: "{{ all_backups | rejectattr('id', 'in', unwanted) | list }}"
+
+    - name: Show the backups that go
+      ansible.builtin.debug:
+        msg: "{{ item.short_id }}, {{ item.time[:16] | replace('T', ' ') }}, {{ item.paths | join(', ') }}, {{ item.summary.total_files_processed }} files"
+      loop: "{{ going }}"
+      loop_control:
+        label: "{{ item.short_id }}"
+
+    - name: Check that every path they hold has a newer backup that stays
+      vars:
+        newer: "{{ staying | selectattr('paths', 'equalto', item.paths) | selectattr('time', 'gt', item.time) | list }}"
+      ansible.builtin.assert:
+        that: newer | length > 0
+        fail_msg: "{{ item.short_id }} is the last backup of {{ item.paths | join(', ') }}. Nothing was forgotten."
+        quiet: true
+      loop: "{{ going }}"
+      loop_control:
+        label: "{{ item.short_id }}"
+
+    - name: Check that a ZFS snapshot could bring them back
+      when: forget_backups
+      ansible.builtin.command:
+        argv: [/usr/local/lib/restic-maintenance/require-zfs-snapshot, backups/restic, "48"]
+      changed_when: false
+
+    - name: Forget them
+      when: forget_backups and going | length > 0
+      ansible.builtin.command:
+        argv: "{{ [restic, '--retry-lock', '1h', 'forget'] + going | map(attribute='id') | list }}"
+      changed_when: true
+
+    - name: Show what stays
+      ansible.builtin.debug:
+        msg: "{{ staying | length }} backups. The oldest is {{ staying[0].short_id }}, {{ staying[0].time[:16] | replace('T', ' ') }}."

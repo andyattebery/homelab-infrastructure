@@ -1,0 +1,4 @@
+---
+# A backup shows in Prometheus at most this long after it ends.
+textfile_collector_restic_interval_seconds: 300
+textfile_collector_restic_script_path: /usr/local/sbin/restic-snapshot-metrics

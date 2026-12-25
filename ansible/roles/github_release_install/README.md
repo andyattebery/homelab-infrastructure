@@ -31,9 +31,10 @@ Required:
   Substring match handles assets whose names contain the version
   number (you don't need to predict it).
 - `github_release_install_archive_type` — one of `deb`, `tarball`,
-  `binary`.
+  `binary`, `bz2`. `bz2` is a program compressed by itself; one inside a
+  `.tar.bz2` is a `tarball`.
 - `github_release_install_binary_path` — final on-disk path of the
-  executable. Used as install destination for `binary` and `tarball`,
+  executable. Used as install destination for `binary`, `bz2` and `tarball`,
   and as the path the idempotency check stat's / version-checks.
 
 Required when `archive_type == 'tarball'`:
@@ -310,6 +311,22 @@ Optional:
     github_release_install_binary_path: /opt/scrutiny/bin/scrutiny-collector-metrics-linux-amd64
 ```
 
+### bz2
+
+```yaml
+- name: Install restic
+  ansible.builtin.include_role:
+    name: github_release_install
+  vars:
+    github_release_install_repo: restic/restic
+    github_release_install_asset_patterns:
+      x86_64: "_linux_amd64.bz2"
+      aarch64: "_linux_arm64.bz2"
+    github_release_install_archive_type: bz2
+    github_release_install_binary_path: /usr/local/bin/restic
+    github_release_install_version_command: "/usr/local/bin/restic version"
+```
+
 ## The API call runs under `no_log`
 
 The release lookup carries the token in `headers`, an ordinary `uri`
@@ -422,7 +439,7 @@ What narrows it, honestly labelled:
   Ansible's `regex_search`, so `_version_regex` and `_asset_patterns` behave
   identically on both sides rather than merely similarly.
 - **Structural.** `roles/github_release_install/tests/` pins the behaviours the
-  two must agree on — both idempotency modes, all three archive types, the
+  two must agree on — both idempotency modes, all four archive types, the
   digest/`id:` fallback, the byte comparison, the token reaching the release
   lookup and nothing else.
 - **Exhortation.** "Change both." There is no artifact for this.

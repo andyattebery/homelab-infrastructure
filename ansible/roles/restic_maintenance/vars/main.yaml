@@ -1,0 +1,14 @@
+---
+_restic_maintenance_jobs:
+  - name: cleanup
+    description: "Clear out old backups of {{ restic_maintenance_name }}, and check the rest"
+    on_calendar: "{{ restic_maintenance_cleanup_on_calendar }}"
+    healthchecks_uuid: "{{ restic_maintenance_cleanup_healthchecks_uuid | default('') }}"
+  - name: test-restore
+    description: "Restore a few databases from the backups of {{ restic_maintenance_name }}, and look at them"
+    on_calendar: "{{ restic_maintenance_test_restore_on_calendar }}"
+    healthchecks_uuid: "{{ restic_maintenance_test_restore_healthchecks_uuid | default('') }}"
+  - name: read-data
+    description: "Read every stored byte of the backups of {{ restic_maintenance_name }}"
+    on_calendar: "{{ restic_maintenance_read_data_on_calendar }}"
+    healthchecks_uuid: "{{ restic_maintenance_read_data_healthchecks_uuid | default('') }}"

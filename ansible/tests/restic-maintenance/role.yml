@@ -1,0 +1,48 @@
+---
+# The roles as playbook-backup-01.yaml has them, for a made-up computer called laptop. run.sh runs this.
+- name: Look after the repository of a made-up laptop
+  hosts: restic_maintenance
+  vars:
+    healthchecks_server_url: http://127.0.0.1:8001
+    # Given with -e, a run without the role healthchecks_checks: the facts it leaves aren't there.
+    without_checks: false
+    healthchecks_checks_uuids: "{{ {'cleanup': 'uuid-cleanup', 'test': 'uuid-test-restore', 'read': 'uuid-read-data'} if not without_checks else omitted_on_purpose }}"
+    test_restore_on_calendar: "Sun *-*-* 10:30:00"
+
+  tasks:
+    - name: Configure restic_rest_server
+      ansible.builtin.import_role:
+        name: restic_rest_server
+      vars:
+        restic_rest_server_listen: 127.0.0.1:8000
+        restic_rest_server_users:
+          - name: laptop
+            password: not-a-password
+
+    - name: Configure healthchecks_service
+      ansible.builtin.import_role:
+        name: healthchecks_service
+
+    - name: Configure restic_maintenance
+      ansible.builtin.import_role:
+        name: restic_maintenance
+      vars:
+        restic_maintenance_name: laptop
+        restic_maintenance_repository: /srv/restic/laptop
+        restic_maintenance_password: not-a-real-password
+        restic_maintenance_zfs_dataset: tank/restic
+        restic_maintenance_lock_wait: "{{ lock_wait | default('40s') }}"
+        restic_maintenance_test_restore_on_calendar: "{{ test_restore_on_calendar }}"
+        restic_maintenance_sets:
+          - path: /Users/me
+            keep: { daily: 30, monthly: 12 }
+            test_databases:
+              - Library/Messages/chat.db
+              - Library/Application Support/Browser/History
+          - path: /Users/me/Library/Containers
+            keep: { daily: 7, monthly: 3 }
+            test_databases:
+              - browser/Tabs.db
+        restic_maintenance_cleanup_healthchecks_uuid: "{{ healthchecks_checks_uuids['cleanup'] }}"
+        restic_maintenance_test_restore_healthchecks_uuid: "{{ healthchecks_checks_uuids['test'] }}"
+        restic_maintenance_read_data_healthchecks_uuid: "{{ healthchecks_checks_uuids['read'] }}"

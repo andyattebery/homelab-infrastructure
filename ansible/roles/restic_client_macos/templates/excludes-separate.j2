@@ -1,0 +1,4 @@
+# Written by Ansible from the role restic_client_macos. Folders with a backup of their own, which the main one leaves out.
+{% for job in restic_client_macos_separate %}
+{{ ansible_facts['user_dir'] }}/{{ job.path }}
+{% endfor %}

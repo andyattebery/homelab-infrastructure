@@ -1,0 +1,4 @@
+# Written by Ansible (role restic_rest_server).
+BACKUP_DIR={{ restic_rest_server_data_dir }}
+LISTEN={{ restic_rest_server_listen }}
+ARGS=--htpasswd-file /etc/restic-rest-server/users.htpasswd{% if restic_rest_server_append_only %} --append-only{% endif %}{% if restic_rest_server_private_repos %} --private-repos{% endif %}

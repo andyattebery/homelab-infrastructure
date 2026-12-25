@@ -1,0 +1,9 @@
+#!/bin/sh
+# Written by Ansible (role restic_maintenance). restic by hand on the repository of {{ restic_maintenance_name }}, as the user its files
+# belong to. What root wrote there, its server couldn't read.
+#   sudo restic-{{ restic_maintenance_name }} snapshots
+set -eu
+RESTIC_PASSWORD=$(cat {{ restic_maintenance_config_dir }}/{{ restic_maintenance_name }}.password)
+RESTIC_REPOSITORY={{ restic_maintenance_repository }}
+export RESTIC_PASSWORD RESTIC_REPOSITORY
+exec setpriv --reuid={{ restic_maintenance_user }} --regid={{ restic_maintenance_user }} --init-groups {{ restic_maintenance_restic_path }} --no-cache "$@"

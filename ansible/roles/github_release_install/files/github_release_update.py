@@ -30,6 +30,7 @@ engine behind Ansible's `regex_search`, so every pattern behaves identically on 
 """
 
 import argparse
+import bz2
 import filecmp
 import hashlib
 import json
@@ -81,7 +82,7 @@ DEFAULTS = {
     "GITHUB_TOKEN": "",
 }
 
-ARCHIVE_TYPES = ("deb", "tarball", "binary")
+ARCHIVE_TYPES = ("deb", "tarball", "binary", "bz2")
 
 
 class Failure(Exception):
@@ -396,6 +397,14 @@ def extract_tarball(archive, dest_dir):
         raise Failure(f"extracting {archive} failed: {exc}") from exc
 
 
+def decompress_bz2(packed, dest):
+    try:
+        with bz2.open(packed) as source, open(dest, "wb") as handle:
+            shutil.copyfileobj(source, handle)
+    except (OSError, EOFError) as exc:
+        raise Failure(f"decompressing {packed} failed: {exc}") from exc
+
+
 def resolve_in_archive(pattern, tag):
     """Substitute ${VERSION} / ${TAG} in BINARY_IN_ARCHIVE.
 
@@ -450,7 +459,12 @@ def install(config, asset, release, workdir, apt_get):
         return place(source, binary_path)
 
     staged = os.path.join(workdir, os.path.basename(binary_path))
-    download(url, staged)
+    if archive_type == "bz2":
+        packed = os.path.join(workdir, asset.get("name") or "asset.bz2")
+        download(url, packed)
+        decompress_bz2(packed, staged)
+    else:
+        download(url, staged)
     return place(staged, binary_path)
 
 

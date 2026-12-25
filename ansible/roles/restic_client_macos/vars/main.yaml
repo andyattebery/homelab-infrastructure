@@ -1,0 +1,5 @@
+---
+# Every backup: the home folder's, then the folders with one of their own. The first one leaves the others out.
+_restic_client_macos_jobs: >-
+  {{ [{'name': restic_client_macos_profile, 'path': '', 'schedule': restic_client_macos_schedule,
+       'healthchecks_ping_url': restic_client_macos_healthchecks_ping_url}] + restic_client_macos_separate }}

@@ -11,7 +11,7 @@ one that can actually fail for the right reason.**
 | --- | --- | --- | --- |
 | Invariant check | `tests/test-*.yml` | nothing (`connection: local`) | facts that must hold repo-wide — inventory, `host_vars`, vault wiring, and rules about the roles' own source |
 | Role fixture test | `roles/<role>/tests/test.yml` | nothing (localhost + tempdir) | a role's decision logic, with its paths pointed at a scratch directory |
-| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Seven subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/` and `traefik-certificates/` |
+| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Eight subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/`, `traefik-certificates/` and `restic-maintenance/` |
 | pytest | `roles/<role>/tests/*.py`; `tests/<subject>/` for Python a playbook ships | nothing (I/O injected) | vendored Python that ships inside a role or from `files/` |
 
 ## Running them
@@ -240,6 +240,9 @@ tests/nvfd/run-all.sh
 tests/service-roles/run.sh setup.yml verify.yml
 # the real playbook-traefik-remove-certificates.yaml against machines with a Docker of their own, the role's Traefik and made-up certificates
 tests/traefik-certificates/run.sh
+# the real role restic_maintenance and playbook-backup-01-forget-restic-backups.yaml on a Debian 13 stand-in, with a year of made-up
+# backups. It installs restic's newest release from GitHub
+tests/restic-maintenance/run.sh
 
 # pytest
 .venv/bin/pytest roles/docker_compose_certbot_asrock_ipmi/tests/ -q
@@ -256,6 +259,8 @@ tests/traefik-certificates/run.sh
 .venv/bin/pytest roles/pcie_aer_cor_mask/tests/ -q
 .venv/bin/pytest roles/textfile_collector_bmc_chassis_status/tests/ -q
 .venv/bin/pytest roles/textfile_collector_pcie_aer/tests/ -q
+.venv/bin/pytest roles/restic_maintenance/tests/ -q
+.venv/bin/pytest roles/textfile_collector_restic/tests/ -q
 # ComfyUI's local-patches startup hook (files/htpc-01/comfyui/local-patches/); needs `git`
 .venv/bin/pytest tests/comfyui_local_patches/ -q
 ```

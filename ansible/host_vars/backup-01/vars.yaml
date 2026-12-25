@@ -6,8 +6,25 @@ nut_client_password: "{{ vault_nut_client_password }}"
 # second system (roles/beszel_agent/README.md).
 beszel_token: "{{ vault_beszel_token }}"
 
-# This machine's check in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+# The Mac's login to restic's REST server (roles/restic_rest_server).
+restic_rest_server_macbook_pro_01_password: "{{ vault_restic_rest_server_macbook_pro_01_password }}"
+
+# The password that encrypts the Mac's backups. The jobs that clear them out and check them need it (roles/restic_maintenance).
+restic_maintenance_macbook_pro_01_password: "{{ vault_restic_maintenance_macbook_pro_01_password }}"
+
+# This machine's checks in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
 healthchecks_checks:
   - name: "syncoid - backup-01/pbs -> offsite-nas/pbs"
     schedule: "0 4 * * *"
     grace_hours: 4
+  # The three jobs that look after the Mac's backups, at the times playbook-backup-01.yaml gives them. The grace counts from a job's start
+  # too, and the cleanup may wait 12 hours for a Mac that fell asleep during a backup.
+  - name: "macbook-pro-01-backup-cleanup"
+    schedule: "30 8 * * 0"
+    grace_hours: 24
+  - name: "macbook-pro-01-backup-test-restore"
+    schedule: "30 10 * * 0"
+    grace_hours: 24
+  - name: "macbook-pro-01-backup-read-data"
+    schedule: "30 9 20 * *"
+    grace_hours: 24

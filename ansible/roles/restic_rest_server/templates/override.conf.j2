@@ -1,0 +1,7 @@
+# Written by Ansible (role restic_rest_server). Debian's unit restarts the server 5 s after a failure, which
+# covers a listen address that isn't there yet; this only orders it after what it needs.
+[Unit]
+{% for unit in restic_rest_server_systemd_requires %}
+Requires={{ unit }}
+After={{ unit }}
+{% endfor %}

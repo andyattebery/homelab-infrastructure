@@ -64,6 +64,9 @@ services:
       - PGID=${PGID}
       - TZ=${TZ}
       - SITE_ROOT=https://healthchecks.${DOMAIN_NAME}
+      # Every name it answers to. Without this Healthchecks takes only SITE_ROOT's, and tsdproxy passes the tailnet
+      # name on as the Host, so pings there would get 400.
+      - ALLOWED_HOSTS=healthchecks.${DOMAIN_NAME},healthchecks.${TAILSCALE_TAILNET}
       - SITE_NAME=Healthchecks
       - DEFAULT_FROM_EMAIL=healthchecks@${DOMAIN_NAME}
       - EMAIL_HOST=${HEALTHCHECKS_EMAIL_HOST}
@@ -83,10 +86,16 @@ services:
       - DEBUG=False
     networks:
       - traefik
+      - tsdproxy
     volumes:
       - ${DOCKER_DATA_DIRECTORY}/healthchecks:/config
     labels:
       - traefik.enable=true
+      # Its own Tailscale device, healthchecks.<tailnet>.ts.net, reachable from the tailnet only. The Mac's backup
+      # pings it there, since macOS takes Local Network access from its signed resticprofile at every new version.
+      - tsdproxy.enable=true
+      - tsdproxy.name=healthchecks
+      - "tsdproxy.port.1=443/https:8000/http"
   influxdb2:
     image: influxdb:2
     container_name: influxdb2
@@ -170,4 +179,7 @@ services:
 networks:
   traefik:
     name: traefik
+    external: true
+  tsdproxy:
+    name: tsdproxy
     external: true

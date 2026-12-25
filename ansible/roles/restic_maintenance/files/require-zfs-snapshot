@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fails unless a ZFS dataset has a snapshot from the last hours. What runs after this deletes, and a snapshot is the way back.
+#   require-zfs-snapshot <dataset> <hours>
+set -eu
+newest=$(zfs list -Hp -d 1 -t snapshot -o creation -s creation "$1" | tail -n 1)
+if [ "$(date +%s)" -gt "$((${newest:-0} + $2 * 3600))" ]; then
+  echo "$1 has no ZFS snapshot from the last $2 hours, so nothing could bring back what gets deleted. Nothing was." >&2
+  exit 1
+fi

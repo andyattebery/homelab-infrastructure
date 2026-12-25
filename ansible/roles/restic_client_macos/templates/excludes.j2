@@ -1,0 +1,4 @@
+# Written by Ansible from the role restic_client_macos. restic's exclude patterns, one a line.
+{% for path in restic_client_macos_excludes %}
+{{ ansible_facts['user_dir'] }}/{{ path }}
+{% endfor %}

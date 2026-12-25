@@ -1,0 +1,53 @@
+# Written by Ansible (role restic_maintenance).
+{% set restic = restic_maintenance_restic_path ~ ' --no-cache' %}
+{% set unit = 'restic-' ~ restic_maintenance_name %}
+[Unit]
+Description={{ job.description }}
+{% if job.name != 'cleanup' %}
+# The cleanup deletes files that this reads, so one that is at work goes first.
+After={{ unit }}-cleanup.service
+{% endif %}
+{% if job.healthchecks_uuid | length > 0 %}
+OnFailure=healthchecks@%N:{{ job.healthchecks_uuid }}:failure.service
+OnSuccess=healthchecks@%N:{{ job.healthchecks_uuid }}:success.service
+Wants=healthchecks@%N:{{ job.healthchecks_uuid }}:start.service
+{% endif %}
+
+[Service]
+Type=oneshot
+User={{ restic_maintenance_user }}
+LoadCredential=password:{{ restic_maintenance_config_dir }}/{{ restic_maintenance_name }}.password
+Environment=RESTIC_PASSWORD_FILE=%d/password
+Environment=RESTIC_REPOSITORY={{ restic_maintenance_repository }}
+NoNewPrivileges=yes
+PrivateTmp=yes
+{% if job.name == 'cleanup' %}
+# The repository is all it can write to.
+ProtectSystem=strict
+ReadWritePaths={{ restic_maintenance_repository }}
+{% if restic_maintenance_zfs_dataset | length > 0 %}
+ExecStartPre={{ restic_maintenance_lib_dir }}/require-zfs-snapshot {{ restic_maintenance_zfs_dataset }} 48
+{% endif %}
+# Waits for a backup that is running, or that fell asleep with its computer and finishes when that wakes. The dry run changes nothing,
+# and needs the same lock as prune. What is still locked after that is left to unlock, which removes only locks that nobody has
+# renewed for 30 minutes.
+ExecStartPre=-{{ restic }} --quiet --retry-lock {{ restic_maintenance_lock_wait }} forget --dry-run --keep-last 1
+ExecStartPre={{ restic }} unlock
+{% for set in restic_maintenance_sets %}
+ExecStart={{ restic }} --retry-lock 1h forget --path "{{ set.path }}"{% for period, count in set.keep.items() %} --keep-{{ period }} {{ count }}{% endfor %}
+
+{% endfor %}
+ExecStart={{ restic }} --retry-lock 1h prune
+# Without a lock, since it only reads: backups go on beside it.
+ExecStart={{ restic }} --no-lock check
+{% elif job.name == 'read-data' %}
+# It can't write anywhere, the repository included. Without a lock, backups and restores go on beside it.
+ProtectSystem=strict
+ExecStart={{ restic }} --no-lock check --read-data
+{% else %}
+# It can't write anywhere but to its own folder, which is in memory, and which systemd deletes at the end.
+ProtectSystem=strict
+RuntimeDirectory={{ unit }}-test-restore
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 {{ restic_maintenance_lib_dir }}/test_restore.py --restic {{ restic_maintenance_restic_path }} --settings {{ restic_maintenance_config_dir }}/{{ restic_maintenance_name }}.json --folder %t/{{ unit }}-test-restore
+{% endif %}

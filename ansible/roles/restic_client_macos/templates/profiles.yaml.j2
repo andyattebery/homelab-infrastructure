@@ -1,0 +1,51 @@
+# Written by Ansible from the role restic_client_macos: change the role, or what its playbook gives it.
+version: "1"
+
+global:
+  restic-binary: "{{ restic_client_macos_restic_path }}"
+  # Keeps the Mac awake during a run. It does nothing on battery or with the lid closed.
+  prevent-sleep: true
+{% for job in _restic_client_macos_jobs %}
+
+{{ job.name }}:
+  repository-file: "{{ restic_client_macos_config_dir }}/repository"
+  password-file: "{{ restic_client_macos_config_dir }}/password"
+  # Removes a lock that a killed restic left behind, once it's an hour old.
+  force-inactive-lock: true
+  # Never a status-file: with one, more than 64 KiB of error output hangs a run for good (resticprofile issue 731).
+  backup:
+    source:
+      - "{{ [ansible_facts['user_dir'], job.path] | select | join('/') }}"
+    exclude-file:
+      - "{{ restic_client_macos_config_dir }}/excludes"
+{% if loop.first and restic_client_macos_separate | length > 0 %}
+      # What has a backup of its own, below.
+      - "{{ restic_client_macos_config_dir }}/excludes-separate"
+{% endif %}
+    # Skips files that are only in iCloud. Reading one would download it.
+    exclude-cloud-files: true
+    # A Mac's own name can change with its network, and restic finds the last backup by name.
+    host: "{{ restic_client_macos_host }}"
+{% if job.schedule | length > 0 %}
+    schedule: "{{ job.schedule }}"
+    # The login's own domain, gui/<uid>, where every login loads the job again.
+    schedule-permission: user_logged_on
+    schedule-log: "{{ restic_client_macos_log_path if loop.first else (restic_client_macos_log_path | splitext)[0] ~ '-' ~ job.name ~ '.log' }}"
+    schedule-lock-wait: "{{ restic_client_macos_lock_wait }}"
+{% endif %}
+{% if job.healthchecks_ping_url | default('') | length > 0 %}
+    send-before:
+      method: HEAD
+      url: "{{ job.healthchecks_ping_url }}/start"
+    send-after:
+      method: HEAD
+      url: "{{ job.healthchecks_ping_url }}"
+    send-after-fail:
+      method: POST
+      url: "{{ job.healthchecks_ping_url }}/fail"
+      body: "${ERROR}\n\n${ERROR_STDERR}"
+      headers:
+        - name: Content-Type
+          value: "text/plain; charset=UTF-8"
+{% endif %}
+{% endfor %}

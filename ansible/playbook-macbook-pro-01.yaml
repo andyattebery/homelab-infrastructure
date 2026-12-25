@@ -1,0 +1,146 @@
+---
+# The Mac itself. Run it on the Mac, never from another machine:
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-macbook-pro-01.yaml
+#
+# After the first run, give the signed resticprofile Full Disk Access by hand (roles/restic_client_macos/README.md).
+- name: Configure macbook-pro-01
+  hosts: macbook-pro-01
+
+  tasks:
+    - name: Configure healthchecks_checks
+      ansible.builtin.import_role:
+        name: healthchecks_checks
+      tags: healthchecks
+
+    - name: Configure restic_client_macos
+      ansible.builtin.import_role:
+        name: restic_client_macos
+      vars:
+        # backup-01 and Healthchecks by their tailnet names. macOS takes Local Network access from the signed resticprofile
+        # at every new version, and tailnet addresses don't need it.
+        restic_client_macos_repository: "rest:http://{{ inventory_hostname }}:{{ restic_rest_server_password }}@backup-01.{{ tailscale_tailnet }}:8000/{{ inventory_hostname }}/"
+        restic_client_macos_healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-backup'] }}"
+        restic_client_macos_schedule: hourly
+        # ~/Library/Containers by itself, once a day. macOS keeps 443 MB of app icons in the attributes of its folders, and
+        # restic stores all of them again in every backup with a change in there (roles/restic_client_macos/README.md).
+        restic_client_macos_separate:
+          - name: containers
+            path: Library/Containers
+            schedule: "12:30"
+            healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-containers'] }}"
+        restic_client_macos_excludes:
+          - Library/Caches
+          - Library/CloudStorage
+          # OrbStack's disk, a file that claims to be 8 TB, and its view of the same data, a network mount.
+          - Library/Group Containers/HUAQ24HBR6.dev.orbstack/data
+          - OrbStack
+          # On nas-01 already, and backed up from there: the photos in Immich, and Syncthing's folders.
+          - Pictures/Photos Library.photoslibrary
+          - Syncthing
+          - "{{ restic_excluded_folder }}"
+          # Left out by choice (2026-12-23): macOS downloads its moving wallpapers again, and the backups of an iPhone or iPad
+          # made on this Mac stay on this Mac only.
+          - Library/Application Support/com.apple.wallpaper/aerials/videos
+          - Library/Application Support/MobileSync/Backup
+          # Unreadable, and one unreadable item fails every run (dry run, 2026-12-23). These belong to root: vim's history after a
+          # sudo vim, Adobe's licences and a flag of its, and a Control Center setting.
+          - .viminfo
+          - Library/NGL
+          - Library/Application Support/Adobe/.adobefeatureflagnotification
+          - Library/Group Containers/group.com.apple.secure-control-center-preferences/Library/Preferences/group.com.apple.secure-control-center-preferences.av.plist
+          # Empty markers of macOS's file syncing that nobody may open, and Xcode's mounted view of connected devices.
+          - Library/Application Support/FileProvider/*/wharf/tombstone
+          - Library/Developer/CoreDevice/DeviceFS
+          # macOS's own files that nobody can open while the screen is locked, so every run on a locked Mac would fail (first
+          # backup, 2026-12-23): Spotlight's index, Maps, a location service and pictures of widgets. Biome and
+          # DuetExpertCenter, in the last group below, have such files too.
+          - Library/Metadata/CoreSpotlight
+          - Library/Containers/com.apple.Maps/Data/Maps
+          - Library/Containers/com.apple.Maps/Data/Library/Maps/ReportAProblem
+          - Library/Daemon Containers/*/Data/com.apple.milod
+          - Library/Containers/*/Data/SystemData/com.apple.chrono
+          # Left out by choice (2026-12-23): all of it comes back by itself or can be made again, and settings and own files
+          # are in other folders, which stay. The reasons are in research/mac-backup/design.md.
+          # Outside Library: a map project's output, which its scripts make again in about 2 hours, LM Studio's models and
+          # engines, and what developer tools downloaded.
+          - Projects/meshtastic-maps/work
+          - .lmstudio/models
+          - .lmstudio/extensions/backends
+          - .cache
+          - .npm
+          - .nuget/packages
+          - go/pkg
+          # Programs and downloads that apps fetch again. webdeploy is Fusion itself; designs that aren't uploaded yet are
+          # in "Autodesk Fusion 360". Claude's sessiondata.img, the disk with its tasks' files, stays.
+          - Library/Application Support/Adobe/CameraRaw/ModelZoo
+          - Library/Application Support/Autodesk/webdeploy
+          - Library/Application Support/BambuStudio/plugins
+          - Library/Application Support/Claude/claude-code
+          - Library/Application Support/Claude/claude-code-fixed
+          - Library/Application Support/Claude/claude-code-vm
+          - Library/Application Support/Claude/vm_bundles/claudevm.bundle/initrd*
+          - Library/Application Support/Claude/vm_bundles/claudevm.bundle/rootfs.img*
+          - Library/Application Support/Claude/vm_bundles/claudevm.bundle/vmlinuz*
+          - Library/Application Support/Code/CachedExtensionVSIXs
+          - Library/Application Support/Code/User/globalStorage/ms-dotnettools.vscode-dotnet-runtime
+          - Library/Application Support/OrcaSlicer/ota
+          - Library/Application Support/OrcaSlicer/plugins
+          - Library/Application Support/RetroArch/assets
+          - Library/Application Support/RetroArch/database
+          - Library/Application Support/Signal/update-cache
+          - Library/Application Support/Sikarugir/Template
+          - Library/Application Support/Steam/Steam.AppBundle
+          - Library/Application Support/com.apple.mobileAssetDesktop
+          - Library/Application Support/discord/app-[0-9]*
+          - Library/Application Support/discord/download
+          - Library/Containers/com.microsoft.teams2/Data/Library/Application Support/*
+          - Library/Developer/Xcode/iOS DeviceSupport
+          - Library/Group Containers/243LU875E5.groups.com.apple.podcasts/Library/Cache
+          # Caches, temporary files and logs. A trailing /* keeps the empty folder: macOS makes it for every sandboxed app.
+          - Library/Application Support/BambuStudio/log
+          - Library/Application Support/Claude/Cache.noindex
+          - Library/Application Support/Claude/Partitions/*/Cache.noindex
+          - Library/Application Support/Claude/Partitions/*/Code Cache.noindex
+          - Library/Application Support/Claude/Shared Dictionary
+          - Library/Application Support/Code/Cache
+          - Library/Application Support/Code/CachedData
+          - Library/Application Support/Code/WebStorage/*/CacheStorage
+          - Library/Application Support/Code/logs
+          - Library/Application Support/Slack/Cache
+          - Library/Application Support/Slack/Code Cache
+          - Library/Application Support/Slack/Service Worker/CacheStorage
+          - Library/Application Support/Slack/logs
+          - Library/Application Support/com.adobe.dunamis
+          - Library/Application Support/discord/Cache
+          - Library/Application Support/discord/logs
+          - Library/Containers/*/Data/Library/Caches/*
+          - Library/Containers/*/Data/Library/Logs/*
+          - Library/Containers/*/Data/tmp/*
+          - Library/Group Containers/*/Library/Caches/*
+          - Library/Group Containers/*/Library/Logs/*
+          - Library/Logs
+          - Library/Messages/Caches
+          - Library/Safari/Favicon Cache
+          - Library/Safari/Metadata Cache
+          - Library/Safari/Touch Icons Cache
+          - Library/WebKit/com.adobe.Photoshop/WebsiteDataStore/*/NetworkCache
+          # Databases that are rewritten all the time and rebuilt from elsewhere: iStat's graphs, Syncthing's index, and
+          # Reeder's articles, which FreshRSS has. Never restore an old Syncthing index: Syncthing could then delete files.
+          - Library/Application Support/Syncthing/index-v2
+          - Library/Application Support/iStat Menus 7/history
+          - Library/Containers/com.reederapp.5.macOS/Data/Library/Application Support/*
+          # What macOS works out from other data. It marks Biome, PersonalizationPortrait, Suggestions, Trial and the photo
+          # library as not to be backed up. Daemon Containers can't go whole: Siri's chats are in there.
+          - Library/Biome
+          - Library/Daemon Containers/*/Data/CompiledModels
+          - Library/Daemon Containers/*/Data/Library/Caches/*
+          - Library/Daemon Containers/*/Data/Library/HybridSearch
+          - Library/DuetExpertCenter
+          - Library/Group Containers/group.com.apple.SiriTTS/BNNSModels
+          - Library/IntelligencePlatform
+          - Library/PersonalizationPortrait
+          - Library/Photos/Libraries/Syndication.photoslibrary
+          - Library/Suggestions
+          - Library/Trial

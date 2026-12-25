@@ -1,0 +1,37 @@
+---
+# The signed copy of resticprofile that the backup's launchd job starts. macOS ties its Full Disk Access to
+# this path and its signature, so only the signing script writes here.
+restic_client_macos_resticprofile_path: "{{ ansible_facts['user_dir'] }}/.local/libexec/restic-backup/resticprofile"
+# What the copy is made from: Homebrew's link, which stays where it is across upgrades.
+restic_client_macos_homebrew_resticprofile_path: /opt/homebrew/bin/resticprofile
+# The signing script, which topgrade runs after every upgrade.
+restic_client_macos_sign_script_path: "{{ ansible_facts['user_dir'] }}/.local/libexec/restic-backup/sign-resticprofile"
+# The identifier the copy is signed under, and the certificate in the login keychain that signs it. macOS's
+# requirement for the copy is these two: change either and the access has to be granted again.
+restic_client_macos_identifier: local.backup.resticprofile
+restic_client_macos_signing_identity: Mac backup signing
+# How long a certificate the role makes lasts. Used only where none exists yet.
+restic_client_macos_signing_certificate_days: 3650
+# Where topgrade 18.0.0 reads extra config files when XDG_CONFIG_HOME is unset.
+restic_client_macos_topgrade_dropin_dir: "{{ ansible_facts['user_dir'] }}/.config/topgrade.d"
+# Homebrew's restic, by its full path: the PATH of a launchd job has no Homebrew.
+restic_client_macos_restic_path: /opt/homebrew/bin/restic
+# The folder for resticprofile's settings, the two password files and the list of what's left out. resticprofile looks
+# here by itself, so its commands need no --config.
+restic_client_macos_config_dir: "{{ ansible_facts['user_dir'] }}/.config/resticprofile"
+# The profile's name. The launchd job carries it too: local.resticprofile.<profile>.backup.
+restic_client_macos_profile: home
+# The name the backups are stored under. restic finds the last backup, and cleans up old ones, by this name.
+restic_client_macos_host: "{{ inventory_hostname }}"
+# Paths in the home folder that are left out, each with everything below it.
+restic_client_macos_excludes: []
+# When the backup runs, such as hourly. Empty, the role writes the settings and makes no job.
+restic_client_macos_schedule: ""
+# How long a run waits while something else has the repository locked, before it fails.
+restic_client_macos_lock_wait: 6h
+restic_client_macos_log_path: "{{ ansible_facts['user_dir'] }}/Library/Logs/restic-backup.log"
+# A Healthchecks ping URL, for the start and the end of every run. Empty, nothing is pinged.
+restic_client_macos_healthchecks_ping_url: ""
+# Folders with a backup of their own, on a schedule of their own. The main backup leaves them out. Each has a name, a path
+# in the home folder, a schedule, and a healthchecks_ping_url if it has a check.
+restic_client_macos_separate: []

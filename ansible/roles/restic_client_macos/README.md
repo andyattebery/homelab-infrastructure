@@ -1,0 +1,214 @@
+# restic_client_macos
+
+The Mac's side of the restic backup: Homebrew's restic and resticprofile, a copy of resticprofile signed with a
+certificate of the owner's, which holds the backup's Full Disk Access, and the launchd jobs that run it. topgrade signs
+each new version. Design: `research/mac-backup/design.md`.
+
+## Status: Production
+
+Backs up the Mac's home folder every hour, and `~/Library/Containers` by itself once a day.
+
+## The certificate
+
+A self-signed code-signing certificate in the login keychain, named as `restic_client_macos_signing_identity`
+says. Where none has that name, the role makes one with `files/create-signing-certificate.sh`: openssl makes
+the key and certificate, and `security import` puts them in the keychain. The key exists as a file only until
+then, and is never printed. The script then signs a copy of a system program to prove the certificate works.
+At that first signing macOS may ask whether codesign can use the key: type your login password and choose
+Always Allow, or every signing asks again. A new certificate means granting the access again.
+
+## Inputs
+
+Required:
+- `restic_client_macos_repository`. The repository's address with its login, such as
+  `rest:http://<user>:<password>@<host>:8000/<user>/`. The repository has to exist: the role never makes one. If it's
+  wrong, every run fails.
+- `restic_client_macos_password`. The password that encrypts the backups. Without it nobody can read them.
+
+Optional:
+- `restic_client_macos_resticprofile_path`, default
+  `{{ ansible_facts['user_dir'] }}/.local/libexec/restic-backup/resticprofile`. The signed copy, which the
+  backup's launchd job starts. Its access is tied to this path: a different one means granting it again.
+- `restic_client_macos_homebrew_resticprofile_path`, default `/opt/homebrew/bin/resticprofile`. What the copy is
+  made from. If it's wrong, every signing fails, loudly, and the copy stays as it was.
+- `restic_client_macos_sign_script_path`, default
+  `{{ ansible_facts['user_dir'] }}/.local/libexec/restic-backup/sign-resticprofile`. The script topgrade runs.
+- `restic_client_macos_identifier`, default `local.backup.resticprofile`. Changing it means granting the access
+  again.
+- `restic_client_macos_signing_identity`, default `Mac backup signing`. If no certificate has this name, the
+  role makes one. A different certificate means granting the access again.
+- `restic_client_macos_signing_certificate_days`, default `3650`. Used only when the role makes the
+  certificate. Once it has expired, codesign can't sign a new version with it [I].
+- `restic_client_macos_topgrade_dropin_dir`, default `{{ ansible_facts['user_dir'] }}/.config/topgrade.d`, where
+  topgrade 18.0.0 looks when `XDG_CONFIG_HOME` is unset. If it's wrong, topgrade never signs a new version and
+  the copy stays on the old one.
+- `restic_client_macos_restic_path`, default `/opt/homebrew/bin/restic`. If it's wrong, every run fails: a launchd job
+  has no Homebrew in its PATH to find another.
+- `restic_client_macos_config_dir`, default `{{ ansible_facts['user_dir'] }}/.config/resticprofile`. Outside the folders
+  resticprofile searches, its commands need `--config`.
+- `restic_client_macos_profile`, default `home`. The profile's name, also in the job's. A new name makes a second job, so
+  take the old one away first (below).
+- `restic_client_macos_host`, default `{{ inventory_hostname }}`. The name the backups are stored under. After a change
+  restic sees no earlier backup: the next run reads every file again, and a cleanup counts the old backups apart.
+- `restic_client_macos_excludes`, default `[]`, so everything is backed up. Paths in the home folder that are left out,
+  each with everything below it. They are restic patterns: `*`, `?` and `[` are wildcards, and `$` is written `$$`.
+- `restic_client_macos_separate`, default `[]`. Folders with a backup of their own, on a schedule of their own (below). The
+  main backup leaves them out, so a folder whose own job never runs has no backup. Each entry has:
+  - `name`, in small letters, digits and hyphens. The profile's name, also in the job's. A new name makes another job, so
+    take the old one away first (below).
+  - `path`, in the home folder.
+  - `schedule`, in resticprofile's form. `"12:30"` is every day at that time.
+  - `healthchecks_ping_url`, if it has a check. Without one, nobody hears that a run failed.
+- `restic_client_macos_schedule`, default `""`. When the backup runs, in resticprofile's form, such as `hourly`. Empty,
+  the role makes no job, and leaves one that's there alone.
+- `restic_client_macos_lock_wait`, default `6h`. How long a run waits for a repository that `forget`, `prune` or `check`
+  has locked, before it fails.
+- `restic_client_macos_log_path`, default `{{ ansible_facts['user_dir'] }}/Library/Logs/restic-backup.log`. Every run is
+  added to it, and nothing shortens it. A folder with a backup of its own has its own log beside it, such as
+  `restic-backup-containers.log`.
+- `restic_client_macos_healthchecks_ping_url`, default `""`. Pinged at the start and the end of every run, with the errors
+  when it failed. Empty, nobody hears that a run failed.
+
+## Example
+
+From `playbook-macbook-pro-01.yaml`:
+
+```yaml
+- name: Configure restic_client_macos
+  ansible.builtin.import_role:
+    name: restic_client_macos
+  vars:
+    restic_client_macos_repository: "rest:http://{{ inventory_hostname }}:{{ restic_rest_server_password }}@backup-01.{{ tailscale_tailnet }}:8000/{{ inventory_hostname }}/"
+    restic_client_macos_healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-backup'] }}"
+    restic_client_macos_schedule: hourly
+    restic_client_macos_excludes:
+      - Library/Caches
+      - Library/CloudStorage
+      # OrbStack's disk, a file that claims to be 8 TB, and its view of the same data, a network mount.
+      - Library/Group Containers/HUAQ24HBR6.dev.orbstack/data
+      - OrbStack
+    restic_client_macos_separate:
+      - name: containers
+        path: Library/Containers
+        schedule: "12:30"
+        healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-containers'] }}"
+```
+
+## The jobs
+
+resticprofile makes them: `local.resticprofile.home.backup`, and one for each folder with a backup of its own, such as
+`local.resticprofile.containers.backup`. They are launchd agents in `~/Library/LaunchAgents`, loaded into the login's own
+domain, `gui/<uid>`. launchd starts a run that was missed during sleep at the next wake. Two can run at once. A job starts
+the program that scheduled it, so the role has the signed copy do that.
+
+Scheduling always makes a new job, which stops a run in progress. The role does it only when `profiles.yaml` changed, for
+every job, or when launchd doesn't know one. A stopped run is no loss: the next one uses what was already stored.
+
+Start a run now with `launchctl kickstart "gui/$(id -u)/local.resticprofile.home.backup"`. During a run,
+`kill -INFO $(pgrep -x restic)` adds a line with the progress to the log.
+
+Stop a job for a while, on a phone's hotspot say, and load it again:
+
+```bash
+launchctl bootout "gui/$(id -u)/local.resticprofile.home.backup"
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.resticprofile.home.backup.agent.plist
+```
+
+Take a job away with `resticprofile --name home unschedule`, before its name goes from the settings.
+
+## A folder with a backup of its own
+
+restic keeps the extended attributes of files and folders in the listing of the folder they're in, and stores a changed
+listing again as a whole. macOS puts every sandboxed app's icon into an attribute of its folder in `~/Library/Containers`.
+On one Mac that was 443 MB for 336 apps, so every backup with a change in there stored 0.53 GB more, on the server and in
+restic's cache on the Mac (`research/mac-backup/churn.md`). restic 0.20.0 can't leave attributes out
+([#3643](https://github.com/restic/restic/issues/3643)). By itself and once a day, that folder costs this once a day.
+
+Look for such a folder when small changes make big backups: `restic cat tree latest:<folder> | wc -c` prints the size of a
+folder's listing.
+
+The two are separate backups in one repository, so `forget` keeps its number of each, and a whole home folder comes back by
+restoring both.
+
+## The settings
+
+`~/.config/resticprofile` is one of the folders resticprofile searches, so `resticprofile home.snapshots` and
+`resticprofile home.find <name>` work in any terminal. With a `*` in the name, run it from `/`: resticprofile lets the shell
+fill it in from the folder you're in. All the steps for getting files back are in `research/mac-backup/design.md`.
+
+In `~/.config/resticprofile`, readable only by you:
+- `profiles.yaml`, the settings;
+- `excludes`, what's left out of every backup;
+- `excludes-separate`, the folders with a backup of their own, which the main one leaves out;
+- `repository`, the address with the login, and `password`.
+
+The login is in a file because resticprofile copies every `RESTIC_` variable of a profile into the launchd job, where
+`launchctl print` shows it.
+
+## When a run fails
+
+A file that can't be read makes the run fail, though everything else is stored, and so does every run after it. The error is
+in the log, and Healthchecks gets it with the ping. With Full Disk Access, macOS's privacy checks blocked nothing (dry run
+of the whole home folder, macOS 27.2).
+
+| The error | What it is | What to do |
+|---|---|---|
+| `operation not permitted` for a few of macOS's own files in `~/Library` | macOS seals some files while the screen is locked, whatever a program's access, and makes new ones at any time | add the file or its folder to `restic_client_macos_excludes` |
+| `operation not permitted` with the screen unlocked too | the signed copy has lost its Full Disk Access [I] | grant it again, as below |
+| `permission denied` | the file belongs to root, such as `.viminfo` after a `sudo vim` | take ownership of it, or leave it out |
+| another one | for example a mounted view of something else | leave it out |
+
+Don't give the profile a `status-file`: with one, more than 64 KiB of error output hangs a run for good (resticprofile
+issue 731, open in 0.35.0).
+
+## Full Disk Access belongs to the signed copy
+
+macOS checks the access of the program a launchd job starts, and the programs it starts inherit it, so restic
+needs none of its own. macOS knows the copy by its path, its identifier and its certificate, so a new version
+signed the same way keeps the access (tested on macOS 27.2).
+
+After the first run, grant it in System Settings, Privacy & Security, Full Disk Access: click +, press
+Cmd-Shift-G, enter the copy's path, and confirm. `tccutil` can't take it away from a program outside an app:
+remove it in System Settings.
+
+Never put an unsigned resticprofile at the copy's path, even once: macOS then switches its access off, for
+signed copies too, until someone switches it on again in System Settings. `sign-resticprofile` signs a new
+version beside the copy, checks its signature against the certificate, and only then moves it into place. If
+any step fails, the old copy stays.
+
+## topgrade signs each new version
+
+The role writes `topgrade.d/restic-backup.toml`, a `[post_commands]` entry that runs `sign-resticprofile` after
+every topgrade run. The script does nothing when Homebrew's resticprofile hasn't changed. If it fails, topgrade
+ends "with errors". What topgrade 18.0.0 does with the file:
+- It reads every file in `topgrade.d`, so the role keeps no backup copy there.
+- A file there that doesn't parse makes topgrade drop its whole configuration, the dotfiles' included, and run
+  on its defaults. The role checks the file parses before writing it.
+- A linked `topgrade.d` belongs to something else, such as a dotfiles checkout, so the role stops rather than
+  write into it.
+
+An upgrade by `brew upgrade` alone leaves the copy on the old version until the next topgrade run. The backup
+keeps working meanwhile.
+
+## Local Network
+
+macOS takes a program's Local Network permission away whenever it changes, signed or not (signing test, macOS
+27.2). So the backup reaches everything by tailnet name, which never needs the permission.
+
+## It runs where Ansible runs
+
+`ansible_connection=local` means the machine running Ansible. The first task stops the play anywhere but macOS,
+for example on claude-01.
+
+## Upgrades
+
+`state: present` installs restic and resticprofile and never upgrades them. topgrade does that, then signs.
+
+## What could take the access away
+
+- Anything running as you could change resticprofile's settings to run its own commands, and get the access
+  that way [I].
+- Apple could refuse Full Disk Access to programs signed with a homemade certificate, or to programs outside an
+  app. The backup would then fail loudly. After the Mac's update to 27.3 the access is removed and granted again
+  to find out. If that fails, a Mac app built as an Xcode project replaces this
+  (`research/mac-backup/mac-file-access.md`).

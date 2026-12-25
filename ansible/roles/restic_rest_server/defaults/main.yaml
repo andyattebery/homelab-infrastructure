@@ -1,0 +1,16 @@
+---
+# The ZFS dataset restic's REST server keeps its data in, and where it's mounted. Without a dataset, a
+# plain folder.
+restic_rest_server_zfs_dataset: ""
+restic_rest_server_data_dir: /srv/restic
+restic_rest_server_zfs_properties: {}
+# Where the server listens. ":8000" is every address on port 8000.
+restic_rest_server_listen: ":8000"
+# Clients can add backups, but never delete or change them.
+restic_rest_server_append_only: true
+# Each user reaches only the repository named after it.
+restic_rest_server_private_repos: true
+# Users, as a list of {name, password}.
+restic_rest_server_users: []
+# systemd units the server needs first, such as the network interface it listens on.
+restic_rest_server_systemd_requires: []

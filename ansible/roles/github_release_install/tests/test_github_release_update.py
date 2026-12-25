@@ -17,6 +17,7 @@ These cases exist because this script is a SECOND implementation of the role's d
 They pin the behaviours the two must agree on; they cannot stop the two from drifting.
 """
 
+import bz2
 import importlib.util
 import io
 import json
@@ -442,7 +443,7 @@ def test_installed_binary_is_executable(tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------------------------
-# C19-C20  the other two archive types
+# C19-C20  the other archive types
 # ---------------------------------------------------------------------------------------------
 
 
@@ -459,6 +460,35 @@ def test_binary_archive_type_downloads_straight_to_destination(tmp_path, capsys)
     code, out = run(["--env-file", str(env), "--api-base", api], capsys)
     assert code == 0, out
     assert (tmp_path / "bin" / "tool").read_bytes() == b"RAW BINARY"
+
+
+def bz2_env(tmp_path, packed):
+    """A release with one bz2 asset, and the env file of an install that is behind it."""
+    install_fake_binary(tmp_path, "1.0.0")
+    asset = tmp_path / "tool_1.1.0_linux_amd64.bz2"
+    asset.write_bytes(packed)
+    release = release_with_asset("v1.1.0", asset.name, f"file://{asset}")
+    env = write_env(tmp_path, ARCHIVE_TYPE="bz2", BINARY_IN_ARCHIVE="", ASSET_PATTERN="_linux_amd64.bz2",
+                    VERSION_COMMAND=str(tmp_path / "bin" / "tool"))
+    return ["--env-file", str(env), "--api-base", api_tree(tmp_path, "acme/tool", release)]
+
+
+def test_bz2_archive_type_is_decompressed(tmp_path, capsys):
+    code, out = run(bz2_env(tmp_path, bz2.compress(b"THE PROGRAM")), capsys)
+    assert code == 0, out
+    assert out.startswith("CHANGED")
+    assert (tmp_path / "bin" / "tool").read_bytes() == b"THE PROGRAM"
+    assert (tmp_path / "bin" / "tool").stat().st_mode & stat.S_IXUSR
+
+
+@pytest.mark.parametrize("packed", [b"not bz2 at all", bz2.compress(b"THE PROGRAM" * 1000)[:-20]])
+def test_damaged_bz2_keeps_the_installed_binary(tmp_path, capsys, packed):
+    argv = bz2_env(tmp_path, packed)
+    before = (tmp_path / "bin" / "tool").read_bytes()
+    code, out = run(argv, capsys)
+    assert code == 1
+    assert "decompressing" in out
+    assert (tmp_path / "bin" / "tool").read_bytes() == before
 
 
 def test_deb_archive_type_shells_out_to_apt_get(tmp_path, capsys):

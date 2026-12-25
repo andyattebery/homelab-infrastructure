@@ -1,0 +1,177 @@
+---
+- name: Check that this is a Mac
+  ansible.builtin.assert:
+    that: ansible_facts['system'] == 'Darwin'
+    fail_msg: "restic_client_macos runs only on macOS. ansible_connection=local runs on whichever machine runs Ansible."
+
+- name: Check the required inputs
+  ansible.builtin.assert:
+    that:
+      - restic_client_macos_repository | default('') | length > 0
+      - restic_client_macos_password | default('') | length > 0
+    fail_msg: "restic_client_macos needs restic_client_macos_repository and restic_client_macos_password (README, Inputs)."
+    quiet: true
+
+- name: Check the folders with a backup of their own
+  ansible.builtin.assert:
+    that:
+      - item.name | default('') is regex('^[a-z0-9-]+$')
+      - item.name | default('') != restic_client_macos_profile
+      - item.path | default('') | length > 0
+      - item.schedule | default('') | length > 0
+    fail_msg: "Each entry of restic_client_macos_separate needs a name of its own, a path and a schedule (README, Inputs)."
+    quiet: true
+  loop: "{{ restic_client_macos_separate }}"
+  loop_control:
+    label: "{{ item.name | default('no name') }}"
+
+- name: Check that Apple's command line tools are installed
+  # Homebrew needs them.
+  ansible.builtin.command: xcode-select -p
+  changed_when: false
+
+- name: Look for the signing certificate
+  ansible.builtin.command:
+    argv: [security, find-certificate, -c, "{{ restic_client_macos_signing_identity }}"]
+  register: restic_client_macos_certificate
+  changed_when: false
+  failed_when: false
+
+- name: Create the signing certificate
+  # Only where none exists. A new certificate means granting the access again.
+  when: restic_client_macos_certificate.rc != 0
+  ansible.builtin.command:
+    argv:
+      - bash
+      - "{{ role_path }}/files/create-signing-certificate.sh"
+      - "{{ restic_client_macos_signing_identity }}"
+      - "{{ restic_client_macos_signing_certificate_days }}"
+  changed_when: true
+
+- name: Install restic and resticprofile
+  # present, not latest: topgrade upgrades them.
+  community.general.homebrew:
+    name:
+      - restic
+      - resticprofile
+    state: present
+
+- name: Create the folder for the signed copy
+  ansible.builtin.file:
+    path: "{{ restic_client_macos_resticprofile_path | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Write the signing script
+  ansible.builtin.template:
+    src: sign-resticprofile.j2
+    dest: "{{ restic_client_macos_sign_script_path }}"
+    mode: "0755"
+
+- name: Sign the current resticprofile
+  # The script does nothing when this version is signed already.
+  ansible.builtin.command: "{{ restic_client_macos_sign_script_path }}"
+  register: restic_client_macos_sign
+  changed_when: restic_client_macos_sign.stdout.startswith('signed:')
+
+- name: Look at topgrade.d
+  ansible.builtin.stat:
+    path: "{{ restic_client_macos_topgrade_dropin_dir }}"
+  register: restic_client_macos_topgrade_dropin
+
+- name: Refuse a linked topgrade.d
+  # A linked topgrade.d belongs to something else, such as a dotfiles checkout.
+  ansible.builtin.assert:
+    that: not (restic_client_macos_topgrade_dropin.stat.islnk | default(false))
+    fail_msg: "{{ restic_client_macos_topgrade_dropin_dir }} is a link. Add the signing command where it points, by hand."
+
+- name: Create topgrade.d
+  ansible.builtin.file:
+    path: "{{ restic_client_macos_topgrade_dropin_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Have topgrade sign each new resticprofile
+  # topgrade 18.0.0 reads every file in topgrade.d, and one that doesn't parse makes it drop its whole
+  # configuration. So the file is checked before it is written, and no backup copy is kept here.
+  ansible.builtin.template:
+    src: topgrade.toml.j2
+    dest: "{{ restic_client_macos_topgrade_dropin_dir }}/restic-backup.toml"
+    mode: "0644"
+    validate: "{{ ansible_playbook_python }} -c \"import sys, tomllib; tomllib.load(open(sys.argv[1], 'rb'))\" %s"
+
+- name: Create the folder for the backup's settings
+  ansible.builtin.file:
+    path: "{{ restic_client_macos_config_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Write the repository's address and login
+  # In a file: resticprofile copies every RESTIC_ variable of a profile into the launchd job, where `launchctl print`
+  # shows it, and an address on restic's command line shows in ps.
+  ansible.builtin.copy:
+    content: "{{ restic_client_macos_repository }}\n"
+    dest: "{{ restic_client_macos_config_dir }}/repository"
+    mode: "0600"
+  no_log: true
+
+- name: Write the repository's password
+  ansible.builtin.copy:
+    content: "{{ restic_client_macos_password }}\n"
+    dest: "{{ restic_client_macos_config_dir }}/password"
+    mode: "0600"
+  no_log: true
+
+- name: Write the list of what's left out
+  # A file of its own, so that a change here doesn't make a new job.
+  ansible.builtin.template:
+    src: excludes.j2
+    dest: "{{ restic_client_macos_config_dir }}/excludes"
+    mode: "0600"
+
+- name: Write the list of folders with a backup of their own
+  when: restic_client_macos_separate | length > 0
+  ansible.builtin.template:
+    src: excludes-separate.j2
+    dest: "{{ restic_client_macos_config_dir }}/excludes-separate"
+    mode: "0600"
+
+- name: Look for the backups' jobs
+  # launchctl exits with 113 for a job it doesn't know. Apple says not to rely on anything it prints, so only that counts.
+  ansible.builtin.command:
+    argv:
+      - launchctl
+      - print
+      - "gui/{{ ansible_facts['user_uid'] }}/local.resticprofile.{{ item }}.backup"
+  loop: "{{ _restic_client_macos_jobs | selectattr('schedule') | map(attribute='name') }}"
+  register: restic_client_macos_job
+  changed_when: false
+  failed_when: restic_client_macos_job.rc not in [0, 113]
+
+- name: Write resticprofile's settings
+  ansible.builtin.template:
+    src: profiles.yaml.j2
+    dest: "{{ restic_client_macos_config_dir }}/profiles.yaml"
+    mode: "0600"
+  register: restic_client_macos_settings
+
+- name: Have launchd run the backups
+  # resticprofile always makes a new job, which stops a run in progress. So only when the settings changed or launchd
+  # doesn't know the job. The job starts whatever program runs this, so it has to be the signed copy.
+  when: restic_client_macos_settings is changed or item.rc != 0
+  ansible.builtin.command:
+    argv:
+      - "{{ restic_client_macos_resticprofile_path }}"
+      - --config
+      - "{{ restic_client_macos_config_dir }}/profiles.yaml"
+      - --name
+      - "{{ item.item }}"
+      - schedule
+    chdir: "{{ restic_client_macos_config_dir }}"
+  loop: "{{ restic_client_macos_job.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  environment:
+    # The job keeps this PATH, instead of that of whoever ran the playbook.
+    PATH: /usr/bin:/bin:/usr/sbin:/sbin
+  changed_when: true

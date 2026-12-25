@@ -4,13 +4,13 @@
     that:
       - github_release_install_repo | default('') | length > 0
       - github_release_install_asset_patterns | default({}) | length > 0
-      - github_release_install_archive_type in ['deb', 'tarball', 'binary']
+      - github_release_install_archive_type in ['deb', 'tarball', 'binary', 'bz2']
       - github_release_install_binary_path | default('') | length > 0
       - github_release_install_archive_type != 'tarball'
         or (github_release_install_binary_in_archive | default('') | length > 0)
     fail_msg: >-
       github_release_install requires _repo, _asset_patterns,
-      _archive_type (deb|tarball|binary), and _binary_path. tarball
+      _archive_type (deb|tarball|binary|bz2), and _binary_path. tarball
       archive_type additionally requires _binary_in_archive.
 
 - name: Assert this architecture is supported by the caller's pattern dict
@@ -200,6 +200,23 @@
         dest: "{{ github_release_install_binary_path }}"
         mode: "0755"
         owner: root
+
+    # A program compressed by itself, not in an archive. unarchive refuses such a file.
+    - name: Install (bz2)
+      when: github_release_install_archive_type == 'bz2'
+      block:
+        - name: Download the compressed binary
+          ansible.builtin.get_url:
+            url: "{{ github_release_install_asset_url }}"
+            dest: "{{ github_release_install_tempdir.path }}/{{ github_release_install_asset_name }}"
+            mode: "0644"
+        - name: Decompress it to {{ github_release_install_binary_path }}
+          community.general.decompress:
+            src: "{{ github_release_install_tempdir.path }}/{{ github_release_install_asset_name }}"
+            dest: "{{ github_release_install_binary_path }}"
+            format: bz2
+            mode: "0755"
+            owner: root
 
     # Last install step on purpose. A failed download or extract aborts the block
     # before this runs, leaving the previous stamp (or none) in place, so the next

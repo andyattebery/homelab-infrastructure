@@ -1,0 +1,20 @@
+# Ansible runs on this Mac itself: use the Python running Ansible (the repo's venv), not one found by
+# interpreter discovery.
+ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+# The Mac's backup (roles/restic_client_macos), from 1Password's Home Lab > "Restic - macbook-pro-01" (vault.yaml.tpl). The
+# first password encrypts the backups: without it nobody can read them. The second is the Mac's login to restic's REST
+# server on backup-01.
+restic_client_macos_password: "{{ vault_restic_client_macos_password }}"
+restic_rest_server_password: "{{ vault_restic_rest_server_password }}"
+# A personal folder the backup leaves out. This repo is public, so its name is in the vault.
+restic_excluded_folder: "{{ vault_restic_excluded_folder }}"
+
+# This machine's checks in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+healthchecks_checks:
+  - name: "macbook-pro-01-backup"
+    schedule: "0 * * * *"
+    grace_hours: 48
+  - name: "macbook-pro-01-containers"
+    schedule: "30 12 * * *"
+    grace_hours: 48

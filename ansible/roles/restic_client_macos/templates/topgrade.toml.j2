@@ -1,0 +1,4 @@
+# Written by Ansible from the role restic_client_macos. topgrade runs this after every upgrade, to sign the
+# new resticprofile for the backup.
+[post_commands]
+"Sign resticprofile for the backup" = "{{ restic_client_macos_sign_script_path }}"

@@ -1,0 +1,129 @@
+---
+- name: Check the required inputs
+  ansible.builtin.assert:
+    that:
+      - restic_maintenance_name | default('') is match('^[a-z0-9-]+$')
+      # /usr/bin/restic-rest-server and its service have that name.
+      - restic_maintenance_name | default('') != 'rest-server'
+      - restic_maintenance_repository | default('') is match('^/[A-Za-z0-9/._-]+$')
+      - restic_maintenance_password | default('') | length > 0
+      - restic_maintenance_sets | default([]) | length > 0
+    fail_msg: >-
+      restic_maintenance needs restic_maintenance_name, restic_maintenance_repository, restic_maintenance_password and
+      restic_maintenance_sets (README, Inputs).
+    quiet: true
+
+- name: Check each set of backups
+  vars:
+    periods: [last, hourly, daily, weekly, monthly, yearly]
+    # Neither systemd nor restic may read anything into them.
+    plain: '^[^"%$*?\[\]\\]+$'
+  ansible.builtin.assert:
+    that:
+      - item.path | default('') is match('^/')
+      - item.path | default('') is match(plain)
+      - item.keep | default({}) | length > 0
+      - item.keep | default({}) | list | difference(periods) | length == 0
+      - item.test_databases | default([]) | length > 0
+      - item.test_databases | default([]) | reject('match', plain) | list | length == 0
+    fail_msg: "Each entry of restic_maintenance_sets needs a path, what to keep, and test_databases (README, Inputs)."
+    quiet: true
+  loop: "{{ restic_maintenance_sets }}"
+  loop_control:
+    label: "{{ item.path | default('no path') }}"
+
+- name: Install restic
+  ansible.builtin.include_role:
+    name: github_release_install
+  vars:
+    github_release_install_repo: restic/restic
+    github_release_install_asset_patterns:
+      x86_64: "_linux_amd64.bz2"
+      aarch64: "_linux_arm64.bz2"
+    github_release_install_archive_type: bz2
+    github_release_install_binary_path: "{{ restic_maintenance_restic_path }}"
+    # restic has no --version, and a command that fails would install it again on every run.
+    github_release_install_version_command: "{{ restic_maintenance_restic_path }} version"
+
+- name: Create the folders for the settings and the scripts
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ restic_maintenance_config_dir }}"
+    - "{{ restic_maintenance_lib_dir }}"
+
+- name: Write the repository's password
+  # Root only. systemd gives each job a copy while it runs.
+  ansible.builtin.copy:
+    content: "{{ restic_maintenance_password }}\n"
+    dest: "{{ restic_maintenance_config_dir }}/{{ restic_maintenance_name }}.password"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write the test restore's settings
+  ansible.builtin.copy:
+    content: "{{ {'sets': restic_maintenance_sets} | to_nice_json }}\n"
+    dest: "{{ restic_maintenance_config_dir }}/{{ restic_maintenance_name }}.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Copy the scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ restic_maintenance_lib_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - require-zfs-snapshot
+    - test_restore.py
+
+- name: Write the command for restic by hand
+  ansible.builtin.template:
+    src: restic-by-hand.j2
+    dest: "/usr/local/bin/restic-{{ restic_maintenance_name }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the jobs
+  ansible.builtin.template:
+    src: job.service.j2
+    dest: "/etc/systemd/system/restic-{{ restic_maintenance_name }}-{{ job.name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _restic_maintenance_jobs }}"
+  loop_control:
+    loop_var: job
+    label: "{{ job.name }}"
+
+- name: Write their timers
+  ansible.builtin.template:
+    src: job.timer.j2
+    dest: "/etc/systemd/system/restic-{{ restic_maintenance_name }}-{{ job.name }}.timer"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _restic_maintenance_jobs }}"
+  loop_control:
+    loop_var: job
+    label: "{{ job.name }}"
+
+- name: Enable and start the timers
+  ansible.builtin.systemd_service:
+    name: "restic-{{ restic_maintenance_name }}-{{ job.name }}.timer"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: "{{ _restic_maintenance_jobs }}"
+  loop_control:
+    loop_var: job
+    label: "{{ job.name }}"

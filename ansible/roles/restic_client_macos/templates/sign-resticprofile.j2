@@ -1,0 +1,28 @@
+#!/bin/bash
+# Signs a copy of resticprofile for the backup, so its Full Disk Access lasts across upgrades. topgrade runs
+# this after every upgrade. Written by Ansible from the role restic_client_macos: change the role's template.
+#   sign-resticprofile [the resticprofile to sign, default Homebrew's]
+# The copy is replaced only by one that is signed and checked. An unsigned copy run there even once would
+# switch the access off, for signed copies too, until someone switched it on again in System Settings.
+set -euo pipefail
+HOMEBREW_RESTICPROFILE="{{ restic_client_macos_homebrew_resticprofile_path }}"
+SRC=${1:-$HOMEBREW_RESTICPROFILE}
+DEST="{{ restic_client_macos_resticprofile_path }}"
+NAME="{{ restic_client_macos_signing_identity }}"
+ID="{{ restic_client_macos_identifier }}"
+STAMP="$DEST.source-sha256"
+NEW="$DEST.new"
+SUM=$(shasum -a 256 "$SRC" | cut -d' ' -f1)
+if [ -e "$DEST" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$SUM" ]; then
+  echo "unchanged: $("$SRC" version | head -1)"
+  exit 0
+fi
+CERT=$(security find-certificate -c "$NAME" -Z 2>/dev/null | awk '/^SHA-1 hash:/ {print $3}' || true)
+[ -n "$CERT" ] || { echo "sign-resticprofile: no certificate named \"$NAME\" in the keychain" >&2; exit 1; }
+trap 'rm -f "$NEW"' EXIT
+cp "$SRC" "$NEW"
+codesign --force --sign "$NAME" --identifier "$ID" --timestamp=none "$NEW"
+codesign --verify --strict -R="identifier \"$ID\" and certificate leaf = H\"$CERT\"" "$NEW"
+mv -f "$NEW" "$DEST"
+echo "$SUM" > "$STAMP"
+echo "signed: $("$SRC" version | head -1)"
