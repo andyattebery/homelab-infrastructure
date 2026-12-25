@@ -3,8 +3,8 @@
 # Traefik renews a certificate once it has 30 days left, and tries at every start and once a day. So 14 days left means about
 # two weeks of failed tries.
 #
-# An answer counts for a day ([1d] in both rules), so that a reboot doesn't look like a repair. After that the second rule takes
-# over. KeepLast, so Prometheus being away is no alarm by itself.
+# An answer counts for a day, so that a reboot doesn't look like a repair. In the first rule Traefik's counts for 26 hours: if a host
+# stays away, the second rule fires after 25, before the first one ends. KeepLast, so Prometheus being away is no alarm by itself.
 apiVersion: 1
 groups:
   - orgId: 1
@@ -29,7 +29,7 @@ groups:
               datasource:
                 type: prometheus
                 uid: fe8ew4zkvbf28a
-              expr: (max by (host, instance, sans) (last_over_time(traefik_tls_certs_not_after[1d]) or last_over_time(probe_ssl_earliest_cert_expiry{job="web-cert"}[1d])) - time()) < (14 * 86400)
+              expr: (max by (host, instance, sans) (last_over_time(traefik_tls_certs_not_after[26h]) or last_over_time(probe_ssl_earliest_cert_expiry{job="web-cert"}[1d])) - time()) < (14 * 86400)
               instant: true
               refId: A
         for: 1h
