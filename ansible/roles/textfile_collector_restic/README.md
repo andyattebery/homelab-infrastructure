@@ -62,7 +62,8 @@ runs restic as the user the repository belongs to:
     textfile_collector_restic_snapshots_command: /usr/local/bin/restic-macbook-pro-01 --no-lock snapshots --json
 ```
 
-The Grafana dashboard with uid `restic-backups` shows every metric.
+The Grafana dashboard with uid `restic-backups` shows every metric. The alert `restic-backup-stale` takes the first one, and names both sets
+by their `hostname` and `paths`. So a set that changes either has to change there too.
 
 ## Tests
 

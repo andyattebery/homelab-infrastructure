@@ -1,4 +1,4 @@
-# Backup-posture alerts: ZFS pool health and scrubs, PBS backups stale, left over or unverified.
+# Backup-posture alerts: ZFS pool health and scrubs, PBS backups stale, left over or unverified, restic backups stale.
 #
 # Metric grounding:
 # - zfs_pool_health (pdf/zfs_exporter, collector/pool.go + transform.go):
@@ -37,6 +37,10 @@
 #   Hence pbs-verify-missed looks for a 1 in the last 9 days, not at the value
 #   now. Apart from that rule, a failed verification is only mailed to root on
 #   backup-01.
+# - restic_snapshot_timestamp_seconds (roles/textfile_collector_restic, on backup-01): when each
+#   backup in the Mac's repository started. It is restic's own list, so only what has arrived.
+#   paths tells the two sets apart: the home folder every hour, ~/Library/Containers once a day.
+#   The weekly forget deletes old ones, but never a set's newest.
 apiVersion: 1
 groups:
   - orgId: 1
@@ -219,6 +223,58 @@ groups:
             If the guest still runs on {{ $labels.namespace }}, its backups are failing. Fix those
             and delete nothing.
             See docs/backups.md, "When a guest is deleted or moved".
+
+  - orgId: 1
+    name: restic
+    folder: Backup
+    interval: 5m
+    rules:
+      # Seen from backup-01, so neither the Mac nor Healthchecks has to say anything.
+      # - A set's newest backup is over 48 hours old. The last number counts for a day, so that a
+      #   restart of docker-01 or backup-01 is no alarm, and doesn't end one either.
+      # - No number for a day: the collector or backup-01 is gone, or the set is. That is the value 1.
+      #   absent_over_time keeps the labels, which absent(last_over_time(...)) loses. With the same
+      #   labels as above, a firing alert goes on when one part takes over from the other.
+      # A set that gets another name, or is given up, has to change here too.
+      # 10m, because a new and empty Prometheus needs its first reading.
+      - uid: restic-backup-stale
+        title: No new restic backup seen
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: fe8ew4zkvbf28a
+            model:
+              datasource:
+                type: prometheus
+                uid: fe8ew4zkvbf28a
+              expr: |
+                (time() - max by (hostname, paths) (last_over_time(restic_snapshot_timestamp_seconds[1d]))) > (48 * 3600)
+                or absent_over_time(restic_snapshot_timestamp_seconds{hostname="macbook-pro-01", paths="/Users/andy"}[1d])
+                or absent_over_time(restic_snapshot_timestamp_seconds{hostname="macbook-pro-01", paths="/Users/andy/Library/Containers"}[1d])
+              instant: true
+              refId: A
+        for: 10m
+        noDataState: OK
+        execErrState: KeepLast
+        isPaused: false
+        labels:
+          severity: warning
+          component: restic
+        annotations:
+          summary: '{{ if gt $value 1.0 }}No new backup of {{ $labels.paths }} on {{ $labels.hostname }} for {{ $value | humanizeDuration }}{{ else }}backup-01 has reported no backup of {{ $labels.paths }} on {{ $labels.hostname }} for a day{{ end }}'
+          description: |
+            {{ if gt $value 1.0 -}}
+            If the Mac was off or asleep that long, nothing is wrong, and its next backup ends this. If it stays off, the Silence link stops this one until the day you choose.
+            If it was on, this says why, on the Mac:
+              tail ~/Library/Logs/restic-backup*.log
+            {{- else -}}
+            New ones may still come, but nobody sees them. On backup-01:
+              sudo restic-macbook-pro-01 --no-lock snapshots (lists them, or says why it can't)
+              sudo journalctl -u textfile_collector_restic.service (why Prometheus gets no numbers)
+            {{- end }}
 
   - orgId: 1
     name: offsite

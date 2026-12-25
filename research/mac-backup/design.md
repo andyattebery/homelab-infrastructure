@@ -1,6 +1,6 @@
 # Design: restic to backup-01, copied to offsite-nas
 
-**The owner chose restic on 2026-12-21. The Mac backs up every hour since 2026-12-23, and backup-01 checks the backups by itself since 2026-12-24. The alerts and the offsite copy aren't built yet.** The signing test ran on macOS 27.2 ([mac-file-access.md](mac-file-access.md)), and the build keeps the access the way it showed: every new resticprofile is signed, through a topgrade hook. If restic stops working out, the CCC build is in [mac-copy-apps.md](mac-copy-apps.md). Facts are from this repo and the tools' docs as of 2026-12-21. Sources are in [restic.md](restic.md). **[I]** marks inference.
+**The owner chose restic on 2026-12-21. The Mac backs up every hour since 2026-12-23, and backup-01 checks the backups by itself since 2026-12-24. Since that day Grafana also tells the owner when new ones stop coming. The offsite copy isn't built yet.** The signing test ran on macOS 27.2 ([mac-file-access.md](mac-file-access.md)), and the build keeps the access the way it showed: every new resticprofile is signed, through a topgrade hook. If restic stops working out, the CCC build is in [mac-copy-apps.md](mac-copy-apps.md). Facts are from this repo and the tools' docs as of 2026-12-21. Sources are in [restic.md](restic.md). **[I]** marks inference.
 
 ## What's there now
 
@@ -111,8 +111,12 @@ Each of the three pings its own Healthchecks check, declared in the `host_vars` 
 
 ### Alerts in Grafana
 
-- **No new backup for 48 hours,** from the newest file in the repository's `snapshots/` folder, through `textfile_collector`. This doesn't depend on the Mac saying anything. The rule needs an `absent()` branch, because this file's rules use `noDataState: OK`.
-- **A scrub more than 40 days old.** Already in the backlog for every host (2026-11-06, offsite-nas-scrubs).
+Both are in `ansible/files/docker-01/grafana/provisioning/alerting/rules-backup.yaml`.
+
+- **No new backup for 48 hours** (`restic-backup-stale`), for each of the two sets by itself. It takes the time of a set's newest backup from the same numbers as the dashboard. So it goes by what has arrived on backup-01, and neither the Mac nor Healthchecks has to say anything. When backup-01 has reported no backups for a day, the same alert comes with a text that says so. A restart, or an outage of less than a day, is no alarm and doesn't end one.
+- **A scrub more than 40 days old** (`zfs-scrub-stale`), for every pool here since 2026-12-22, backup-01's included.
+
+The first was set off on purpose on 2026-12-24, with a limit of 0 hours. Its message and the all-clear reached the owner's phone.
 
 ### The dashboard in Grafana
 
@@ -133,8 +137,15 @@ Each of the three pings its own Healthchecks check, declared in the `host_vars` 
 | A database is damaged, or gone from the backup | the test restore, for the four it opens | a week |
 | The checks themselves stop | their Healthchecks checks | a day after the run that didn't come |
 | The ZFS snapshots stop | the cleanup, which then fails | a week |
+| backup-01 stops reporting the backups to Grafana | Grafana | a day |
 
-Away from home, the backup keeps running over the tailnet. If the Mac is off or asleep for 2 days, on a trip say, the second row alerts, and nothing pauses that yet. The owner's Mac app is to.
+**Nothing here says that docker-01 itself is down.** Healthchecks and Grafana both run on it, so then no alert comes at all.
+
+Away from home, the backup keeps running over the tailnet. **If the Mac stays off, both alert.** Say it goes off on a Friday at 18:00:
+- Grafana writes on Sunday at 12:45 and 18:15, then every 12 hours until the Mac is back. That's 11 messages in a week. The Silence link in a message stops them until a chosen day, for the one set that the message is about.
+- Healthchecks writes once for each of its two checks, on Sunday at 19:00 and on Monday at 12:30. To avoid that, pause both once the Mac is off. The next backup starts them again.
+
+A paused check stays silent if the backup never starts again, so Grafana's silence should end on the day the Mac is back. The owner chose 48 hours over 72, which would have kept Grafana quiet only on trips of up to three days. Their Mac app is to do all of this by itself.
 
 ## Getting files back
 
@@ -180,7 +191,7 @@ A new Mac first downloads about 0.1 GB of restic's index and listings, and for a
 5. The Mac's jobs. **Done on 2026-12-23,** with `~/Library/Containers` in a daily one of its own.
 6. The recovery steps by hand, once, except the restore from offsite-nas's copy. **Done on 2026-12-24.**
 7. The checks on backup-01: the cleanup, the test restore and the full read, on their timers. **Done on 2026-12-24.**
-8. The alerts. Trip each one once.
+8. The alert in Grafana, set off once on purpose. The Mac's own Healthchecks check had gone off by itself on 2026-12-23, and both of its messages came. **Done on 2026-12-24.**
    The dashboard in Grafana is up. **Done on 2026-12-24.**
 9. The offsite copy, once offsite-nas has moved to its new hardware. Then a restore from that copy by hand, once.
 10. Remove Time Machine's destination from the Mac. **Done by the owner on 2026-12-22.** Its share on backup-01 was removed the same day, and the owner deletes the `backups/timemachine` dataset.
