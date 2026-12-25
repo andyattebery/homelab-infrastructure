@@ -1,0 +1,9 @@
+# Stands in for Bazzite: Fedora under Bazzite's name, with a locale that the image brings. Python 3.14, because ansible-core 2.21 can't use
+# Fedora 45's own 3.15. rpm-ostree is only there to be found: configure_server looks for it.
+FROM quay.io/fedora/fedora:45
+ARG LANGPACK=glibc-langpack-en
+RUN dnf --assumeyes --setopt=install_weak_deps=False install python3.14 sudo systemd which ${LANGPACK} \
+    && sed -i 's/^NAME=.*/NAME="Bazzite"/; s/^ID=.*/ID=bazzite/' /usr/lib/os-release \
+    && printf '#!/bin/sh\n' >/usr/local/bin/rpm-ostree && chmod +x /usr/local/bin/rpm-ostree
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

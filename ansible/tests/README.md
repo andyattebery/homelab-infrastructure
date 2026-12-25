@@ -11,7 +11,7 @@ one that can actually fail for the right reason.**
 | --- | --- | --- | --- |
 | Invariant check | `tests/test-*.yml` | nothing (`connection: local`) | facts that must hold repo-wide — inventory, `host_vars`, vault wiring, and rules about the roles' own source |
 | Role fixture test | `roles/<role>/tests/test.yml` | nothing (localhost + tempdir) | a role's decision logic, with its paths pointed at a scratch directory. First look for a path written in a task that the test runs: from here, that task changes this machine's own file |
-| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Eleven subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/`, `sync-project-notes/`, `traefik-certificates/`, `restic-maintenance/`, `ssh-config/` and `claude-desktop/` |
+| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Twelve subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/`, `sync-project-notes/`, `traefik-certificates/`, `restic-maintenance/`, `ssh-config/`, `claude-desktop/` and `default-locale/` |
 | pytest | `roles/<role>/tests/*.py`; `tests/<subject>/` for Python a playbook ships | nothing (I/O injected) | vendored Python that ships inside a role or from `files/` |
 
 ## Running them
@@ -251,6 +251,9 @@ tests/traefik-certificates/run.sh
 tests/restic-maintenance/run.sh
 # the real role ssh_config with the real ssh config of the Mac and claude-01, on an Ubuntu 26.04 stand-in with made-up values
 tests/ssh-config/run.sh
+# the real playbook-default-locale.yaml and configure_server on every system that the hosts run, through real restarts. The first run builds ten
+# images, among them Fedora's and Arch's
+tests/default-locale/run.sh
 # the real roles that keep the Claude desktop app running where nobody sits, on an Ubuntu 26.04 stand-in. The first run downloads the app
 # three times (190 MB each). It leaves a picture of the screen to look at
 tests/claude-desktop/run.sh

@@ -5,6 +5,10 @@
     insertafter: '^#?\s*Defaults\s+env_keep\b'
     line: 'Defaults    env_keep += "SSH_AUTH_SOCK"'
 
+- name: Set the default locale
+  ansible.builtin.include_role:
+    name: default_locale
+
 - name: Set timezone
   community.general.timezone:
     name: "{{ timezone }}"

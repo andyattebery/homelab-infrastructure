@@ -30,7 +30,7 @@ collections:
   # 21 direct call sites (jc, dig, timezone, pacman, zfs, make, json_query, filesystem,
   # parted, homebrew, locale_gen). 13.0.0's only removal touching any of them is
   # locale_gen dropping the `ubuntu_legacy` mechanism, which needs a host without
-  # /etc/locale.gen to matter — oefenweb.locales creates that file before calling it.
+  # /etc/locale.gen to matter — roles/default_locale installs the package that brings it.
   - name: community.general
     version: ">=13.3.0,<14.0.0"
   # The checks in Healthchecks, made by roles/healthchecks_checks. 2.0.0 is the first with Healthchecks' API v3. Its authors
@@ -63,7 +63,3 @@ roles:
   - name: geerlingguy.postfix
   - name: geerlingguy.security
   - name: ironicbadger.snapraid
-  # Over https, which needs no GitHub ssh key: claude-01 has none.
-  - name: oefenweb.locales
-    src: https://github.com/Oefenweb/ansible-locales.git
-    scm: git

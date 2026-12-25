@@ -83,13 +83,9 @@
     - name: Configure pacman-updates textfile collector
       ansible.builtin.include_role:
         name: textfile_collector_pacman_updates
-    - name: Generate locale
-      community.general.locale_gen:
-        name: "{{ locale }}"
-    - name: Set locale
-      ansible.builtin.command:
-        cmd: "localectl set-locale LANG={{ locale }}"
-      changed_when: false
+    - name: Set the default locale
+      ansible.builtin.import_role:
+        name: default_locale
     - name: Set timezone
       community.general.timezone:
         name: "{{ timezone }}"

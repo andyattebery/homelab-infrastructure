@@ -12,15 +12,11 @@
       - gpg
       - mosh
       - tmux
+      - tzdata # for "Set timezone"
       - vim
-- name: Set locale
+- name: Set the default locale
   ansible.builtin.include_role:
-    name: oefenweb.locales
-  vars:
-    locales_present:
-      - "{{ locale }}"
-    locales_default:
-      lang: "{{ locale }}"
+    name: default_locale
 - name: Set timezone
   community.general.timezone:
     name: "{{ timezone }}"

@@ -1,0 +1,36 @@
+---
+- name: Give each container the locale files it starts with (inventory.yaml)
+  hosts: all
+  gather_facts: false
+  tasks:
+    # Without the blanks that Arch's package puts at the end of the line: the real PiKVMs' lists have none.
+    - name: Generate the locale
+      when: generated | default(true)
+      ansible.builtin.shell: sed -i 's/^# *\(en_US.UTF-8 UTF-8\) *$/\1/' /etc/locale.gen && locale-gen
+      changed_when: true
+
+    - name: Take it off the list again
+      when: not (on_list | default(true))
+      ansible.builtin.shell: sed -i 's/^en_US.UTF-8 UTF-8$/# &/' /etc/locale.gen
+      changed_when: true
+
+    - name: Write /etc/locale.conf
+      when: conf is defined
+      ansible.builtin.copy:
+        content: "{{ conf }}"
+        dest: /etc/locale.conf
+        mode: "0644"
+
+    # copy puts a file in place of the link that systemd's package made, as the role before this one did on the hosts.
+    - name: Write /etc/default/locale
+      when: old is defined
+      ansible.builtin.copy:
+        content: "{{ old }}"
+        dest: /etc/default/locale
+        mode: "0644"
+
+    # The role refreshes package lists that are older than an hour. new-machine shows that. For the others it would only take time.
+    - name: Make the package lists look fresh, or old
+      when: apt | default(true)
+      ansible.builtin.command: touch --date '{{ 'yesterday' if inventory_hostname == 'new-machine' else 'now' }}' /var/lib/apt/lists
+      changed_when: true

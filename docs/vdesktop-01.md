@@ -64,6 +64,7 @@ yet; the second targets the container.
 | create | (playbook task) | the `lxc-input` group at gid **100996**, which is what the container's `input` (996) maps to |
 | create | `udev_rule` | publishes Sunshine's virtual devices into that group, `MODE="0660"` |
 | create | `pve_lxc` | container lifecycle via the PVE API token, plus the two option families the API refuses from a token |
+| configure | `default_locale` | the homelab's default locale; the container template's is `C` |
 | configure | (playbook tasks) | desktop account, GPU + input group membership, VA-API driver |
 | configure | (playbook task) | **Chromium**, from Debian's own archive — the browser this host runs |
 | configure | `udev_shim` | fakes `/run/udev/control` and the device-add events a container never receives |
@@ -392,9 +393,8 @@ fighting `prometheus.prometheus.node_exporter` over `/var/lib/node_exporter`, an
 `oefenweb.locales : set default locale`. Both come from `configure_server`, which this playbook
 deliberately does not run (see "How it is built"), so neither applies here.
 
-The first is fixed for every host: `group_vars/all` leaves the directory to `textfile_collector`. The second changed nothing in
-the second full runs of backup-01 and offsite-nas on 2026-12-20, or of the three Proxmox nodes, docker-01 and backup-01 on
-2026-12-22.
+Both are fixed in the roles. `group_vars/all` leaves the directory to `textfile_collector`. The locale's role wrote
+`/etc/default/locale`, a file that every restart replaces since Debian 13 and Ubuntu 24.04. `roles/default_locale` took its place.
 
 ## The performance problem — SOLVED 2026-09-14
 

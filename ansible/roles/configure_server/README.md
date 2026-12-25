@@ -9,14 +9,14 @@ nearly every host needs.
 
 - Runs `ssh_authorized_keys` for `ansible_user`: the keys on one list may log in, the keys on a second list are taken off
 - Lets sudo keep the forwarded SSH agent (`SSH_AUTH_SOCK`)
-- Installs curl, git, gpg, mosh, tmux and vim
-- Sets the locale and the timezone
+- Installs curl, git, gpg, mosh, tmux, tzdata and vim
+- Sets the default locale, with `default_locale`, and the timezone
 - Turns off Ubuntu's ads, with `ubuntu_disable_ads`
 - Runs `geerlingguy.security`, `fish_install`, `configure_dotfiles`, `beszel_agent`, `topgrade`,
   `prometheus.prometheus.node_exporter` and `textfile_collector_apt_updates`
 
-A host with `rpm-ostree` (Fedora Atomic) gets less: the keys, the sudo setting, the timezone,
-`geerlingguy.security`, `fish_install` and `configure_dotfiles`.
+A host with `rpm-ostree` (Fedora Atomic) gets less: the keys, the sudo setting, the default locale,
+the timezone, `geerlingguy.security`, `fish_install` and `configure_dotfiles`.
 
 ## Inputs
 

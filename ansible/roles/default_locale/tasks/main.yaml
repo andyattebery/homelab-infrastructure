@@ -1,0 +1,54 @@
+---
+# --- The system has the locale ---
+
+# It refreshes the package lists too: roles that run after this one in configure_server install packages without doing that themselves
+# (geerlingguy.security, beszel_agent).
+- name: Install the locales package
+  when: ansible_facts['os_family'] == 'Debian'
+  ansible.builtin.apt:
+    name: locales
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Generate the locale
+  when: ansible_facts['os_family'] in ['Debian', 'Archlinux']
+  community.general.locale_gen:
+    name: "{{ default_locale_lang }}"
+
+# locale_gen puts the locale on this list only when it generates it. Where the system had it already, an upgrade of the package could take it
+# away, since that generates only what is listed. This task comes second: locale_gen adds the line again if it is there without the locale.
+- name: Keep the locale on the list that locale-gen reads
+  when: ansible_facts['os_family'] in ['Debian', 'Archlinux']
+  ansible.builtin.lineinfile:
+    path: /etc/locale.gen
+    regexp: '^#?\s*{{ default_locale_lang | regex_escape }} '
+    line: "{{ default_locale_lang }} UTF-8"
+
+# On Fedora Atomic the image brings the locales. The command env sets the variable. With the task's own environment, Ansible would replace a
+# locale that the system doesn't have by C.UTF-8, and this check would always pass.
+- name: Check that the system has the locale
+  ansible.builtin.command: env LC_ALL={{ default_locale_lang }} locale charmap
+  register: default_locale_charmap
+  changed_when: false
+  failed_when: default_locale_charmap.stdout != 'UTF-8'
+
+# --- It is the default ---
+
+- name: Set the default locale
+  ansible.builtin.copy:
+    content: "LANG={{ default_locale_lang }}\n"
+    dest: /etc/locale.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+# Logins on Debian and Ubuntu read this path (pam_env). Since Debian 13 and Ubuntu 24.04, every restart and every upgrade of systemd makes
+# it this link, whatever was there before (/usr/lib/tmpfiles.d/debian.conf).
+- name: Make /etc/default/locale a link to it
+  when: ansible_facts['os_family'] == 'Debian'
+  ansible.builtin.file:
+    src: ../locale.conf
+    dest: /etc/default/locale
+    state: link
+    force: true

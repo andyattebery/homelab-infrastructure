@@ -1,0 +1,37 @@
+---
+# The default locale, locale in group_vars/all, on every Ansible host in one run, through roles/default_locale. It exists so that the locale
+# reaches every host without each host's other pending changes. Most hosts' own playbooks apply the role too, so there it changes nothing
+# that a full run wouldn't. nas-01's doesn't: its locale comes from here alone. eta runs Windows. ideapad3 gets the role only from its own
+# playbook, because nothing may run there without the owner's OK.
+- name: Set the default locale
+  hosts: all:!localhost:!macs:!eta:!ideapad3:!pikvm:!offsite-pikvm
+  become: true
+  roles:
+    - default_locale
+
+# The PiKVMs' root filesystem is read-only except between `rw` and `ro`. `ro` is in `always`, so a failed task can't leave it writable.
+- name: Set the default locale on the PiKVMs
+  hosts: pikvm:offsite-pikvm
+  gather_facts: false # Ansible needs a writable filesystem for that
+  tasks:
+    - name: Make the filesystem writable
+      ansible.builtin.raw: rw
+      changed_when: false
+
+    - name: Set the default locale, then make the filesystem read-only again
+      block:
+        - name: Gather facts
+          ansible.builtin.setup:
+
+        - name: Set the default locale
+          ansible.builtin.import_role:
+            name: default_locale
+      always:
+        # It fails with "mount point is busy" while something still has a file open for writing (playbook-pikvm.yaml).
+        - name: Make the filesystem read-only again
+          ansible.builtin.raw: ro
+          register: pikvm_ro_result
+          until: pikvm_ro_result is succeeded
+          retries: 6
+          delay: 5
+          changed_when: false

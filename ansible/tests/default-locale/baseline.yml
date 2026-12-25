@@ -1,0 +1,13 @@
+---
+# The real configure_server, to see that it runs default_locale. run.sh puts stubs/ first in the role path, with an empty role for each of the
+# others that it runs, except ssh_authorized_keys.
+- name: Run configure_server
+  hosts: baseline
+  vars:
+    timezone: Etc/UTC
+    ssh_authorized_keys_present:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA not-a-key
+    # Ansible takes that one from the installed collection, never from stubs/.
+    configure_server_node_exporter: false
+  roles:
+    - configure_server

@@ -1,0 +1,8 @@
+# Stands in for a PiKVM: Arch Linux, whose image is for amd64 only, so it runs emulated on an Apple computer. pacman's sandbox can't start there.
+# The image leaves out files that locale-gen and locale_gen read, so glibc is installed once more in full. rw and ro are PiKVM's commands. Here they
+# write down that they were called.
+FROM archlinux:latest
+RUN sed -i '/^NoExtract/d' /etc/pacman.conf && pacman --disable-sandbox -Syu --noconfirm glibc python \
+    && for c in rw ro; do printf '#!/bin/sh\necho %s >>/run/rw-ro\n' "$c" >"/usr/local/bin/$c" && chmod +x "/usr/local/bin/$c"; done
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

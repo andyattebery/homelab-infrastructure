@@ -278,6 +278,11 @@
       ansible.builtin.import_role:
         name: ssh_authorized_keys
 
+    # The container template's is C.
+    - name: Set the default locale
+      ansible.builtin.import_role:
+        name: default_locale
+
     - name: Create the desktop account
       # No password and no sudo, deliberately -- see host_vars. bash rather than
       # fish because configure_server sets fish for ansible_user only, and this

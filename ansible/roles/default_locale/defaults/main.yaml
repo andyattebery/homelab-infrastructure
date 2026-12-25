@@ -1,0 +1,3 @@
+---
+# The locale by its full name, and a UTF-8 one. group_vars/all sets locale for every host.
+default_locale_lang: "{{ locale }}"
