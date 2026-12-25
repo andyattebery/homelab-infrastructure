@@ -16,6 +16,37 @@ to a playbook that was not asked for, however standard it looks.
 
 Every rule below is a specific case of this one.
 
+## Two machines deploy from this repo
+
+claude-01 and the Mac each have a clone, and Claude edits, deploys, commits and pushes from both. Both deploy before they commit, so what
+one of them has deployed and not pushed is invisible to the other, whose next run of the same playbook takes it back out. Push soon
+after a deploy.
+
+Triggered by: a run that changes another machine, with `ansible-playbook` (not `--syntax-check` or `--list-*`) or
+`nix/scripts/deploy-host.sh` (not `--dry-run`).
+Required artifact, right before the run:
+
+    git fetch --quiet origin && git status --short --branch -- ansible nix
+
+With `behind` in the first line, pull first. On claude-01, `docs/claude-01.md`, "After a pull", says what follows it.
+No output = don't run it.
+
+Honest labelling: the output is **structural**. Pushing soon after a deploy is **exhortation**.
+
+## Runs that restart a Proxmox node start on the Mac
+
+claude-01 is a VM on that cluster. A run from it that restarts the node it is on, or claude-01 itself, cuts itself off part-way.
+
+Triggered by, on claude-01:
+- `playbook-prod-proxmox-cluster-node-rebuild.yaml`;
+- `playbook-prod-proxmox-cluster.yaml` on a new or rebuilt node, or after a change to a node's NIC names
+  (`pve_pin_network_interface_pins`): it restarts the node then;
+- `playbook-claude-01.yaml` with the tag `reboot` or `rc_restart`.
+
+Required artifact: instead of the run, the message that it has to start on the Mac, with the command. No message = not done.
+
+Honest labelling: **exhortation**. Nothing stops such a run.
+
 ## Reading files
 
 When told to read a file, read every line. Do not skim, summarize, or skip sections that look "standard." If the task depends on the contents of a file, produce an artifact (checklist, matrix, line-by-line accounting) that proves every item was seen. "I read it" is not evidence.
@@ -66,10 +97,10 @@ When researching changelogs, release notes, or API differences between specific 
 
 ## Nix
 
-- Nix is not installed on the Mac. All nix commands run in Docker via `nix/scripts/nix-shell.sh`.
+- Nix is installed on neither claude-01 nor the Mac. All nix commands run in Docker via `nix/scripts/nix-shell.sh`.
 - `nix/scripts/nix-shell.sh flake check` to validate after changes.
 - See `nix/README.md` for full details.
-- **Secrets pipeline**: `nix/secrets/` has `.tpl` template files (`vars.nix.tpl`, `secrets.yaml.tpl`) that use `{{ op://... }}` 1Password references. `nix/scripts/populate-secrets-from-op.sh` runs `op inject` to generate the real files (`vars.nix`, `secrets.yaml`). Never edit `vars.nix` or `secrets.yaml` directly — edit the `.tpl` files.
+- **Secrets pipeline**: `nix/secrets/` has `.tpl` template files (`vars.nix.tpl`, `secrets.yaml.tpl`) that use `{{ op://... }}` 1Password references. `nix/scripts/populate-secrets-from-op.sh` runs `op inject` to generate the real files (`vars.nix`, `secrets.yaml`). On claude-01 give it `vars`: there is no sops there. Never edit `vars.nix` or `secrets.yaml` directly — edit the `.tpl` files.
 - **Verify before asserting**: do not predict what a Nix expression evaluates to, what gets built, or where it gets built. Use `nix eval`, `nix build --dry-run`, or `nix derivation show` to verify. These are safe (read-only). "I think this will..." is not acceptable — show the output.
 
 ## Ansible
@@ -168,12 +199,13 @@ passed" is not an answer to any question worth asking.
 
 ## Git
 
-Never run `git commit`. Stage only; the user commits. This holds when a commit is the
-obvious next step, and after the user approves a commit plan — approval covers the staging,
-not the commit.
+The rule is in the user's global `CLAUDE.md`, "Git". Never commit unasked. When a unit of work is deployed and checked, offer one
+commit with its push, and make it on a yes, which is quoted first. The message is one short line in this repo's style, with no body
+and no trailers.
 
-Required artifact: after each `git add`, print `git diff --cached --stat` and
-`git status --short`. No staged-state output = not done.
+Triggered by: staging, committing.
+Required artifact: after each `git add`, `git diff --cached --stat` and `git status --short`; before the commit, the domain check
+("This repo is public"); after the push, `git status --short --branch` without `ahead`. No output = not done.
 
 ## Roles must not bake in host config
 
@@ -291,15 +323,15 @@ go in.
 - Prose, comments, READMEs, docs: `<domain_name>`
 - An `op inject` `.tpl`: `{{ op://Home Lab/Home Lab/domains/internal }}`
 
-Triggered by: before staging anything.
+Triggered by: a commit, once everything for it is staged.
 Required artifact — the domain is read from the local, never-committed secrets file rather
 than written here, because spelling it out to grep for it would publish it:
 
-    DOMAIN=$(sed -n 's/.*domainName = "\(.*\)".*/\1/p' nix/secrets/vars.nix)
-    test -n "$DOMAIN" || { echo "run nix/scripts/populate-secrets-from-op.sh first"; }
-    git diff --cached --name-only -z | xargs -0 grep -Fin "$DOMAIN"; echo "exit=$?"
+    DOMAIN=$(nix/scripts/check-secrets.sh && sed -n 's/.*domainName = "\(.*\)".*/\1/p' nix/secrets/vars.nix)
+    test -n "$DOMAIN" && { git grep --cached -Fil -e "$DOMAIN"; echo "exit=$?"; }
 
-`exit=1` is the pass. Per commit, not once per session.
+It looks through every tracked file as it is staged. `exit=1` is the pass. A file name is a hit. No `exit=` line means that
+`vars.nix` holds the committed placeholder, and nothing was checked: populate it first. Per commit, not once per session.
 
 ## Never read a secret
 

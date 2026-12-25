@@ -14,8 +14,10 @@
 #                        must run through both moves
 #   --tags failover_away play 5's first half: vm-host-02 into node maintenance, claude-01 on vm-host-01
 #   --tags failover_home play 5's second half: maintenance off, claude-01 back on vm-host-02
-# Docker, mise, your shared Claude settings and CLAUDE.md, and Claude's own mise and git dotfiles, in
-# play 2, have no tag: only a full run applies them.
+# Docker, mise, your shared Claude settings and CLAUDE.md, Claude's own mise and git dotfiles, its gh sign-in, its clone
+# of this repo with Ansible set up in it, 1Password's CLI with claude-01's token and the vault password, claude-01's ssh
+# key with Claude's ssh config, RackPeek, Home Assistant and UniFi for Claude, Syncthing for the notes and Claude's memory, and
+# Tailscale, in play 2, have no tag: only a full run applies them.
 #
 # docs/claude-01.md has the why and the traps.
 
@@ -102,20 +104,9 @@
             storage: "{{ claude_storage }}"
             timeout: 600
 
-        # A module, not a `url` lookup. A lookup runs inside Ansible's forked worker on the
-        # controller, and on macOS a forked process that reaches the system's network settings dies
-        # ("A worker was found in a dead state", 2026-12-18). A module runs in a fresh process, as the
-        # PVE calls here do.
-        - name: Fetch your GitHub keys for cloud-init
-          when: "('ciuser: ' ~ ansible_user) not in claude_vm_lines"
-          ansible.builtin.uri:
-            url: https://github.com/andyattebery.keys
-            return_content: true
-          register: claude_github_keys
-
-        # First boot only: cloud-init creates ansible_user with these keys. After that, the keys
-        # belong to the playbooks (configure_server for ansible_user, play 2 for Claude's account),
-        # so this is gated on ciuser being set, not compared on every run.
+        # First boot only: cloud-init creates ansible_user with the fleet's keys (ssh_authorized_keys_present,
+        # group_vars/all). After that, the keys belong to the playbooks (ssh_authorized_keys, through configure_server for
+        # ansible_user and in play 2 for Claude's account), so this is gated on ciuser being set, not compared on every run.
         - name: Bootstrap cloud-init
           when: "('ciuser: ' ~ ansible_user) not in claude_vm_lines"
           community.proxmox.proxmox_kvm:
@@ -123,7 +114,8 @@
             vmid: "{{ claude_vmid }}"
             update: true
             ciuser: "{{ ansible_user }}"
-            sshkeys: "{{ claude_github_keys.content }}"
+            # Double quotes: YAML makes the \n a line break. Ansible's templating leaves a \n in a template as two characters.
+            sshkeys: "{{ ssh_authorized_keys_present | join('\n') }}"
             ipconfig:
               ipconfig0: ip=dhcp
 
@@ -200,8 +192,10 @@
             timeout: 900
 
 # --------------------------------------------------------------------------------------
-# Claude Code and its Remote Control server (`claude`), the fleet baseline (`baseline`), and, with no
-# tag, Docker, mise, your shared Claude settings and CLAUDE.md, and Claude's own mise and git dotfiles.
+# Claude Code and its Remote Control server (`claude`), the fleet baseline (`baseline`), and, with no tag, Docker,
+# mise, your shared Claude settings and CLAUDE.md, Claude's own mise and git dotfiles, its gh sign-in, its clone
+# of this repo, 1Password and the vault password for Ansible in it, claude-01's ssh key with Claude's ssh config, RackPeek,
+# Home Assistant and UniFi for Claude, Syncthing for the notes and Claude's memory, and Tailscale.
 - name: Configure claude-01
   hosts: claude-01
   become: true
@@ -314,28 +308,14 @@
       ansible.builtin.import_role:
         name: mise
 
-    # The keys the fleet trusts, so the phone (Blink, ServerCat) and the Mac can ssh in and attach to
-    # the server's tmux session.
-    - name: Authorize your GitHub keys for it
+    # The keys the fleet trusts, the same lists as ansible_user's (group_vars/all), so the phone (Blink, ServerCat) and the
+    # Mac can ssh in and attach to the server's tmux session. The role also takes the fleet's removed keys off.
+    - name: Authorize the fleet's ssh keys for it
       tags: [claude]
-      ansible.posix.authorized_key:
-        user: "{{ claude_01_user }}"
-        key: https://github.com/andyattebery.keys
-        state: present
-
-    - name: Authorize the device keys for it
-      tags: [claude]
-      ansible.posix.authorized_key:
-        user: "{{ claude_01_user }}"
-        key: "{{ ssh_public_key }}"
-        state: present
-      loop:
-        - "{{ blink_ssh_public_key }}"
-        - "{{ ideapad_3_ssh_public_key }}"
-        - "{{ servercat_ssh_public_key }}"
-        - "{{ steamdeck_ssh_public_key }}"
-      loop_control:
-        loop_var: ssh_public_key
+      ansible.builtin.import_role:
+        name: ssh_authorized_keys
+      vars:
+        ssh_authorized_keys_user: "{{ claude_01_user }}"
 
     # Its user manager has to run with nobody logged in, or the Remote Control unit never starts.
     - name: Let its user manager run without a login
@@ -355,6 +335,10 @@
       loop:
         - {path: "{{ claude_01_rc_dir }}", mode: "0755"}
         - {path: "/home/{{ claude_01_user }}/.claude", mode: "0700"}
+        # On a new VM, Claude Code hasn't made this one yet when Syncthing's container mounts it, and Docker would make it root's. The mode
+        # is the one Claude Code gives it.
+        - {path: "/home/{{ claude_01_user }}/.claude/projects", mode: "0770"}
+        - {path: "/home/{{ claude_01_user }}/.ssh", mode: "0700"}
         - {path: "/home/{{ claude_01_user }}/.config", mode: "0755"}
         - {path: "/home/{{ claude_01_user }}/.config/systemd", mode: "0755"}
         - {path: "/home/{{ claude_01_user }}/.config/systemd/user", mode: "0755"}
@@ -559,6 +543,198 @@
       register: claude_dotfiles_link
       changed_when: "'ln -s' in claude_dotfiles_link.stdout"
 
+    # gh's sign-in for Claude, which git uses for github.com through the gh-credential dotfiles file: the token made for
+    # claude-01 (host_vars). In plain text in ~/.config/gh/hosts.yml (--insecure-storage), since claude-01 has no
+    # credential store. A run signs in again whenever the vault's token differs from gh's.
+    - name: Read Claude's gh token
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.command: gh auth token --hostname github.com
+      register: claude_gh_token
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Sign gh in for Claude
+      become_user: "{{ claude_01_user }}"
+      when: claude_gh_token.rc != 0 or claude_gh_token.stdout != claude_01_gh_token
+      ansible.builtin.command:
+        cmd: gh auth login --hostname github.com --with-token --insecure-storage
+        stdin: "{{ claude_01_gh_token }}"
+      no_log: true
+
+    # This repo, for Claude to work in: it edits, deploys, commits and pushes here. Cloned once, over https, and never
+    # updated by a run, unlike Claude's dotfiles clone: work that is deployed but not yet committed lives here.
+    - name: Clone this repo for Claude
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.git:
+        repo: https://github.com/andyattebery/homelab-infrastructure.git
+        dest: "{{ claude_01_repo_dir }}"
+        update: false
+
+    # mise refuses a config it doesn't trust, and below one even a shim fails. Each mise.toml is its own trust root, and
+    # `mise trust` prints the same whether or not it was trusted, so `--show` decides.
+    - name: Trust this repo's mise configs for Claude
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.shell: |
+        cd {{ claude_01_repo_dir }}/{{ item }} || exit 1
+        show=$(mise trust --show) || exit 1
+        if echo "$show" | grep -q '/{{ item }}: untrusted$'; then
+          mise trust mise.toml && echo TRUSTED
+        elif ! echo "$show" | grep -q '/{{ item }}: trusted$'; then
+          echo "$show" >&2
+          exit 1
+        fi
+      loop: [ansible, talos, turingpi]
+      register: claude_repo_trust
+      changed_when: "'TRUSTED' in claude_repo_trust.stdout"
+
+    # Ansible, as on the Mac: bootstrap makes .venv, installs requirements.txt into it, and requirements.yaml's
+    # collections and roles into ~/.ansible. --skip-tools: mise installs the Python this needs, not every tool in
+    # Claude's mise lists. Once: the stamp comes after bootstrap's last line, so a run that stopped part-way runs it again.
+    - name: Set up Ansible in this repo for Claude
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.shell: mise install python && mise run --skip-tools bootstrap && touch .venv/.bootstrapped
+      args:
+        chdir: "{{ claude_01_repo_dir }}/ansible"
+        creates: "{{ claude_01_repo_dir }}/ansible/.venv/.bootstrapped"
+
+    # 1Password and the vault password, for Ansible in this repo (docs/claude-01.md). op signs in as claude-01's service
+    # account, which reads Home Lab only, and takes the token only from OP_SERVICE_ACCOUNT_TOKEN. No session has that set:
+    # a command that needs op loads it from the file below, so sessions and their MCP servers never inherit it.
+    - name: Install the 1Password CLI
+      ansible.builtin.import_role:
+        name: onepassword_cli
+
+    - name: Create Claude's folder for the secrets it uses
+      ansible.builtin.file:
+        path: /home/{{ claude_01_user }}/.config/homelab
+        state: directory
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "0700"
+
+    - name: Keep claude-01's 1Password token for Claude
+      ansible.builtin.copy:
+        content: "{{ claude_01_op_service_account_token }}"
+        dest: /home/{{ claude_01_user }}/.config/homelab/op-service-account-token
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "0600"
+      no_log: true
+
+    # Where scripts/vault-password-op.sh looks before it calls op, so a run here makes no 1Password call.
+    - name: Keep the vault password for Claude
+      ansible.builtin.copy:
+        content: "{{ claude_01_ansible_vault_password }}"
+        dest: /home/{{ claude_01_user }}/.config/homelab/ansible-vault-password
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "0600"
+      no_log: true
+
+    # claude-01's own key, with which Claude logs in to ansible_user on the fleet's hosts, eta aside (ssh_authorized_keys_present
+    # carries its public half). From 1Password's Home Lab > "SSH Key - claude-01" (host_vars).
+    - name: Install claude-01's ssh key for Claude
+      ansible.builtin.copy:
+        content: "{{ claude_01_ssh_private_key }}"
+        dest: /home/{{ claude_01_user }}/.ssh/id_ed25519
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "0600"
+      no_log: true
+
+    # Ansible names hosts by their bare inventory names, which live in the homelab's domain, and Claude can't answer ssh's
+    # question about a new host's key. accept-new records a key the first time ssh meets the host and still refuses a changed
+    # one. The offsite hosts ([offsite]) are only on the tailnet (the play's last task), as <host>.<tailnet>; ssh takes the first
+    # HostName that matches, so their block comes first. The account is services: the NixOS hosts' one login (nix/modules/base.nix)
+    # and ansible_user on most Ansible hosts. nix/scripts/deploy-host.sh's own ssh calls take it from here; Ansible and user@host
+    # name their own. Root's file: nix/scripts/nix-shell.sh mounts ~/.ssh into a container where ssh runs as root, and ssh refuses
+    # a user config that neither root nor the caller owns.
+    - name: Give Claude's ssh the homelab's names
+      ansible.builtin.copy:
+        dest: /home/{{ claude_01_user }}/.ssh/config
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by playbook-claude-01.yaml (docs/claude-01.md).
+          Host {{ groups['offsite'] | join(' ') }}
+            HostName %h.{{ tailscale_tailnet }}
+          Host * !*.* !localhost
+            HostName %h.{{ domain_name }}
+            User services
+            StrictHostKeyChecking accept-new
+          Host *.{{ domain_name }}
+            User services
+            StrictHostKeyChecking accept-new
+
+    # RackPeek, Home Assistant and UniFi for Claude's sessions (docs/claude-01.md). UniFi's is a plugin your shared settings turn on.
+    # It starts its server with uvx, from uv, which is in the dotfiles' base mise list. Once: a newer uv is `mise upgrade uv`, as claude.
+    - name: Install uv for Claude
+      become_user: "{{ claude_01_user }}"
+      ansible.builtin.command: mise install uv
+      args:
+        chdir: "/home/{{ claude_01_user }}"
+        creates: "/home/{{ claude_01_user }}/.local/share/mise/shims/uvx"
+
+    - name: Keep UniFi's password for Claude
+      ansible.builtin.copy:
+        content: "{{ claude_01_unifi_password }}"
+        dest: "{{ claude_01_unifi_password_file }}"
+        owner: "{{ claude_01_user }}"
+        group: "{{ claude_01_user }}"
+        mode: "0600"
+      no_log: true
+
+    # Claude Code drops an address that isn't https from the file below, and only `claude doctor` says so.
+    - name: Refuse a Home Assistant address that isn't its https webhook
+      ansible.builtin.assert:
+        that: claude_01_homeassistant_mcp_url is match('^https://[^/ ]+/api/webhook/[^/ ]+$')
+        fail_msg: "Home Lab > Home Assistant > ha-mcp > remote webhook url has to be the https address with /api/webhook/ in it"
+        quiet: true
+
+    - name: Create the folder for this machine's own Claude settings
+      ansible.builtin.file:
+        path: /etc/claude-code/managed-settings.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Its sessions have to read it. Root's, so Claude can't change what asks you first.
+    - name: Give Claude RackPeek, Home Assistant and UniFi
+      ansible.builtin.copy:
+        content: "{{ claude_01_claude_settings | to_nice_json }}"
+        dest: /etc/claude-code/managed-settings.d/claude-01.json
+        owner: root
+        group: "{{ claude_01_user }}"
+        mode: "0640"
+      no_log: true
+
+    # Syncthing as Claude's account, so Claude can edit what it syncs: this repo's notes and Claude's memory of it, and those of any
+    # project playbook-sync-project-notes.yaml adds. It sees two of Claude's folders, at the same paths as here. After the clone, which
+    # git only makes in an empty folder.
+    - name: Run Syncthing for Claude
+      ansible.builtin.import_role:
+        name: docker_compose_syncthing
+      vars:
+        syncthing_uid: "{{ ansible_facts['getent_passwd'][claude_01_user][1] }}"
+        syncthing_gid: "{{ ansible_facts['getent_passwd'][claude_01_user][2] }}"
+        syncthing_volumes:
+          - {source: "{{ claude_01_rc_dir }}", target: "{{ claude_01_rc_dir }}"}
+          - {source: "/home/{{ claude_01_user }}/.claude/projects", target: "/home/{{ claude_01_user }}/.claude/projects"}
+        syncthing_traefik: false
+
+    # Tailscale, so Claude reaches the offsite hosts ([offsite]), which are only on the tailnet. The role and auth key that
+    # docker-01, backup-01 and offsite-nas use (tailscale_authkey, group_vars/all). --accept-dns=true, as backup-01: the tailnet's
+    # DNS is what resolves <host>.<tailnet>, the names Claude's ssh gives them (above). Last, so a failed join stops the run after
+    # everything else. The tailnet's device and claude-01's DNS are outside this repo (docs/claude-01.md).
+    - name: Join the tailnet
+      ansible.builtin.import_role:
+        name: artis3n.tailscale.machine
+      vars:
+        tailscale_args: "--accept-dns=true"
+
 # --------------------------------------------------------------------------------------
 # On demand, never in a plain run: restart the Remote Control unit (`--tags rc_restart`, which sends
 # SIGTERM as a shutdown does) or reboot (`--tags reboot`), then wait for the server to be back.
@@ -596,17 +772,10 @@
       ansible.builtin.command: pgrep -u {{ claude_01_user }} -f remote-control
       register: claude_rc_pgrep
       changed_when: false
-      failed_when: false
       until: claude_rc_pgrep.rc == 0
+      failed_when: claude_rc_pgrep.rc != 0
       retries: 30
       delay: 10
-
-    - name: Fail if it never came back
-      tags: [rc_restart, reboot]
-      ansible.builtin.assert:
-        that: claude_rc_pgrep.rc == 0
-        fail_msg: "No `claude remote-control` process for {{ claude_01_user }} after 5 minutes"
-        quiet: true
 
 # --------------------------------------------------------------------------------------
 # On demand (`--tags failover_test`): move claude-01 to vm-host-01 and back, the way node

@@ -1,0 +1,179 @@
+---
+# Exercises docker_compose_syncthing against a throwaway directory. Runs entirely on localhost, starts no container and contacts no
+# host. It needs the docker CLI but no daemon: `docker compose config` renders and exits.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose_syncthing/tests/inventory \
+#       roles/docker_compose_syncthing/tests/test.yml
+#
+# What it is for: the compose file has two forms, with the host's Traefik and without, and runs Syncthing as the deploy user or as another
+# account. A wrong one of either deploys without an error. Without Traefik, a leftover `networks:` stops the stack on a host that has no
+# such network; as the wrong account, Syncthing starts and what it syncs belongs to someone who can't edit it.
+- name: Test docker_compose_syncthing
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    # group_vars/all is not loaded under `-i <file>`, and these four are what docker_compose writes into every .env. Literals: no vault, no
+    # real domain.
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    # Play vars, which outrank role defaults. Each turns off a docker_compose step that needs root, a docker group, or a daemon
+    # (roles/docker_compose_calibre/tests/test.yml says which).
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_copy_scripts: false
+    docker_compose_should_pull: false
+    docker_compose_should_run_up: false
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: syncthing-tests
+      register: _tmp
+
+    - name: Run the suite
+      vars:
+        _render: >-
+          docker compose --env-file {{ _tmp.path }}/.env --file {{ _tmp.path }}/docker-compose-syncthing.yaml config --format json
+      block:
+        - name: Check the docker CLI is available
+          ansible.builtin.command:
+            cmd: docker compose version
+          changed_when: false
+
+        # ---------- 1. behind Traefik, as the deploy user ----------
+        - name: Deploy case A -- the defaults, with one folder to sync
+          vars: &case_a
+            docker_compose_dst_directory_path: "{{ _tmp.path }}"
+            docker_compose_dst_data_directory_path: "{{ _tmp.path }}/data"
+            syncthing_hostname: server-01
+            syncthing_volumes:
+              - {source: /srv/synced, target: /data}
+          ansible.builtin.include_role:
+            name: docker_compose_syncthing
+
+        - name: Stat what it made
+          ansible.builtin.stat:
+            path: "{{ _tmp.path }}/{{ item }}"
+          loop: [docker-compose-syncthing.yaml, docker-compose-syncthing.yaml.j2, data/syncthing/config]
+          register: _made
+
+        # docker_compose keeps a .j2 in the name unless told otherwise, and dc and dcup would then never see the file. The config folder is
+        # made before `up`, or Docker makes it root's; 0700, because the device's private key is in it.
+        - name: The compose file has a name dc can see, and the config folder is private
+          ansible.builtin.assert:
+            that:
+              - _made.results[0].stat.exists
+              - not _made.results[1].stat.exists
+              - _made.results[2].stat.isdir
+              - _made.results[2].stat.mode == '0700'
+
+        - name: Render case A
+          ansible.builtin.command:
+            cmd: "{{ _render }}"
+          register: _render_a
+          changed_when: false
+
+        - name: Case A is Syncthing as the deploy user, behind Traefik, with the config folder and then the synced one
+          vars:
+            _svc: "{{ (_render_a.stdout | from_json).services.syncthing }}"
+          ansible.builtin.assert:
+            that:
+              - _svc.image == 'lscr.io/linuxserver/syncthing:latest'
+              - _svc.container_name == 'syncthing'
+              - _svc.hostname == 'server-01'
+              - _svc.environment.PUID == (docker_compose_uid | string)
+              - _svc.environment.PGID == (docker_compose_gid | string)
+              - _svc.environment.TZ == timezone
+              - _svc.volumes | map(attribute='source') | list == [_tmp.path ~ '/data/syncthing/config', '/srv/synced']
+              - _svc.volumes | map(attribute='target') | list == ['/config', '/data']
+              - _svc.ports | map(attribute='published') | list == ['22000', '22000', '21027']
+              - _svc.ports | map(attribute='protocol') | list == ['tcp', 'udp', 'udp']
+              - _svc.networks.keys() | list == ['traefik']
+              - (_render_a.stdout | from_json).networks.traefik.external
+              - _svc.labels['traefik.http.services.syncthing.loadbalancer.server.port'] == '8384'
+            success_msg: "{{ _svc | to_json }}"
+
+        # ---------- 2. the same again ----------
+        - name: Deploy case A a second time
+          vars: *case_a
+          ansible.builtin.include_role:
+            name: docker_compose_syncthing
+
+        - name: Render case A again
+          ansible.builtin.command:
+            cmd: "{{ _render }}"
+          register: _render_a2
+          changed_when: false
+
+        - name: Case A is the same on the second run
+          ansible.builtin.assert:
+            that: _render_a2.stdout == _render_a.stdout
+
+        # ---------- 3. another account, no Traefik ----------
+        # An unprivileged run can only give files to itself, so the account is the same one here. What tells the two apart is the file: the
+        # number itself, and not ${PUID}, which is whatever the host's .env says.
+        - name: Deploy case B -- another account, two folders, no Traefik
+          vars:
+            docker_compose_dst_directory_path: "{{ _tmp.path }}"
+            docker_compose_dst_data_directory_path: "{{ _tmp.path }}/data"
+            syncthing_uid: "{{ ansible_facts['user_uid'] }}"
+            syncthing_gid: "{{ ansible_facts['user_gid'] }}"
+            syncthing_traefik: false
+            syncthing_volumes:
+              - {source: /home/someone/a, target: /home/someone/a}
+              - {source: /home/someone/b, target: /home/someone/b}
+          ansible.builtin.include_role:
+            name: docker_compose_syncthing
+
+        - name: Render case B
+          ansible.builtin.command:
+            cmd: "{{ _render }}"
+          register: _render_b
+          changed_when: false
+
+        - name: Read case B's file
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/docker-compose-syncthing.yaml"
+          register: _file_b
+
+        - name: Case B names the account itself, mounts both folders, and knows nothing of Traefik
+          vars:
+            _svc: "{{ (_render_b.stdout | from_json).services.syncthing }}"
+            _text: "{{ _file_b.content | b64decode }}"
+          ansible.builtin.assert:
+            that:
+              - "('- PUID=' ~ ansible_facts['user_uid']) in _text"
+              - "('- PGID=' ~ ansible_facts['user_gid']) in _text"
+              - _svc.volumes | map(attribute='source') | list
+                == [_tmp.path ~ '/data/syncthing/config', '/home/someone/a', '/home/someone/b']
+              - "'labels' not in _svc"
+              - _svc.networks.keys() | list == ['default']
+              - "'traefik' not in _text"
+            success_msg: "{{ _svc | to_json }}"
+
+        # ---------- 4. what it refuses ----------
+        - name: Refuse bad inputs
+          ansible.builtin.include_tasks: refused.yml
+          loop:
+            - {what: no folder at all, volumes: []}
+            - {what: a relative source, volumes: [{source: synced, target: /data}]}
+            - {what: a relative target, volumes: [{source: /srv/synced, target: data}]}
+            - {what: a uid without a gid, volumes: [{source: /srv/synced, target: /data}], uid: "1001"}
+          loop_control:
+            loop_var: _case
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

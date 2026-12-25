@@ -117,27 +117,6 @@ services:
       # container. minio.$DOMAIN_NAME stays in DNS through its static entry in
       # network-inventory/network_hosts_inventory.yaml.tpl. Same pattern as netbootxyz.
       - dsm.traefik.router=silo
-  syncthing:
-    image: lscr.io/linuxserver/syncthing:latest
-    container_name: syncthing
-    hostname: ${HOSTNAME}
-    environment:
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
-    volumes:
-      - /mnt/tank/syncthing/config:/config
-      - /mnt/tank/syncthing/data:/data
-    ports:
-      - 22000:22000/tcp
-      - 22000:22000/udp
-      - 21027:21027/udp
-    restart: unless-stopped
-    networks:
-      - traefik
-    labels:
-      - traefik.enable=true
-      - traefik.http.services.syncthing.loadbalancer.server.port=8384
 
 networks:
   traefik:

@@ -1,0 +1,27 @@
+---
+# Checked before anything is written. Compose takes a relative source for a volume's name, and Syncthing would sync an empty volume.
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - syncthing_volumes | default([]) | length > 0
+      - syncthing_volumes | default([]) | map(attribute='source') | reject('match', '/') | list | length == 0
+      - syncthing_volumes | default([]) | map(attribute='target') | reject('match', '/') | list | length == 0
+      - (syncthing_uid | string | length > 0) == (syncthing_gid | string | length > 0)
+    fail_msg: >-
+      docker_compose_syncthing needs syncthing_volumes, a list of {source, target} with absolute paths, and syncthing_uid and
+      syncthing_gid both set or both empty.
+    quiet: true
+
+- name: Deploy Syncthing with docker_compose
+  vars:
+    docker_compose_src_file_path: templates/docker-compose-syncthing.yaml.j2
+    # docker_compose doesn't strip .j2, and dc and dcup only see docker-compose*.y*ml.
+    docker_compose_dst_file_name: docker-compose-syncthing.yaml
+    # An absolute path on purpose: path_join drops docker_compose's own data directory in front of one. 0700: the device's key is in it.
+    docker_compose_data_dirs:
+      - dst_relative_dir_path: "{{ syncthing_config_directory }}"
+        owner: "{{ syncthing_uid | string | default(docker_compose_uid, true) }}"
+        group: "{{ syncthing_gid | string | default(docker_compose_gid, true) }}"
+        mode: "0700"
+  ansible.builtin.include_role:
+    name: docker_compose

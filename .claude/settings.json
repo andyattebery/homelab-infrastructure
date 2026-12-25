@@ -58,5 +58,18 @@
     "additionalDirectories": [
       "/Users/andy/Projects/network-inventory-manager/network_inventory_manager"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/notes-sync-check.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
   }
 }

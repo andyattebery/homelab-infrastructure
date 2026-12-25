@@ -1,0 +1,33 @@
+---
+# Included by test.yml once per input the role must refuse: at its own assert, and before it has written anything.
+- name: "Run the role with {{ _case.what }}"
+  block:
+    - name: Run docker_compose_syncthing
+      ansible.builtin.include_role:
+        name: docker_compose_syncthing
+      vars:
+        docker_compose_dst_directory_path: "{{ _tmp.path }}/refused/compose"
+        syncthing_config_directory: "{{ _tmp.path }}/refused/config"
+        syncthing_volumes: "{{ _case.volumes }}"
+        syncthing_uid: "{{ _case.uid | default('') }}"
+
+    - name: Note that nothing refused it
+      ansible.builtin.set_fact:
+        _refused_by: nothing
+  rescue:
+    - name: Note the task that refused it
+      ansible.builtin.set_fact:
+        _refused_by: "{{ ansible_failed_task.name }}"
+
+- name: Stat where it would have written
+  ansible.builtin.stat:
+    path: "{{ _tmp.path }}/refused"
+  register: _refused_stat
+
+- name: "Refused by the assert, with nothing written: {{ _case.what }}"
+  ansible.builtin.assert:
+    that:
+      - _refused_by == 'Check the inputs'
+      - not _refused_stat.stat.exists
+    fail_msg: "refused by: {{ _refused_by }}; wrote something: {{ _refused_stat.stat.exists }}"
+    success_msg: "refused by: {{ _refused_by }}"

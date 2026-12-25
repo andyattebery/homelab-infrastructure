@@ -1,0 +1,56 @@
+---
+- name: Install what this role needs
+  ansible.builtin.apt:
+    name:
+      # gpg reads the key's fingerprint.
+      - gnupg
+      # deb822_repository needs it.
+      - python3-debian
+    state: present
+
+# How 1Password's own steps name the repository's architecture.
+- name: Read the Debian architecture
+  ansible.builtin.command: dpkg --print-architecture
+  register: onepassword_cli_arch
+  changed_when: false
+
+- name: Download 1Password's apt signing key
+  ansible.builtin.get_url:
+    url: "{{ onepassword_cli_apt_gpg_key_url }}"
+    dest: "{{ onepassword_cli_apt_keyring }}"
+    mode: "0644"
+
+- name: Read the key's fingerprint
+  ansible.builtin.command: gpg --show-keys --with-colons {{ onepassword_cli_apt_keyring }}
+  register: onepassword_cli_key
+  changed_when: false
+
+# A different key is refused before apt is told to trust it.
+- name: Refuse a key that isn't 1Password's
+  ansible.builtin.assert:
+    that:
+      - "onepassword_cli_key.stdout is search('^fpr:+' ~ onepassword_cli_apt_key_fingerprint ~ ':', multiline=True)"
+    fail_msg: "{{ onepassword_cli_apt_keyring }} does not carry fingerprint {{ onepassword_cli_apt_key_fingerprint }}"
+    quiet: true
+
+- name: Add 1Password's apt repository
+  ansible.builtin.deb822_repository:
+    name: "{{ onepassword_cli_apt_source_name }}"
+    types: [deb]
+    uris: "{{ onepassword_cli_apt_repo_url }}/{{ onepassword_cli_arch.stdout }}"
+    suites: ["{{ onepassword_cli_apt_suite }}"]
+    components: "{{ onepassword_cli_apt_components }}"
+    architectures: ["{{ onepassword_cli_arch.stdout }}"]
+    signed_by: "{{ onepassword_cli_apt_keyring }}"
+    state: present
+  register: onepassword_cli_apt_source
+
+- name: Refresh apt for the new repository  # noqa no-handler
+  when: onepassword_cli_apt_source.changed
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Install the 1Password CLI
+  ansible.builtin.apt:
+    name: "{{ onepassword_cli_package }}"
+    state: present

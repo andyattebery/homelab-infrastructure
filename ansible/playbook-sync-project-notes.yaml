@@ -1,0 +1,272 @@
+---
+# One project's notes and Claude's memory of it, kept the same on this Mac, nas-01 and claude-01 by Syncthing: the project's tasks/ and
+# plans/, and the memory folder Claude Code keeps for it. Run it on the Mac. For this repo:
+#
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-sync-project-notes.yaml
+#
+# and for another project scripts/sync-project-notes.sh <folder>, which passes the folder on the command line: this repo is public, and
+# a private project's name stays out of it.
+#
+# It adds what is missing and changes nothing else in the three Syncthings, so it can run at any time. docs/claude-01.md, "The notes and
+# Claude's memory", has the rest: what a conflict looks like, getting an old version back, and undoing this.
+- name: Keep a project's notes and Claude's memory of it in sync
+  hosts: macbook-pro-01:nas-01:claude-01
+  gather_facts: false
+  # Each needs the others' answers, so one that fails stops all three.
+  any_errors_fatal: true
+
+  vars:
+    project_dir: "{{ playbook_dir | dirname }}"
+    project: "{{ project_dir | basename }}"
+    # From nas-01, because the Mac isn't in [homelab] and has none.
+    homelab_domain: "{{ hostvars['nas-01'].domain_name }}"
+    claude_user: "{{ hostvars['claude-01'].claude_01_user }}"
+    claude_project_dir: "{{ hostvars['claude-01'].claude_01_rc_dir }}/{{ project }}"
+    github_url: "{{ hostvars['macbook-pro-01'].origin.stdout | default('') | regex_replace('^git@github.com:', 'https://github.com/') }}"
+
+    # Each machine's Syncthing: what its command line runs in, that command line, where the others find it, and where it keeps the project,
+    # as Syncthing sees the paths. Claude Code names a project's folder after its path, with a hyphen for all but letters and digits.
+    machines:
+      macbook-pro-01:
+        run: []
+        cli: /Applications/Syncthing.app/Contents/Resources/syncthing/syncthing cli
+        addresses: [dynamic]
+        notes: "{{ project_dir }}"
+        memory: "{{ lookup('ansible.builtin.env', 'HOME') }}/.claude/projects/{{ project_dir | regex_replace('[^A-Za-z0-9]', '-') }}/memory"
+      nas-01:
+        run: [docker, exec, --interactive, syncthing]
+        cli: syncthing cli --home=/config
+        addresses: ["tcp://nas-01.{{ homelab_domain }}:22000", dynamic]
+        notes: "/data/claude/{{ project }}"
+        memory: "/data/claude/{{ project }}/memory"
+        # The last 25 versions of a file that another machine replaces or deletes, for a year. Not "staggered": it keeps the oldest version
+        # of each hour, and after a deletion the one that counts is the newest.
+        versioning: {type: simple, params: {keep: "25", cleanoutDays: "365"}}
+      claude-01:
+        run: [docker, exec, --interactive, syncthing]
+        cli: syncthing cli --home=/config
+        addresses: ["tcp://claude-01.{{ homelab_domain }}:22000", dynamic]
+        notes: "{{ claude_project_dir }}"
+        memory: "/home/{{ claude_user }}/.claude/projects/{{ claude_project_dir | regex_replace('[^A-Za-z0-9]', '-') }}/memory"
+
+    machine: "{{ machines[inventory_hostname] }}"
+    folders:
+      - {id: "{{ project }}-tasks", path: "{{ machine.notes }}/tasks"}
+      - {id: "{{ project }}-plans", path: "{{ machine.notes }}/plans"}
+      - {id: "{{ project }}-memory", path: "{{ machine.memory }}"}
+
+    # A request to this machine's Syncthing. The script goes in on stdin, so nothing is copied there.
+    rest: "{{ machine.run + ['bash', '-s', '--', machine.cli] }}"
+    rest_script: "{{ lookup('ansible.builtin.file', 'syncthing-rest.sh') }}"
+
+    device_ids: "{{ ansible_play_hosts_all | map('extract', hostvars, ['status', 'stdout']) | map('from_json') | map(attribute='myID') | list }}"
+    own_id: "{{ (status.stdout | from_json).myID }}"
+    # The folders this machine's Syncthing had when the run began, by ID.
+    mine: "{{ dict(had.stdout | from_json | map(attribute='id') | zip(had.stdout | from_json)) }}"
+    settings:
+      group: Claude notes
+      type: sendreceive
+      devices: "{{ device_ids | map('community.general.dict_kv', 'deviceID') | list }}"
+      # With 0, Syncthing deletes the older file of a conflict instead of keeping it.
+      maxConflicts: 10
+      versioning: "{{ machine.versioning | default({'type': ''}) }}"
+    first_entry: 'if [ -d "$1" ]; then find "$1" -mindepth 1 | head -n 1; fi'
+    sending: >-
+      {{ now.stdout | from_json | selectattr('id', 'in', folders | map(attribute='id') | list)
+         | selectattr('type', 'equalto', 'sendonly') | map(attribute='id') | list }}
+
+  tasks:
+    - name: Check the project, on the Mac
+      when: inventory_hostname == 'macbook-pro-01'
+      block:
+        # Its inventory entry is ansible_connection=local: whichever machine runs this.
+        - name: Stop unless this is the Mac
+          ansible.builtin.command: uname -s
+          register: kernel
+          changed_when: false
+          failed_when: kernel.stdout != 'Darwin'
+
+        # The notes hold addresses and names that must never reach a commit.
+        - name: Stop unless git ignores the notes
+          ansible.builtin.command:
+            argv: [git, -C, "{{ project_dir }}", check-ignore, --quiet, "{{ item }}"]
+          loop: [tasks/, plans/]
+          register: ignored
+          changed_when: false
+          failed_when: ignored.rc != 0 and 'not a git repository' not in ignored.stderr
+
+        - name: Read where the project is on GitHub
+          ansible.builtin.command:
+            argv: [git, -C, "{{ project_dir }}", remote, get-url, origin]
+          register: origin
+          changed_when: false
+          failed_when: false
+
+        - name: Make the folders that aren't there yet
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: directory
+          loop: "{{ folders }}"
+
+    # Before Syncthing makes tasks/ in it: git only clones into an empty folder. A clone that is there already stays as it is.
+    - name: Clone the project for Claude
+      when: inventory_hostname == 'claude-01' and github_url is match('https://github.com/')
+      become: true
+      become_user: "{{ claude_user }}"
+      ansible.builtin.git:
+        repo: "{{ github_url }}"
+        dest: "{{ machine.notes }}"
+        update: false
+
+    - name: Read this machine's device ID
+      ansible.builtin.command:
+        argv: "{{ rest + ['GET', 'system/status'] }}"
+        stdin: "{{ rest_script }}"
+      register: status
+      changed_when: false
+
+    - name: Read which devices it knows
+      ansible.builtin.command:
+        argv: "{{ rest + ['GET', 'config/devices'] }}"
+        stdin: "{{ rest_script }}"
+      register: known
+      changed_when: false
+
+    - name: Read which folders it has
+      ansible.builtin.command:
+        argv: "{{ rest + ['GET', 'config/folders'] }}"
+        stdin: "{{ rest_script }}"
+      register: had
+      changed_when: false
+
+    - name: Stop if a folder of that name is somewhere else
+      ansible.builtin.assert:
+        that: item.id not in mine or mine[item.id].path == item.path
+        fail_msg: "{{ inventory_hostname }}'s Syncthing has {{ item.id }} at another path than {{ item.path }}"
+        quiet: true
+      loop: "{{ folders }}"
+
+    # A new folder can't delete anything elsewhere: Syncthing takes its files together with the others'. But a file in it with the name of a
+    # note would end in a conflict copy, so it has to start empty.
+    - name: Stop if a folder that isn't synced yet has something in it
+      when: inventory_hostname != 'macbook-pro-01' and item.id not in mine
+      ansible.builtin.command:
+        argv: "{{ machine.run + ['sh', '-c', first_entry, 'sh', item.path] }}"
+      loop: "{{ folders }}"
+      register: found
+      changed_when: false
+      failed_when: found.rc != 0 or found.stdout | length > 0
+
+    - name: Introduce the other two
+      vars:
+        other_id: "{{ (hostvars[item].status.stdout | from_json).myID }}"
+      when: other_id not in (known.stdout | from_json | map(attribute='deviceID') | list)
+      ansible.builtin.command:
+        argv: "{{ rest + ['POST', 'config/devices', {'deviceID': other_id, 'name': item, 'addresses': machines[item].addresses} | to_json] }}"
+        stdin: "{{ rest_script }}"
+      loop: "{{ ansible_play_hosts_all | difference([inventory_hostname]) }}"
+      changed_when: true
+
+    - name: Add the folders on nas-01 and claude-01
+      when: inventory_hostname != 'macbook-pro-01' and item.id not in mine
+      ansible.builtin.command:
+        argv: "{{ rest + ['POST', 'config/folders', settings | combine(item) | to_json] }}"
+        stdin: "{{ rest_script }}"
+      loop: "{{ folders }}"
+      changed_when: true
+
+    # Send-only, so nothing the other two do can change the Mac's files until they have all of them ("Wait for every file", below).
+    - name: Add them on the Mac, which only sends at first
+      when: inventory_hostname == 'macbook-pro-01' and item.id not in mine
+      ansible.builtin.command:
+        argv: "{{ rest + ['POST', 'config/folders', settings | combine(item, {'type': 'sendonly'}) | to_json] }}"
+        stdin: "{{ rest_script }}"
+      loop: "{{ folders }}"
+      changed_when: true
+
+    # After a rebuild, claude-01 is a device the others don't share with yet. PATCH replaces the list, so it is sent whole.
+    - name: Share the folders they had with a machine that is new
+      vars:
+        new_ids: "{{ device_ids | difference(mine[item.id].devices | map(attribute='deviceID') | list) }}"
+      when: item.id in mine and new_ids | length > 0
+      ansible.builtin.command:
+        argv: >-
+          {{ rest + ['PATCH', 'config/folders/' ~ (item.id | urlencode),
+             {'devices': mine[item.id].devices + (new_ids | map('community.general.dict_kv', 'deviceID') | list)} | to_json] }}
+        stdin: "{{ rest_script }}"
+      loop: "{{ folders }}"
+      changed_when: true
+
+    # Its .stfolder is gone, or its disk is full. docs/claude-01.md has the way back.
+    - name: Stop if one of them has stopped
+      ansible.builtin.command:
+        argv: "{{ rest + ['GET', 'db/status?folder=' ~ (item.id | urlencode)] }}"
+        stdin: "{{ rest_script }}"
+      loop: "{{ folders }}"
+      register: health
+      changed_when: false
+      failed_when: health.rc != 0 or (health.stdout | from_json).state == 'error'
+
+    - name: Wait for every file, on the Mac
+      when: inventory_hostname == 'macbook-pro-01'
+      block:
+        # The ones just added, and those of a first sync that was cut short.
+        - name: Read which folders still only send
+          ansible.builtin.command:
+            argv: "{{ rest + ['GET', 'config/folders'] }}"
+            stdin: "{{ rest_script }}"
+          register: now
+          changed_when: false
+
+        # It answers once every file is indexed. Before that, "nothing missing" below would only mean "nothing announced yet".
+        - name: Index their files
+          ansible.builtin.command:
+            argv: "{{ rest + ['POST', 'db/scan?folder=' ~ (item | urlencode)] }}"
+            stdin: "{{ rest_script }}"
+          loop: "{{ sending }}"
+          changed_when: false
+
+        - name: Wait until nas-01 and claude-01 have every file
+          ansible.builtin.command:
+            argv: "{{ rest + ['GET', 'db/completion?folder=' ~ (item.0.id | urlencode) ~ '&device=' ~ item.1] }}"
+            stdin: "{{ rest_script }}"
+          loop: "{{ folders | product(device_ids | difference([own_id])) | list }}"
+          register: copy
+          until: >-
+            copy.rc == 0 and (copy.stdout | from_json).remoteState == 'valid'
+            and (copy.stdout | from_json).needItems == 0 and (copy.stdout | from_json).needDeletes == 0
+          # Up to two hours: this repo's 52,000 files took 80 minutes (2026-12-23).
+          retries: 720
+          delay: 10
+          changed_when: false
+
+        - name: Let the Mac take their changes too
+          ansible.builtin.command:
+            argv: "{{ rest + ['PATCH', 'config/folders/' ~ (item | urlencode), {'type': 'sendreceive'} | to_json] }}"
+            stdin: "{{ rest_script }}"
+          loop: "{{ sending }}"
+          changed_when: true
+
+        - name: Wait until the Mac has every file
+          ansible.builtin.command:
+            argv: "{{ rest + ['GET', 'db/status?folder=' ~ (item.id | urlencode)] }}"
+            stdin: "{{ rest_script }}"
+          loop: "{{ folders }}"
+          register: own
+          until: own.rc == 0 and (own.stdout | from_json).needTotalItems == 0
+          retries: 720
+          delay: 10
+          changed_when: false
+
+    - name: Count each machine's files
+      ansible.builtin.command:
+        argv: "{{ rest + ['GET', 'db/status?folder=' ~ (item.id | urlencode)] }}"
+        stdin: "{{ rest_script }}"
+      loop: "{{ folders }}"
+      register: report
+      changed_when: false
+
+    - name: Say how many files each machine has
+      ansible.builtin.debug:
+        msg: "{{ dict(folders | map(attribute='id') | zip(report.results | map(attribute='stdout') | map('from_json') | map(attribute='localFiles'))) }}"

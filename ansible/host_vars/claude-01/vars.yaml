@@ -21,6 +21,10 @@ docker_users:
 # `claude remote-control` again there is what brings back the sessions it was serving.
 claude_01_rc_dir: "/home/{{ claude_01_user }}/Projects"
 
+# Claude's clone of this repo, under the folder the server runs in, so the app offers it for sessions. A session for
+# this repo starts there, or the repo's rules don't load.
+claude_01_repo_dir: "{{ claude_01_rc_dir }}/homelab-infrastructure"
+
 # The tmux session the server runs in. Attaching to it answers the server's one-time prompts.
 claude_01_rc_session: claude-rc
 
@@ -41,3 +45,78 @@ claude_01_playwright_mcp_url: "http://127.0.0.1:{{ claude_01_playwright_mcp_port
 # a server restart.
 security_autoupdate_additional_origins:
   - "origin=Anthropic,codename=stable"
+
+# gh's sign-in for Claude: a fine-grained token made for claude-01, for this repo and the dotfiles, with Contents read
+# and write. From 1Password's Home Lab › Github - Tokens (vault.yaml.tpl).
+claude_01_gh_token: "{{ vault_claude_01_gh_token }}"
+
+# claude-01's 1Password service account, which can read Home Lab and nothing else. op takes the token only from
+# OP_SERVICE_ACCOUNT_TOKEN; the playbook keeps it in a file for Claude (docs/claude-01.md). From Home Lab › "Service Account
+# Auth Token: claude-01", by item ID (vault.yaml.tpl): a reference can't hold the title's colon.
+claude_01_op_service_account_token: "{{ vault_claude_01_op_service_account_token }}"
+
+# The Ansible Vault password, kept on claude-01 where scripts/vault-password-op.sh looks before it calls op, so a run there
+# makes no 1Password call. From Home Lab › "ansible vault", the item that script reads.
+claude_01_ansible_vault_password: "{{ vault_claude_01_ansible_vault_password }}"
+
+# claude-01's own ssh key, with which Claude logs in to ansible_user on the fleet's hosts. From 1Password's Home Lab > "SSH Key -
+# claude-01", its "indented private key" field (vault.yaml.tpl): the OpenSSH key with every line indented two spaces, so it can
+# sit under a YAML block, as every private key in the vault templates does. The public half is claude_01_ssh_public_key, in
+# group_vars/all.
+claude_01_ssh_private_key: "{{ vault_claude_01_ssh_private_key }}"
+
+# RackPeek, Home Assistant and UniFi for Claude's sessions here (docs/claude-01.md). The three secrets come from 1Password's Home Lab
+# (vault.yaml.tpl): RackPeek's API key, the webhook address of Home Assistant's MCP server, which is its whole credential, and the
+# password of the UniFi account your shared Claude settings name.
+claude_01_rackpeek_api_key: "{{ vault_claude_01_rackpeek_api_key }}"
+claude_01_homeassistant_mcp_url: "{{ vault_claude_01_homeassistant_mcp_url }}"
+claude_01_unifi_password: "{{ vault_claude_01_unifi_password }}"
+claude_01_unifi_password_file: "/home/{{ claude_01_user }}/.config/homelab/unifi-password"
+
+# Claude's settings for this machine alone. Claude Code merges them into your shared settings from the dotfiles.
+claude_01_claude_settings:
+  # For every session here. Claude Code takes only https addresses in this file, and its commands show the host alone.
+  managedMcpServers:
+    rackpeek:
+      type: http
+      url: "https://rackpeek.{{ domain_name }}/mcp"
+      headers:
+        X-Api-Key: "{{ claude_01_rackpeek_api_key }}"
+    home-assistant:
+      type: http
+      url: "{{ claude_01_homeassistant_mcp_url }}"
+  # You, 2026-12-23: every Home Assistant change and RackPeek's deletes ask first, on Auto too. An ask rule beats an allow rule.
+  # Home Assistant's are by kind of tool, checked against HA-MCP 9.5.0: a changing tool of a new kind has to be added here.
+  permissions:
+    allow:
+      - mcp__rackpeek__*
+      - mcp__home-assistant__ha_get_*
+      - mcp__home-assistant__ha_config_get_*
+      - mcp__home-assistant__ha_config_list_*
+      - mcp__home-assistant__ha_list_*
+      - mcp__home-assistant__ha_search
+      - mcp__home-assistant__ha_eval_template
+      - mcp__plugin_unifi-network_unifi-network__unifi_read
+      - mcp__plugin_unifi-network_unifi-network__unifi_get_*
+      - mcp__plugin_unifi-network_unifi-network__unifi_tool_index
+    ask:
+      - mcp__rackpeek__delete_*
+      - mcp__rackpeek__remove_*
+      - mcp__home-assistant__ha_bulk_*
+      - mcp__home-assistant__ha_call_*
+      - mcp__home-assistant__ha_config_delete_*
+      - mcp__home-assistant__ha_config_remove_*
+      - mcp__home-assistant__ha_config_set_*
+      - mcp__home-assistant__ha_delete_*
+      - mcp__home-assistant__ha_dev_*
+      - mcp__home-assistant__ha_manage_*
+      - mcp__home-assistant__ha_reload_*
+      - mcp__home-assistant__ha_remove_*
+      - mcp__home-assistant__ha_restart
+      - mcp__home-assistant__ha_set_*
+      - mcp__home-assistant__ha_write_*
+  # UniFi's plugin has its address and account from your shared settings. Its changing options stay off.
+  pluginConfigs:
+    unifi-network@unifi-plugins:
+      options:
+        password_file: "{{ claude_01_unifi_password_file }}"

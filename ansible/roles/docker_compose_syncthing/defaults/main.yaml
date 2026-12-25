@@ -1,0 +1,18 @@
+---
+# The image tag. `latest` is LinuxServer's newest build of Syncthing's newest stable release.
+syncthing_image_tag: latest
+
+# Syncthing's own folder, /config in the container: its settings, its index, and the key that is its device ID.
+syncthing_config_directory: "{{ docker_compose_dst_data_directory_path }}/syncthing/config"
+
+# The account it runs as, which owns what it syncs, by number. Empty: the deploy user.
+syncthing_uid: ""
+syncthing_gid: ""
+
+# The name it gives other devices the first time.
+syncthing_hostname: "{{ inventory_hostname }}"
+
+# Its web page, through the host's Traefik. false: reachable from the host only.
+syncthing_traefik: true
+
+# Required, with no default (README.md, "Required inputs"): syncthing_volumes.

@@ -270,6 +270,14 @@
           # A page takes the embedding server about 30 s, and a long one minutes (2026-12-15). Upstream's default is 60.
           EMBEDDING_JOB_TIMEOUT_SEC: 600
       tags: karakeep
+    # Syncthing, at syncthing.<domain_name>. Its settings, its keys (its device ID) and what it syncs are on tank/syncthing.
+    # playbook-sync-project-notes.yaml adds the folders for this repo's notes and Claude's memory, in data/claude/.
+    - role: docker_compose_syncthing
+      vars:
+        syncthing_config_directory: /mnt/tank/syncthing/config
+        syncthing_volumes:
+          - {source: /mnt/tank/syncthing/data, target: /data}
+      tags: syncthing
     # - role: docker_compose_omnivore
     # - role: docker_compose_paperless_ngx
     #   vars:

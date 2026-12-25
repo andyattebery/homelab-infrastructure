@@ -11,7 +11,7 @@ one that can actually fail for the right reason.**
 | --- | --- | --- | --- |
 | Invariant check | `tests/test-*.yml` | nothing (`connection: local`) | facts that must hold repo-wide — inventory, `host_vars`, vault wiring, and rules about the roles' own source |
 | Role fixture test | `roles/<role>/tests/test.yml` | nothing (localhost + tempdir) | a role's decision logic, with its paths pointed at a scratch directory |
-| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Eight subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/`, `traefik-certificates/` and `restic-maintenance/` |
+| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Nine subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/`, `sync-project-notes/`, `traefik-certificates/` and `restic-maintenance/` |
 | pytest | `roles/<role>/tests/*.py`; `tests/<subject>/` for Python a playbook ships | nothing (I/O injected) | vendored Python that ships inside a role or from `files/` |
 
 ## Running them
@@ -138,7 +138,7 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_vm_disk_options/tests/inventory \
   roles/pve_vm_disk_options/tests/test.yml
 
-# these eight fixture tests need the `docker` CLI -- the only ones with an external
+# these nine fixture tests need the `docker` CLI -- the only ones with an external
 # dependency. None needs a daemon: `docker compose config` renders and exits,
 # starts nothing.
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
@@ -173,6 +173,10 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook \
     -i roles/docker_compose_traefik/tests/inventory \
     roles/docker_compose_traefik/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_syncthing/tests/inventory \
+    roles/docker_compose_syncthing/tests/test.yml
 
 # this one needs a running Docker daemon, not just the CLI: it starts a few busybox
 # containers in a throwaway Compose project and checks that docker_compose_state:
@@ -238,6 +242,8 @@ tests/nvfd/run-all.sh
 # the exporters, the Beszel agent, the Scrutiny collector and power_saving on a Debian 13 stand-in, run twice. It installs their newest
 # releases from GitHub
 tests/service-roles/run.sh setup.yml verify.yml
+# the real playbook-sync-project-notes.yaml against three Syncthings that stand in for the Mac, nas-01 and claude-01
+tests/sync-project-notes/run.sh
 # the real playbook-traefik-remove-certificates.yaml against machines with a Docker of their own, the role's Traefik and made-up certificates
 tests/traefik-certificates/run.sh
 # the real role restic_maintenance and playbook-backup-01-forget-restic-backups.yaml on a Debian 13 stand-in, with a year of made-up

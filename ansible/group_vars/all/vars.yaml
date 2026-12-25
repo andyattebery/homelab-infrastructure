@@ -353,6 +353,9 @@ github_release_install_github_token: "{{ vault_github_release_install_github_tok
 # role set its own owner on the same directory, so both changed it on every run. Empty, it leaves the directory alone. Its
 # collector takes its path from the same variable, so the path is given here.
 node_exporter_textfile_dir: ""
+# The version for every host. The collection brings one of its own, and claude-01's collections can be newer than the Mac's, so
+# without this line the two machines' runs would take turns replacing it.
+node_exporter_version: 1.11.1
 node_exporter_enabled_collectors:
   - systemd
   - textfile:
