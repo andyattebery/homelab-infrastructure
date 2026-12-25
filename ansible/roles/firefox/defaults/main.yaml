@@ -24,8 +24,9 @@ firefox_apt_components: [main]
 # stable and cannot drift onto a nightly.
 firefox_package: firefox
 
-# Pinning is not decoration, and it is not about `firefox`: Debian trixie ships
-# no `firefox` package at all, so nothing contests that name. It is about
+# Pinning is not decoration. On Ubuntu it keeps the archive's own `firefox`, an
+# empty package that installs the snap, from winning on version alone. On Debian
+# it is not about `firefox`: trixie ships no such package. It is about
 # `firefox-esr`, which BOTH archives ship -- Mozilla's is numerically far ahead
 # of Debian's, so without a pin anything pulling firefox-esr silently migrates
 # to Mozilla's on version alone. The pin makes that a decision instead of an

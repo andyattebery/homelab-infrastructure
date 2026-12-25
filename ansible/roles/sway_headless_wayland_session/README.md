@@ -39,10 +39,14 @@ Optional:
   exist in an unprivileged container at all, and a colon-separated list is `WLR_DRM_DEVICES`
   syntax, which belongs to a backend this role never loads. Both surface as an EGL error a long
   way from the value that caused them.
-- `_wlr_backends` (`headless,libinput`) — **asserted to contain both**. See "libinput is not
-  optional here".
-- `_wlr_renderer` (`gles2`) — asserted to be `gles2` or `vulkan`. See "Losing the GPU is a
-  refusal to start".
+- `_software_rendering` (`false`) — `true` for a host with **no GPU at all**, such as a VM. The CPU
+  draws (`pixman`), and neither a render node nor an input device is asked for: a VNC server brings
+  its own keyboard and mouse. On a host that has a GPU it would hide the loss of it. See "Losing the
+  GPU is a refusal to start".
+- `_wlr_backends` (`headless,libinput`; `headless` with `_software_rendering`) — **asserted to contain
+  both**, or just `headless` with that switch. See "libinput is not optional here".
+- `_wlr_renderer` (`gles2`; `pixman` with `_software_rendering`) — asserted to be `gles2` or `vulkan`,
+  or `pixman` with that switch and only then. See "Losing the GPU is a refusal to start".
 - `_libseat_backend` (`noop`) — there is no seat and nothing to assign one; `input` group
   membership replaces logind/seatd.
 - `_no_devices` (`true`) — see "WLR_LIBINPUT_NO_DEVICES is mandatory, and is not what it sounds
@@ -147,6 +151,9 @@ GPU becomes a compositor that will not start, instead of one that comes up looki
 rasterises on the CPU. **Never set that variable**, and never set `WLR_RENDERER=pixman`; the role
 asserts against the latter.
 
+The one way to a compositor that draws on the CPU is to ask for it by name, with `_software_rendering`.
+It is for a host that has no GPU to lose.
+
 ## `sway --validate` is not a config check
 
 It looks like one and is not: sway 1.10.1's `--validate` **creates a backend**, so without
@@ -209,8 +216,8 @@ is owed and leaves the decision to an operator.
 and without `User=`/`PAMName=`/`TTYPath=`/`multi-user.target`; that the config sets the mode,
 execs the wrapper, mentions no Xwayland and binds no keys; that the wrapper publishes
 `$WAYLAND_DISPLAY` atomically and notifies readiness without ever naming a literal socket; that a
-second render changes nothing; and that four bad callers are refused **before anything is
-written** — no user, the software renderer, a backend list without libinput, and
+second render changes nothing; that a host with no GPU gets `pixman`, `headless` alone and no render
+node; and that four bad callers are refused **before anything is written** — no user, the software renderer, a backend list without libinput, and
 `multi-user.target` as a user unit's install target.
 
 It proves **nothing** about whether the compositor starts, whether EGL reaches the GPU, whether

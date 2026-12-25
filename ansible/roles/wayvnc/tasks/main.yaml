@@ -1,0 +1,53 @@
+---
+- name: Assert the required inputs
+  ansible.builtin.assert:
+    that:
+      - wayvnc_user | default('') | length > 0
+      - wayvnc_compositor_unit | default('') is match('^[A-Za-z0-9._@-]+\.service$')
+    fail_msg: wayvnc_user and wayvnc_compositor_unit are required (README, "Inputs")
+    quiet: true
+
+- name: Install wayvnc
+  ansible.builtin.apt:
+    name: wayvnc
+    state: present
+    install_recommends: false
+
+- name: Look up the account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ wayvnc_user }}"
+
+- name: Remember its uid and home
+  ansible.builtin.set_fact:
+    wayvnc_uid: "{{ ansible_facts['getent_passwd'][wayvnc_user][1] }}"
+    wayvnc_home: "{{ ansible_facts['getent_passwd'][wayvnc_user][4] }}"
+
+- name: Create the account's systemd user directory
+  ansible.builtin.file:
+    path: "{{ wayvnc_home }}/.config/systemd/user"
+    state: directory
+    owner: "{{ wayvnc_user }}"
+    group: "{{ wayvnc_user }}"
+    mode: "0755"
+
+- name: Write the unit
+  ansible.builtin.template:
+    src: wayvnc.service.j2
+    dest: "{{ wayvnc_home }}/.config/systemd/user/{{ wayvnc_unit_name }}"
+    owner: "{{ wayvnc_user }}"
+    group: "{{ wayvnc_user }}"
+    mode: "0644"
+  register: wayvnc_unit
+
+- name: Run it, and start it again when the unit changed
+  become: true
+  become_user: "{{ wayvnc_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ wayvnc_uid }}"
+  ansible.builtin.systemd_service:
+    name: "{{ wayvnc_unit_name }}"
+    scope: user
+    enabled: true
+    daemon_reload: "{{ wayvnc_unit is changed }}"
+    state: "{{ 'restarted' if wayvnc_unit is changed else 'started' }}"

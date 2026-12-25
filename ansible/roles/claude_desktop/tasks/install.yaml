@@ -1,0 +1,54 @@
+---
+- name: Download Anthropic's apt signing key
+  ansible.builtin.get_url:
+    url: "{{ claude_desktop_apt_gpg_key_url }}"
+    dest: "/etc/apt/keyrings/{{ claude_desktop_apt_source_name }}.asc"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the key's fingerprint
+  ansible.builtin.command: gpg --show-keys --with-colons /etc/apt/keyrings/{{ claude_desktop_apt_source_name }}.asc
+  register: claude_desktop_key
+  changed_when: false
+
+- name: Refuse a key that isn't Anthropic's
+  ansible.builtin.assert:
+    that:
+      - "claude_desktop_key.stdout is search('^fpr:+' ~ claude_desktop_apt_gpg_fingerprint ~ ':', multiline=True)"
+    fail_msg: "{{ claude_desktop_apt_gpg_key_url }} does not carry fingerprint {{ claude_desktop_apt_gpg_fingerprint }}"
+    quiet: true
+
+- name: Add the app's apt repository
+  ansible.builtin.deb822_repository:
+    name: "{{ claude_desktop_apt_source_name }}"
+    types: [deb]
+    uris: "{{ claude_desktop_apt_repo_url }}"
+    suites: [stable]
+    components: [main]
+    architectures: ["{{ claude_desktop_arch_map[ansible_facts['architecture']] }}"]
+    signed_by: "/etc/apt/keyrings/{{ claude_desktop_apt_source_name }}.asc"
+    state: present
+  register: claude_desktop_repo
+
+- name: Refresh apt for the new repository  # noqa no-handler
+  when: claude_desktop_repo.changed
+  ansible.builtin.apt:
+    update_cache: true
+
+# The package adds its repository by itself, but not when a source for it exists, so the one above has to come first.
+- name: Install the app
+  ansible.builtin.apt:
+    name: "{{ claude_desktop_packages }}"
+    state: present
+    install_recommends: false
+
+# gnome-keyring's own units start one for every account on the machine. Only this account needs one, and gets its own.
+- name: Keep the keyring off for every other account
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    scope: global
+    enabled: false
+  loop:
+    - gnome-keyring-daemon.service
+    - gnome-keyring-daemon.socket

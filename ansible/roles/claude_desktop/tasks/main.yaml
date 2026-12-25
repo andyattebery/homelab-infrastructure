@@ -1,0 +1,12 @@
+---
+- name: Check the inputs, the account and the TPM
+  ansible.builtin.include_tasks:
+    file: validate.yaml
+
+- name: Install the app from Anthropic's apt repository
+  ansible.builtin.include_tasks:
+    file: install.yaml
+
+- name: Run it as the account's user units
+  ansible.builtin.include_tasks:
+    file: service.yaml

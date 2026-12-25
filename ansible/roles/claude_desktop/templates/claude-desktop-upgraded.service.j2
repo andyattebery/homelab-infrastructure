@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Restart the Claude desktop app if it was upgraded
+
+[Service]
+Type=oneshot
+# One upgrade writes that file several times. Look once it is over.
+ExecStartPre=/bin/sleep 5
+ExecStart=/usr/local/bin/claude-desktop-restart-if-upgraded

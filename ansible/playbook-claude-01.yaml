@@ -17,7 +17,7 @@
 # Docker, mise, your shared Claude settings and CLAUDE.md, Claude's own mise and git dotfiles, its gh sign-in, its clone
 # of this repo with Ansible set up in it, 1Password's CLI with claude-01's token and the vault password, claude-01's ssh
 # key with Claude's ssh config, RackPeek, Home Assistant and UniFi for Claude, Syncthing for the notes and Claude's memory, and
-# Tailscale, in play 2, have no tag: only a full run applies them.
+# Tailscale, in play 2, have no tag: only a full run applies them. Nor has the last play, the Claude desktop app.
 #
 # docs/claude-01.md has the why and the traps.
 
@@ -146,6 +146,19 @@
             net:
               net0: "virtio={{ claude_01_mac_address }},bridge=vmbr0"
 
+        # For the desktop app: on a computer without a TPM, claude.ai signs it out every day or two. A software one, on shared storage,
+        # so it moves with the VM. Added once. A new one would be a new computer to claude.ai.
+        - name: A software TPM
+          when: claude_vm_lines | select('match', '^tpmstate0:') | list | length == 0
+          community.proxmox.proxmox_kvm:
+            node: "{{ claude_vm_node }}"
+            vmid: "{{ claude_vmid }}"
+            update: true
+            update_unsafe: true
+            tpmstate0:
+              storage: "{{ claude_storage }}"
+              version: "2.0"
+
         - name: Grow the disk to 64 GB
           community.proxmox.proxmox_disk:
             vmid: "{{ claude_vmid }}"
@@ -204,6 +217,13 @@
   gather_facts: false
 
   tasks:
+    # Play 1 may have restarted the VM, and waits for its address at home. From the Mac, Ansible goes to its Tailscale name, which
+    # answers a little later.
+    - name: Wait until Ansible reaches it
+      tags: [claude, baseline]
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
     - name: Gather facts
       tags: [claude, baseline]
       ansible.builtin.setup:
@@ -881,3 +901,65 @@
         success_msg: >-
           ticker active; longest gap {{ failover_gap.stdout.split()[0] }} s
           over {{ failover_gap.stdout.split()[1] }} lines
+
+# --------------------------------------------------------------------------------------
+# The Claude desktop app, so that chats on the phone have its built-in browser with the Mac closed. It opens web pages, so it runs in
+# an account of its own, away from Claude's, which holds the keys to the fleet. No tag: only a full run applies it.
+- name: The desktop app, a browser for chats
+  hosts: claude-01
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    # Brings the group tss and gives it the TPM. The account joins it before its user manager first starts, which keeps the groups it
+    # started with.
+    - name: Let a group use the TPM
+      ansible.builtin.apt:
+        name: tpm-udev
+        state: present
+
+    - name: Create the account the app runs as
+      ansible.builtin.user:
+        name: "{{ claude_01_desktop_user }}"
+        groups: [tss]
+        append: true
+        shell: /bin/bash
+        create_home: true
+        password: "!"
+        password_lock: true
+
+    - name: Authorize the fleet's ssh keys for it
+      ansible.builtin.import_role:
+        name: ssh_authorized_keys
+      vars:
+        ssh_authorized_keys_user: "{{ claude_01_desktop_user }}"
+
+    - name: Give it a screen nobody sits at
+      ansible.builtin.import_role:
+        name: sway_headless_wayland_session
+      vars:
+        sway_headless_wayland_session_user: "{{ claude_01_desktop_user }}"
+        sway_headless_wayland_session_software_rendering: true
+        # The CPU draws every frame.
+        sway_headless_wayland_session_refresh: 30
+
+    - name: Show that screen over ssh
+      ansible.builtin.import_role:
+        name: wayvnc
+      vars:
+        wayvnc_user: "{{ claude_01_desktop_user }}"
+        wayvnc_compositor_unit: sway-headless-wayland.service
+
+    - name: Install Firefox, which the app's sign-in opens
+      ansible.builtin.import_role:
+        name: firefox
+
+    - name: Run the app
+      ansible.builtin.import_role:
+        name: claude_desktop
+      vars:
+        claude_desktop_user: "{{ claude_01_desktop_user }}"
+        claude_desktop_compositor_unit: sway-headless-wayland.service

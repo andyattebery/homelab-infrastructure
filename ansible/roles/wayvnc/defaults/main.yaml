@@ -1,0 +1,12 @@
+---
+# REQUIRED, asserted in tasks/main.yaml:
+#   wayvnc_user             the account whose screen is shown, and whose user manager runs the unit. Lingering has to be on
+#   wayvnc_compositor_unit  the user unit of the Wayland compositor it attaches to
+
+# Where the compositor's unit writes WAYLAND_DISPLAY. systemd's %t is the account's runtime directory.
+wayvnc_environment_file: "%t/wayland-session.env"
+
+wayvnc_unit_name: wayvnc.service
+
+# The socket a viewer connects to, in the account's runtime directory, which nobody else can enter.
+wayvnc_socket_name: wayvnc.sock

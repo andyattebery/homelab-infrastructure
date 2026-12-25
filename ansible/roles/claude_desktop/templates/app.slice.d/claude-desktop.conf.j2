@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# The limit is here and not in claude-desktop.service, because the app moves its main process out of that unit when it starts
+# (README, "What the app starts"). This slice holds everything the account's user manager runs.
+[Slice]
+MemoryMax={{ claude_desktop_memory_max }}
+# Otherwise the app would fill the swap first, where there is any.
+MemorySwapMax=0

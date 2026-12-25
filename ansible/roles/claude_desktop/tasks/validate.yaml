@@ -1,0 +1,42 @@
+---
+- name: Assert the required inputs
+  ansible.builtin.assert:
+    that:
+      - claude_desktop_user | default('') | length > 0
+      - claude_desktop_compositor_unit | default('') is match('^[A-Za-z0-9._@-]+\.service$')
+    fail_msg: claude_desktop_user and claude_desktop_compositor_unit are required (README, "Inputs")
+    quiet: true
+
+- name: Look up the account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ claude_desktop_user }}"
+
+- name: Remember its uid and home
+  ansible.builtin.set_fact:
+    claude_desktop_uid: "{{ ansible_facts['getent_passwd'][claude_desktop_user][1] }}"
+    claude_desktop_home: "{{ ansible_facts['getent_passwd'][claude_desktop_user][4] }}"
+
+# Asked of the account's user manager, which starts the app. It keeps the groups it started with, so an account that joined the
+# TPM's group later still fails here until the next reboot. It opens the device, because `test -r` as a program looks only at the
+# account's own group on Ubuntu 26.04 (rust-coreutils 0.10.0).
+- name: Ask the account's user manager whether it can open the TPM
+  when: claude_desktop_require_tpm | bool
+  become: true
+  become_user: "{{ claude_desktop_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ claude_desktop_uid }}"
+  ansible.builtin.command:
+    argv: [systemd-run, --user, --quiet, --wait, --collect, sh, -c, "exec 3<>{{ claude_desktop_tpm_device }}"]
+  register: claude_desktop_tpm
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to go on without it
+  when: claude_desktop_require_tpm | bool
+  ansible.builtin.assert:
+    that: claude_desktop_tpm.rc == 0
+    fail_msg: >-
+      {{ claude_desktop_user }}'s user manager can't open {{ claude_desktop_tpm_device }}. Without it claude.ai signs the app out every
+      day or two. Either the machine has no TPM, or the account joined the TPM's group after its user manager started: then reboot.
+    quiet: true

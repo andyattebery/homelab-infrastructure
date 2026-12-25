@@ -1,0 +1,37 @@
+---
+# REQUIRED, asserted in tasks/validate.yaml:
+#   claude_desktop_user             the account the app runs as. It exists already, with lingering on
+#   claude_desktop_compositor_unit  the user unit of the Wayland compositor the app draws on
+
+# Where the compositor's unit writes WAYLAND_DISPLAY. systemd's %t is the account's runtime directory.
+claude_desktop_environment_file: "%t/wayland-session.env"
+
+# Without a TPM that the account can open, claude.ai signs the app out every day or two (README, "The TPM"). false is for a test.
+claude_desktop_require_tpm: true
+claude_desktop_tpm_device: /dev/tpmrm0
+
+# Everything the account's user manager runs: the app, all it starts, and the screen. Over this the kernel ends the app and systemd starts
+# it again. No MemoryHigh, which would slow it to a crawl.
+claude_desktop_memory_max: 3G
+
+claude_desktop_apt_source_name: claude-desktop
+claude_desktop_apt_repo_url: https://downloads.claude.ai/claude-desktop/apt/stable
+claude_desktop_apt_gpg_key_url: https://downloads.claude.ai/claude-desktop/key.asc
+# The fingerprint Anthropic publishes (code.claude.com/docs/en/desktop-linux).
+claude_desktop_apt_gpg_fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+claude_desktop_arch_map: {x86_64: amd64, aarch64: arm64}
+
+# One version, such as 19.39161.7. Only the test sets it, to start from an older one.
+claude_desktop_version: ""
+
+# Installed without the recommended packages, which would bring QEMU for tasks in a local virtual machine.
+claude_desktop_packages:
+  - "claude-desktop{{ ('=' ~ claude_desktop_version) if claude_desktop_version else '' }}"
+  # Keeps the sign-in. The app refuses to save it any other way.
+  - gnome-keyring
+  - libasound2t64
+  # The app needs one of five packages that can move a file to the trash. apt takes the first, and that one brings 91 of KDE's.
+  - libglib2.0-bin
+  # A server has next to no fonts, and Claude reads pages from pictures.
+  - fonts-liberation
+  - fonts-noto-color-emoji

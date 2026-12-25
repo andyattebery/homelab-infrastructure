@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description=The Claude desktop app's keyring, opened with a password from a file
+
+[Service]
+# "Up" means that it owns this name, which it takes after it has opened the keyring.
+Type=dbus
+BusName=org.freedesktop.secrets
+StandardInput=file:%h/.config/claude-desktop/keyring-password
+ExecStart=/usr/bin/gnome-keyring-daemon --foreground --unlock --components=secrets
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

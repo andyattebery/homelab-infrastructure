@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Notice an upgrade of the Claude desktop app
+
+[Path]
+PathChanged=/var/lib/dpkg/status
+
+[Install]
+WantedBy=default.target

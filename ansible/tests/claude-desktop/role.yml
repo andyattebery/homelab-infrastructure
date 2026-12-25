@@ -1,0 +1,43 @@
+---
+# The roles as playbook-claude-01.yaml uses them, without a TPM, which a container doesn't have.
+- name: The desktop app on a stand-in
+  hosts: claude_desktop_test
+  become: true
+
+  vars:
+    claude_desktop_require_tpm: false
+
+  tasks:
+    - name: Create the account the app runs as
+      ansible.builtin.user:
+        name: claude-desktop
+        shell: /bin/bash
+        create_home: true
+        password: "!"
+        password_lock: true
+
+    - name: Give it a screen nobody sits at
+      ansible.builtin.import_role:
+        name: sway_headless_wayland_session
+      vars:
+        sway_headless_wayland_session_user: claude-desktop
+        sway_headless_wayland_session_software_rendering: true
+        sway_headless_wayland_session_refresh: 30
+
+    - name: Show that screen over ssh
+      ansible.builtin.import_role:
+        name: wayvnc
+      vars:
+        wayvnc_user: claude-desktop
+        wayvnc_compositor_unit: sway-headless-wayland.service
+
+    - name: Install Firefox, which the app's sign-in opens
+      ansible.builtin.import_role:
+        name: firefox
+
+    - name: Run the app
+      ansible.builtin.import_role:
+        name: claude_desktop
+      vars:
+        claude_desktop_user: claude-desktop
+        claude_desktop_compositor_unit: sway-headless-wayland.service

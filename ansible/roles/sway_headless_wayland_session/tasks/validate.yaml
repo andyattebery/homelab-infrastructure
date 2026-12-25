@@ -14,6 +14,7 @@
     quiet: true
 
 - name: Assert the render node is a render node
+  when: not sway_headless_wayland_session_software_rendering | bool
   ansible.builtin.assert:
     that:
       - sway_headless_wayland_session_render_node | default('') is match('^/dev/dri/renderD[0-9]+$')
@@ -28,6 +29,7 @@
     quiet: true
 
 - name: Assert the renderer is a hardware renderer
+  when: not sway_headless_wayland_session_software_rendering | bool
   ansible.builtin.assert:
     that:
       - sway_headless_wayland_session_wlr_renderer | default('') in ['gles2', 'vulkan']
@@ -42,6 +44,7 @@
 # no way to receive input at all, which on a machine whose purpose is remote input is total
 # failure presenting as a working desktop.
 - name: Assert the backend list includes libinput
+  when: not sway_headless_wayland_session_software_rendering | bool
   ansible.builtin.assert:
     that:
       - "'libinput' in sway_headless_wayland_session_wlr_backends | default('')"
@@ -51,6 +54,18 @@
       '{{ sway_headless_wayland_session_wlr_backends | default('<unset>') }}'. headless supplies
       the output, libinput supplies INPUT -- and there is no XTest on Wayland, so a compositor
       without the libinput backend can never receive a keystroke. It looks entirely healthy.
+    quiet: true
+
+# The other half of the switch for a host with no GPU: one that asks for the CPU gets the CPU, and not a mix of both.
+- name: Assert that drawing on the CPU is all of it
+  when: sway_headless_wayland_session_software_rendering | bool
+  ansible.builtin.assert:
+    that:
+      - sway_headless_wayland_session_wlr_renderer == 'pixman'
+      - "'headless' in sway_headless_wayland_session_wlr_backends"
+    fail_msg: >-
+      sway_headless_wayland_session_software_rendering is on, so the renderer has to be pixman and the backends have to include
+      headless. Got '{{ sway_headless_wayland_session_wlr_renderer }}' and '{{ sway_headless_wayland_session_wlr_backends }}'.
     quiet: true
 
 - name: Assert the sway config path is not the packaged conffile

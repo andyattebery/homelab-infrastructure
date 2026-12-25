@@ -39,12 +39,18 @@ claude_01_rc_loop: /usr/local/bin/claude-rc-loop
 claude_01_playwright_mcp_port: 8931
 claude_01_playwright_mcp_url: "http://127.0.0.1:{{ claude_01_playwright_mcp_port }}/mcp"
 
+# The account the Claude desktop app runs as. Its browser opens whatever page a chat asks for, so it gets nothing of Claude's: no Docker,
+# no ssh key, no vault password.
+claude_01_desktop_user: claude-desktop
+
 # apt installs of Claude Code don't update themselves, so unattended-upgrades takes its repo too.
 # The values are the repo's own Release file (Origin: Anthropic, Codename: stable; it has no Suite),
 # in geerlingguy.security's documented format. New sessions start on an upgraded version without
 # a server restart.
 security_autoupdate_additional_origins:
   - "origin=Anthropic,codename=stable"
+  # Firefox, which the desktop app's sign-in opens. Without this line it is never updated.
+  - "site=packages.mozilla.org"
 
 # gh's sign-in for Claude: a fine-grained token made for claude-01, for this repo and the dotfiles, with Contents read
 # and write. From 1Password's Home Lab › Github - Tokens (vault.yaml.tpl).

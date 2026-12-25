@@ -15,7 +15,7 @@
 #
 # The account needs `loginctl enable-linger` or the manager does not exist while logged out.
 [Unit]
-Description=Headless sway compositor on {{ sway_headless_wayland_session_render_node }}
+Description=Headless sway compositor {{ 'drawing on the CPU' if sway_headless_wayland_session_software_rendering | bool else 'on ' ~ sway_headless_wayland_session_render_node }}
 Documentation=file://{{ sway_headless_wayland_session_config_path }}
 
 [Service]
@@ -30,7 +30,9 @@ TimeoutStartSec={{ sway_headless_wayland_session_start_timeout_seconds }}
 # of them.
 Environment=WLR_BACKENDS={{ sway_headless_wayland_session_wlr_backends }}
 Environment=WLR_RENDERER={{ sway_headless_wayland_session_wlr_renderer }}
+{% if not sway_headless_wayland_session_software_rendering | bool %}
 Environment=WLR_RENDER_DRM_DEVICE={{ sway_headless_wayland_session_render_node }}
+{% endif %}
 Environment=LIBSEAT_BACKEND={{ sway_headless_wayland_session_libseat_backend }}
 {% if sway_headless_wayland_session_no_devices | bool %}
 # Suppresses the startup abort wlroots takes when libinput has zero devices. A compositor whose

@@ -22,18 +22,22 @@ sway_headless_wayland_session_refresh: 60
 # backend, which never loads here, so setting it would have no effect at all.
 sway_headless_wayland_session_render_node: /dev/dri/renderD128
 
+# For a host with no GPU at all, such as a VM. The CPU then draws (pixman), no render node is asked for, and no input device either,
+# because a VNC server brings its own keyboard and mouse. Off by default: a host that has a GPU and loses it still refuses to start.
+sway_headless_wayland_session_software_rendering: false
+
 # headless for the output, libinput for INPUT. The X11 role this replaced used `headless`
 # alone, because everything it displayed reached it through Xwayland's XTest. There is no XTest
 # on Wayland, so the compositor has to own real evdev devices and the libinput backend is what
 # opens them.
-sway_headless_wayland_session_wlr_backends: headless,libinput
+sway_headless_wayland_session_wlr_backends: "{{ 'headless' if sway_headless_wayland_session_software_rendering | bool else 'headless,libinput' }}"
 
 # gles2 and never pixman. A SAFETY DEVICE, not a preference: wlroots refuses to initialise EGL on
 # a software device unless WLR_RENDERER_ALLOW_SOFTWARE is set ("Software rendering detected,
 # please use the WLR_RENDERER_ALLOW_SOFTWARE environment variable to proceed", render/egl.c). So
 # losing the GPU becomes a compositor that WILL NOT START rather than a desktop that comes up and
 # quietly rasterises on the CPU. Never set that variable.
-sway_headless_wayland_session_wlr_renderer: gles2
+sway_headless_wayland_session_wlr_renderer: "{{ 'pixman' if sway_headless_wayland_session_software_rendering | bool else 'gles2' }}"
 
 # No seat manager. libseat's noop backend plus `input` group membership replaces logind/seatd:
 # there is no seat to be assigned, and nothing to assign it.

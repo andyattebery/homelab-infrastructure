@@ -2,7 +2,8 @@
 
 claude-01 is VM 130 on vm-host-02. It runs Claude Code's Remote Control server, so Claude Code sessions are
 started and continued from the Claude app (iPhone), the Mac's Claude app and claude.ai while the Mac is
-closed. It is headless: no desktop, and no browser but the Playwright MCP server's. Computer use isn't available on Linux.
+closed. Nobody sits at it, and it has no monitor. Claude Code's sessions have the Playwright MCP server's browser. The Claude desktop
+app runs beside them for the phone's chats, on a screen of its own (The desktop app, below). Computer use isn't available on Linux.
 
 Claude changes, deploys and pushes the homelab from its clone of this repo, as it does from the Mac's (Working from here, below).
 
@@ -45,7 +46,7 @@ one of the two has deployed and not pushed, a run from the other would take back
 - **`nix/secrets/vars.nix.tpl`:** fill `vars.nix` again (The NixOS hosts, below).
 
 **A rebuilt claude-01** has a clone with Ansible after its full run. Then fill every vault and `vars.nix`, and do the one-time
-sign-ins.
+sign-ins and the desktop app's.
 
 ## How it is built
 
@@ -56,7 +57,7 @@ sign-ins.
 | `playbook-prod-proxmox-cluster.yaml` | `ha` | `vm:130` and `ha-group-claude` |
 | `playbook-claude-01.yaml` | `vm` | Clone, size, cloud-init, MAC, disk and start, through the token, on whichever node holds the VM |
 | `playbook-claude-01.yaml` | `claude` | Claude Code from Anthropic's apt repo, the `claude` account, the Remote Control user unit |
-| `playbook-claude-01.yaml` | (none) | Docker and mise, for Claude to run this repo; your shared Claude settings and `CLAUDE.md`; Claude's own mise and git dotfiles, its gh sign-in, its clone of this repo with Ansible set up in it, 1Password's CLI with claude-01's token and the vault password, claude-01's ssh key with Claude's ssh config, RackPeek, Home Assistant and UniFi for Claude, Syncthing for the notes and Claude's memory, and Tailscale. Only a full run applies them |
+| `playbook-claude-01.yaml` | (none) | Docker and mise, for Claude to run this repo; your shared Claude settings and `CLAUDE.md`; Claude's own mise and git dotfiles, its gh sign-in, its clone of this repo with Ansible set up in it, 1Password's CLI with claude-01's token and the vault password, claude-01's ssh key with Claude's ssh config, RackPeek, Home Assistant and UniFi for Claude, Syncthing for the notes and Claude's memory, Tailscale, and the Claude desktop app in an account of its own. Only a full run applies them |
 | `playbook-claude-01.yaml` | `playwright_mcp` | The Playwright MCP server's container, and its entry in Claude's config |
 | `playbook-claude-01.yaml` | `baseline` | `configure_server` |
 | `playbook-claude-01.yaml` | `rc_restart`, `reboot`, `failover_test`, `failover_away`, `failover_home` | On demand only (`never`); see "Checks" |
@@ -85,6 +86,9 @@ too, while vm-host-02 is in maintenance. With vm-host-02 down, it can't run at a
   - Its sessions run under the account's user manager, which keeps the groups it started with. After adding
     `claude` to a group, reboot (`--tags reboot`). A new VM doesn't need that: the playbook adds it to `docker`
     before that manager first starts.
+- **`claude-desktop`** is the account the Claude desktop app runs as. It has no password, no sudo, no Docker and none of Claude's keys,
+  because the app's browser opens whatever page a chat asks for. It is in the group `tss`, which may use the TPM. The keys that log in
+  to `claude` log in to it, too.
 
 ## Remote Control
 
@@ -106,6 +110,12 @@ restart (SIGTERM) and for a reboot as well as for Ctrl+C. Two rules protect it:
 - **Never `--no-create-session-in-dir`.** With it, a stop archives the server's sessions.
 
 A restart loses only what was in flight: a running turn, a command Claude had started.
+
+**Claude Code's sign-in ends 28 days after it was made,** and using it doesn't extend it. Remote Control then stops. To see the date, and
+to renew it:
+
+    sudo -iu claude claude auth status --text | grep Sign-in
+    ssh -t claude@claude-01 claude auth login        # then, on the Mac: playbook-claude-01.yaml --tags rc_restart
 
 **Where sessions start:**
 - **The Claude app:** Code → Devices → claude-01 → a folder.
@@ -337,9 +347,40 @@ gets it when it is restarted.
   so it can't upload a file from a project unless it is copied there first.
 - **Updates:** the image is `latest`, pulled by each run of the tag.
 
+## The desktop app
+
+It gives ordinary chats on the phone a browser at home: the app's built-in one, which opens pages from this network's address. In the
+chat, pick claude-01 in the devices list, and say "built-in browser", or Claude may take its cloud browser.
+
+Claude Code's sessions don't use it. They run under `claude remote-control`, and have Playwright's browser. The phone's Code tab lists
+claude-01 once, as it did before the app.
+
+A full run installs it, with four roles: `sway_headless_wayland_session` (a screen, drawn by the CPU), `wayvnc`, `firefox` (the app's
+sign-in opens a browser) and `claude_desktop`. While nobody uses it, all that its account runs takes 2 % of a core and about 650 MB, and
+as much again as file cache. Over 3 GB the app is ended, and starts again. To see what it takes, ask the account's slice, because the
+app's own unit holds only part of it: `systemctl --user show app.slice -p MemoryCurrent -p CPUUsageNSec`.
+
+**To see its screen,** from the Mac. The first line stays open:
+
+    ssh -N -L 5901:/run/user/$(ssh claude-desktop@claude-01 id -u)/wayvnc.sock claude-desktop@claude-01
+    open -a "Screens 4" vnc://localhost:5901
+
+Not with Apple's Screen Sharing: wayvnc refuses its version of the protocol. No Claude window there?
+`ssh claude-desktop@claude-01 systemctl --user restart claude-desktop`.
+
+- **Signing in again:** nothing says that the app is signed out, and its unit stays `active`. A chat then can't reach the browser, or
+  takes the cloud one. Sign in in its window. If Firefox opens, finish there, and close it. Then switch from the Code tab to the chats
+  and open the settings once: only then did the phone list claude-01.
+- **The TPM** is a software one (`tpmstate0`, on `pve_pool`), and moves with the VM. claude.ai knows this computer by a key in it.
+  Without one it signs the app out every 18 to 48 hours. `~/.config/Claude/logs/main.log` has to say `device_id keyed`.
+- **What the browser opened** shows in `in-app-browser.log`, in the same folder, as far as the pages wrote to their console.
+- **Updates** come with unattended-upgrades, about every two days. The app then restarts, and what it was doing is lost.
+- **After a rebuild** it is a new computer: sign in as above, and remove the old claude-01 from the Claude account's list of devices. Both
+  need you, because they happen in your Claude account.
+
 ## One-time sign-ins
 
-Each runs in an ssh session as `claude`. Nothing on the machine holds a browser session.
+Each runs in an ssh session as `claude`. Only the desktop app's account holds a browser session (above).
 
     ssh -t claude@claude-01 claude auth login        # open the URL elsewhere, paste the code back
     ssh -t claude@claude-01 tmux attach -t claude-rc # answer the trust prompt and "Enable Remote Control?"
@@ -391,8 +432,8 @@ PVE's reboot, which applies pending changes. With `force` it would be a reset, w
 
 community.proxmox 2.0.0 reports `changed=True` on any update, whether or not anything differs. Play 1
 reads `qm config` first, on the node that holds the VM, and runs each update only when the live config
-lacks a declared line. `net` is one of the options plain `update` refuses, so the vault MAC goes
-through `update_unsafe`, and that task is given nothing else.
+lacks a declared line. `net` is one of the options plain `update` refuses, and so is the TPM.
+Each goes through `update_unsafe` in a task of its own, which is given nothing else.
 
 ### Implicit fact gathering reaches the VM on a `--tags vm` run
 

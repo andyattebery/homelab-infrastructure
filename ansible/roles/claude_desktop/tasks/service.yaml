@@ -1,0 +1,59 @@
+---
+- name: Create the app's folders
+  ansible.builtin.file:
+    path: "{{ claude_desktop_home }}/{{ item.path }}"
+    state: directory
+    owner: "{{ claude_desktop_user }}"
+    group: "{{ claude_desktop_user }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: .config/systemd/user, mode: "0755"}
+    - {path: .config/systemd/user/app.slice.d, mode: "0755"}
+    - {path: .config/claude-desktop, mode: "0700"}
+
+# gnome-keyring makes no keyring without a password. This one guards nothing: it lies beside what it opens.
+- name: Make the keyring's password, once
+  become: true
+  become_user: "{{ claude_desktop_user }}"
+  ansible.builtin.shell:
+    cmd: umask 077; head -c 32 /dev/urandom | base64 > {{ claude_desktop_home }}/.config/claude-desktop/keyring-password
+    creates: "{{ claude_desktop_home }}/.config/claude-desktop/keyring-password"
+
+- name: Install the script that restarts the app after an upgrade
+  ansible.builtin.template:
+    src: claude-desktop-restart-if-upgraded.sh.j2
+    dest: /usr/local/bin/claude-desktop-restart-if-upgraded
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ claude_desktop_home }}/.config/systemd/user/{{ item }}"
+    owner: "{{ claude_desktop_user }}"
+    group: "{{ claude_desktop_user }}"
+    mode: "0644"
+  loop:
+    - app.slice.d/claude-desktop.conf
+    - claude-desktop-keyring.service
+    - claude-desktop.service
+    - claude-desktop-upgraded.path
+    - claude-desktop-upgraded.service
+  register: claude_desktop_units
+
+- name: Run it all, and start it again when a unit changed
+  become: true
+  become_user: "{{ claude_desktop_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ claude_desktop_uid }}"
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    scope: user
+    enabled: true
+    daemon_reload: "{{ claude_desktop_units is changed }}"
+    state: "{{ 'restarted' if claude_desktop_units is changed else 'started' }}"
+  loop:
+    - claude-desktop-keyring.service
+    - claude-desktop.service
+    - claude-desktop-upgraded.path

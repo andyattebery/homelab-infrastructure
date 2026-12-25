@@ -2,14 +2,15 @@
 
 Installs Firefox from Mozilla's own apt repository, and pins that origin.
 
-Debian's archive carries only `firefox-esr`. This role exists for hosts that want the current
-release, or any other channel Mozilla publish, without hand-managing a third-party source.
+Debian's archive carries only `firefox-esr`, and Ubuntu's `firefox` package only installs the snap.
+This role exists for hosts that want the current release, or any other channel Mozilla publish,
+without hand-managing a third-party source.
 
 ## Status: Production
 
-Deployed 2026-09-12. The apt source is proven on both architectures in
-`ansible/tests/vdesktop/`, and the pin is proven load-bearing there rather than asserted: the
-test applies the role at priority 1000, re-applies at 100, and requires the winning
+Deployed on Ubuntu 26.04. On Debian 13 only the tests use it. The apt source is proven on both
+architectures in `ansible/tests/vdesktop/`, and the pin is proven load-bearing there rather than
+asserted: the test applies the role at priority 1000, re-applies at 100, and requires the winning
 `firefox-esr` version to change (Mozilla 153.2.0 against Debian 140.15.0).
 
 ## Inputs
@@ -41,13 +42,12 @@ Optional:
 ## Example
 
 ```yaml
-- name: Configure the apt repository and pin
-  ansible.builtin.include_role:
+- name: Install Firefox, which the app's sign-in opens
+  ansible.builtin.import_role:
     name: firefox
-    tasks_from: apt_repo.yaml
 ```
 
-A full example lands here when `tasks/main.yaml` exists.
+`tasks_from: apt_repo.yaml` sets up the repository and the pin, and installs nothing.
 
 ## One suite, not one per codename
 
@@ -67,18 +67,37 @@ channel by setting `firefox_package`, never by pinning a version.
 
 ## What the pin is actually for
 
-Not `firefox`. Debian trixie ships no package by that name, so nothing contests it and a pin
+On Debian, not `firefox`. Trixie ships no package by that name, so nothing contests it and a pin
 there would be invisible.
 
-The pin is about **`firefox-esr`, which both archives ship**. Mozilla's ESR is numerically far
-ahead of Debian's, so without a pin anything that pulls `firefox-esr` silently migrates to
-Mozilla's build on version alone. The pin makes that a decision rather than an accident, in
-whichever direction you want it.
+On Ubuntu, `firefox` itself. Ubuntu's package of that name only installs the snap, and its version
+(`1:1snap1-0ubuntu9.1` on 26.04) beats every one of Mozilla's because of the leading `1:`. Without
+the pin, apt picks that one. `ansible/tests/claude-desktop/` checks that it doesn't.
+
+On Debian the pin is about **`firefox-esr`, which both archives ship**. Mozilla's ESR is
+numerically far ahead of Debian's, so without a pin anything that pulls `firefox-esr` silently
+migrates to Mozilla's build on version alone. The pin makes that a decision rather than an
+accident, in whichever direction you want it.
 
 This is measured, not asserted. `verify-firefox-repo.yml` applies the role at priority 1000,
 re-applies it at 100, and asserts the winner changes — currently Mozilla's
 `153.2.0esr~build1` against Debian's `140.15.0esr-1~deb13u1`. If those ever come out equal the
 pin has stopped doing anything and the test fails, which is the point.
+
+## Updates: unattended-upgrades ignores the pin
+
+It takes packages only from the origins it is allowed, and Mozilla's isn't one by default. Firefox
+then stays at the version this role installed, with no message. Allow it where the host's origins
+are set:
+
+```yaml
+security_autoupdate_additional_origins:
+  - "site=packages.mozilla.org"
+```
+
+Measured on Ubuntu 26.04 with one release to go (`unattended-upgrade --dry-run`, 2026-12-24): with
+geerlingguy.security's origins, and with Ubuntu's default ones, it left Firefox alone. With this
+line it took the new release.
 
 ## Predecessors are removed before the new source is written
 

@@ -1,0 +1,14 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# The app doesn't update itself on Linux: apt replaces its files while it runs. Once the package is whole again and isn't the version
+# that runs, restart the app. Run by claude-desktop-upgraded.service, as the app's account.
+set -eu
+installed=$(dpkg-query --show --showformat='${db:Status-Status} ${Version}' claude-desktop)
+running=$(cat "$XDG_RUNTIME_DIR/claude-desktop.version" 2>/dev/null || echo none)
+case $installed in
+    "installed $running") ;;
+    "installed "*)
+        echo "installed: ${installed#installed }, running: $running. Restarting."
+        systemctl --user try-restart claude-desktop.service
+        ;;
+esac

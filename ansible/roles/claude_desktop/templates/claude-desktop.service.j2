@@ -1,0 +1,24 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Claude desktop app
+After={{ claude_desktop_compositor_unit }} claude-desktop-keyring.service
+Requires={{ claude_desktop_compositor_unit }} claude-desktop-keyring.service
+
+[Service]
+Type=exec
+EnvironmentFile={{ claude_desktop_environment_file }}
+Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
+# With a locked keyring the app would run, and forget the sign-in at its next start.
+ExecStartPre=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do test "$$(busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked 2>/dev/null)" = "b false" && exit 0; sleep 1; done; echo "the keyring is locked" >&2; exit 1'
+# What claude-desktop-restart-if-upgraded compares with.
+ExecStartPre=/bin/sh -c "dpkg-query --show --showformat='$${Version}' claude-desktop > %t/claude-desktop.version"
+# On sway the app doesn't find the keyring by itself.
+ExecStart=/usr/bin/claude-desktop --password-store=gnome-libsecret --ozone-platform=wayland
+# What the app started, Firefox for one, is in a scope outside this unit, and would stay.
+ExecStopPost=-/usr/bin/systemctl --user stop "app-*.scope"
+Restart=always
+RestartSec=10s
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=default.target

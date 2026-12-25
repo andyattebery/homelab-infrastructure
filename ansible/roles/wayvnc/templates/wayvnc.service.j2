@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+[Unit]
+Description=wayvnc on a UNIX socket: no port, no password, only this account can open it
+After={{ wayvnc_compositor_unit }}
+# Not Requires=: a viewer must not be able to take the compositor down with it.
+Wants={{ wayvnc_compositor_unit }}
+
+[Service]
+Type=simple
+EnvironmentFile={{ wayvnc_environment_file }}
+ExecStart=/usr/bin/wayvnc --unix-socket %t/{{ wayvnc_socket_name }}
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

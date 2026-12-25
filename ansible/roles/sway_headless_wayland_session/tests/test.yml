@@ -328,6 +328,41 @@
             fail_msg: "re-rendering reported a change; the role is not idempotent"
             success_msg: "second render: no changes"
 
+        # ---------- 3. a host with no GPU ----------
+        # The switch turns three refusals around, and control 2 below shows that nothing else does.
+        - name: Render for a host with no GPU
+          vars:
+            <<: *fixture
+            sway_headless_wayland_session_config_path: "{{ _tmp.path }}/software/sway.conf"
+            sway_headless_wayland_session_script_path: "{{ _tmp.path }}/software/session.sh"
+            sway_headless_wayland_session_unit_directory_path: "{{ _tmp.path }}/software"
+            sway_headless_wayland_session_software_rendering: true
+            # Not a render node, which nobody asks about any more.
+            sway_headless_wayland_session_render_node: ""
+          ansible.builtin.include_role:
+            name: sway_headless_wayland_session
+            tasks_from: configure.yaml
+
+        - name: Read its unit back
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/software/sway-headless-wayland.service"
+          register: _software_unit
+
+        - name: The CPU draws, and no GPU or input device is asked for
+          vars:
+            _directives: >-
+              {{ (_software_unit.content | b64decode).splitlines() | select('match', '[A-Za-z][A-Za-z]*=') | list }}
+          ansible.builtin.assert:
+            that:
+              - _directives | length > 0
+              - "'Description=Headless sway compositor drawing on the CPU' in _directives"
+              - "'Environment=WLR_RENDERER=pixman' in _directives"
+              - "'Environment=WLR_BACKENDS=headless' in _directives"
+              - _directives | select('match', 'Environment=WLR_RENDER_DRM_DEVICE') | list | length == 0
+              - "'Type=notify' in _directives"
+            fail_msg: "the unit for a host with no GPU is wrong. directives: {{ _directives }}"
+            success_msg: "no GPU: pixman, headless alone, no render node"
+
         # ---------- control 1 ----------
         # Every control constructs a broken CALLER, not a broken role.
         - name: A caller with no user is refused
