@@ -192,3 +192,23 @@
     #         daily: 30
     #         monthly: 1
     #         yearly: 0
+
+    # The sign of life for healthchecks.io. Everything that alerts runs on this machine, so when it goes down, nothing here can say so.
+    # At the end, after everything it asks, and so that a healthchecks.io that doesn't answer keeps nothing else from being deployed.
+    - role: healthchecks_checks
+      vars:
+        healthchecks_checks_url: https://healthchecks.io
+        healthchecks_checks_api_key: "{{ healthchecks_io_api_key }}"
+        healthchecks_checks: "{{ healthchecks_io_checks }}"
+      tags: [dead_mans_switch, healthchecks]
+    - role: dead_mans_switch
+      vars:
+        dead_mans_switch_ping_url: "https://hc-ping.com/{{ healthchecks_checks_uuids['docker-01 alerting'] }}"
+        # Every service here that sends alerts. One that is retired has to leave this list, or the alarm stays on.
+        dead_mans_switch_pages:
+          - "https://grafana.{{ domain_name }}/api/health"
+          - "https://prometheus.{{ domain_name }}/-/healthy"
+          - "https://healthchecks.{{ domain_name }}/api/v3/status/"
+          - "https://uptime-kuma.{{ domain_name }}/"
+          - "https://beszel.{{ domain_name }}/api/health"
+      tags: [dead_mans_switch, healthchecks]

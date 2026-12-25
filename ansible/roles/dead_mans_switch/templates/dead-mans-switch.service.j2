@@ -1,0 +1,15 @@
+# Written by Ansible (role dead_mans_switch).
+[Unit]
+Description=Tell a check outside the house that the services that send alerts answer
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+# systemd runs these in order and stops at the first that fails. So a page that doesn't answer holds the sign of life back.
+{% for page in dead_mans_switch_pages %}
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 10 --retry 3 --output /dev/null {{ page }}
+{% endfor %}
+# The sign of life.
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 10 --retry 5 --output /dev/null {{ dead_mans_switch_ping_url }}

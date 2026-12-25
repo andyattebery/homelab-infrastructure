@@ -20,3 +20,10 @@ healthchecks_checks:
   - name: "rackpeek-sync"
     schedule: "46 * * * *"
     grace_hours: 6
+
+# Its check at healthchecks.io, outside the house (roles/dead_mans_switch). The name is what the message on the phone begins with.
+healthchecks_io_api_key: "{{ vault_healthchecks_io_api_key }}"
+healthchecks_io_checks:
+  - name: "docker-01 alerting"
+    schedule: "*/10 * * * *"
+    grace_hours: 2

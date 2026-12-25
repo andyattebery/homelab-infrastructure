@@ -63,6 +63,12 @@ Declare it in the `host_vars` of the machine whose job pings it, and look its UU
 playbook then makes the check right before the job. `playbook-healthchecks.yaml` makes and updates the checks of all machines at
 once, and logs in to none of them.
 
+## A check on another server
+
+A second call of the role, with its own `healthchecks_checks_url`, key and list, makes checks there. In this repo that is the one at
+healthchecks.io, for `roles/dead_mans_switch`. Only that machine's playbook makes it, `playbook-healthchecks.yaml` doesn't. The UUIDs of
+both servers end up in the same fact, so no two checks may share a name.
+
 ## What it does to a check that exists
 
 It sets the schedule, the time zone, the grace time and the integrations to what the repo says. The UUID, the pings and

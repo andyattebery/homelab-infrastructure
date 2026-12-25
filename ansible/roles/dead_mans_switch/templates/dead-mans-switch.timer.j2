@@ -1,0 +1,9 @@
+# Written by Ansible (role dead_mans_switch).
+[Unit]
+Description=Start dead-mans-switch.service on {{ dead_mans_switch_on_calendar }}
+
+[Timer]
+OnCalendar={{ dead_mans_switch_on_calendar }}
+
+[Install]
+WantedBy=timers.target

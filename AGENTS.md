@@ -1,3 +1,17 @@
+## What this repo is for
+
+The homelab is described here so that the user never has to click it together by hand. The goal: every machine, service,
+alert and setting comes from a file in this repo, and can be made again from it. Nothing is a pet.
+
+So a step for the user is the last resort. First look for what does it from here: a role, a config file, the service's own
+API. What stays by hand needs the user in person: a new account, a sign-in, a secret that is shown only once, hardware.
+
+Triggered by: a plan, a role, a README or an answer that gives the user something to do in a web page, an app or a shell.
+Required artifact: each of those steps with the reason it can't come from the repo, such as "their API can't add an
+integration". No reason = automate it.
+
+Honest labelling: the reasons are **structural**: the user reads them before approving. Looking first is **exhortation**.
+
 ## This repo is not code. It mutates state.
 
 Everything here changes a real system that people depend on, so the reversibility model of code
@@ -28,7 +42,9 @@ Required artifact, right before the run:
 
     git fetch --quiet origin && git status --short --branch -- ansible nix
 
-With `behind` in the first line, pull first. On claude-01, `docs/claude-01.md`, "After a pull", says what follows it.
+With `behind` in the first line, pull first, with `git pull --no-rebase --ff-only`. A plain `git pull` refuses a folder with changes
+and suggests a stash. Never stash: the changes can be another session's work. On claude-01, `docs/claude-01.md`, "After a pull", says
+what follows it.
 No output = don't run it.
 
 Honest labelling: the output is **structural**. Pushing soon after a deploy is **exhortation**.

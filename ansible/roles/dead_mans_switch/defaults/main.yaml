@@ -1,0 +1,3 @@
+---
+# When the sign of life goes out, as a systemd calendar expression. The check outside has to expect it on the same schedule.
+dead_mans_switch_on_calendar: "*:0/10"

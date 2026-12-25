@@ -139,7 +139,7 @@ The first was set off on purpose on 2026-12-24, with a limit of 0 hours. Its mes
 | The ZFS snapshots stop | the cleanup, which then fails | a week |
 | backup-01 stops reporting the backups to Grafana | Grafana | a day |
 
-**Nothing here says that docker-01 itself is down.** Healthchecks and Grafana both run on it, so then no alert comes at all.
+**When docker-01 itself is down,** Healthchecks and Grafana are gone with it. healthchecks.io, outside the house, then says so after 2 hours, and also when only one of them is dead (`ansible/roles/dead_mans_switch/README.md`).
 
 Away from home, the backup keeps running over the tailnet. **If the Mac stays off, both alert.** Say it goes off on a Friday at 18:00:
 - Grafana writes on Sunday at 12:45 and 18:15, then every 12 hours until the Mac is back. That's 11 messages in a week. The Silence link in a message stops them until a chosen day, for the one set that the message is about.

@@ -1,0 +1,39 @@
+---
+- name: Check the required inputs
+  vars:
+    # systemd reads something into a blank, %, $, a quote or a backslash.
+    plain: '^https?://[^\s%$"''\\]+$'
+  ansible.builtin.assert:
+    that:
+      - dead_mans_switch_ping_url | default('') is match(plain)
+      - dead_mans_switch_pages | default([]) | length > 0
+      - dead_mans_switch_pages | default([]) | reject('match', plain) | length == 0
+    fail_msg: >-
+      dead_mans_switch needs dead_mans_switch_ping_url and a list dead_mans_switch_pages, all of them plain http(s) addresses
+      (README, Inputs).
+    quiet: true
+
+- name: Write the service
+  ansible.builtin.template:
+    src: dead-mans-switch.service.j2
+    dest: /etc/systemd/system/dead-mans-switch.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write the timer
+  ansible.builtin.template:
+    src: dead-mans-switch.timer.j2
+    dest: /etc/systemd/system/dead-mans-switch.timer
+    owner: root
+    group: root
+    mode: "0644"
+  register: dead_mans_switch_timer
+
+- name: Enable and start the timer
+  ansible.builtin.systemd_service:
+    name: dead-mans-switch.timer
+    enabled: true
+    daemon_reload: true
+    # A running timer keeps the schedule it was started with.
+    state: "{{ 'restarted' if dead_mans_switch_timer is changed else 'started' }}"
