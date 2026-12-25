@@ -118,6 +118,7 @@ vault_nut_pushover_token: {{ op://Home Lab/Pushover - API/tokens/nut }}
 vault_obico_django_secret_key: {{ op://Home Lab/Obico/config/django secret key }}
 vault_obico_ml_api_token: {{ op://Home Lab/Obico/config/ml api token }}
 vault_offsite_homeassistant_ssh_public_key: {{ op://Home Lab/SSH Public Keys/offsite-homeassistant/public key }}
+vault_offsite_homeassistant_username: {{ op://Home Lab/Home Assistant - Offsite/ssh addon/username }}
 vault_omnivore_content_fetch_verification_token: "{{ op://Home Lab/Omnivore/config/content_fetch_verification_token }}"
 vault_omnivore_image_proxy_secret: "{{ op://Home Lab/Omnivore/config/image_proxy_secret }}"
 vault_omnivore_jwt_secret: "{{ op://Home Lab/Omnivore/config/jwt_secret }}"

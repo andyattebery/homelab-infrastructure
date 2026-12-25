@@ -76,6 +76,8 @@ nas_02_syncoid_password: "{{ vault_nas_02_syncoid_password }}"
 nas_03_syncoid_username: "{{ vault_nas_03_syncoid_username }}"
 nas_03_syncoid_password: "{{ vault_nas_03_syncoid_password }}"
 
+offsite_homeassistant_username: "{{ vault_offsite_homeassistant_username }}"
+
 offsite_nas_mac_address: "{{ vault_offsite_nas_mac_address }}"
 offsite_nas_syncoid_username: "{{ vault_offsite_nas_syncoid_username }}"
 offsite_nas_smb_username: "{{ vault_offsite_nas_smb_username }}"

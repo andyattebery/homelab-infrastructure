@@ -1,0 +1,194 @@
+---
+# What ssh does with each name under the real files/ssh/homelab_config.j2, with made-up values (inventory.ini), and that the role leaves
+# the old file alone when it can't or mustn't write. run.sh makes the container and starts this.
+#
+# ssh takes the first value it finds, so a rule in the wrong place gives a host another's username without an error, and a rule that also
+# matches full names doubles their domain.
+- name: Test ssh_config
+  hosts: ssh_config_test
+  gather_facts: false
+
+  vars:
+    real_file: "{{ playbook_dir }}/../../files/ssh/homelab_config.j2"
+    path: /root/.ssh/conf.d/homelab_config
+    # name typed: [address, port, username, agent forwarded, StrictHostKeyChecking]. most stands for the username that most hosts have, and
+    # root is the container's own user, whom ssh takes when no rule names one.
+    expected:
+      # hosts without an entry, by short and full name, and one that exists nowhere
+      docker-01: [docker-01.home.test, "22", most, "yes", accept-new]
+      docker-01.home.test: [docker-01.home.test, "22", most, "yes", accept-new]
+      brand-new: [brand-new.home.test, "22", most, "yes", accept-new]
+      offsite-nas: [offsite-nas.tail.test, "22", most, "yes", accept-new]
+      offsite-nas.tail.test: [offsite-nas.tail.test, "22", most, "yes", accept-new]
+      # by their tailnet names, though they are on both networks
+      claude-01: [claude-01.tail.test, "22", most, "yes", accept-new]
+      claude-01.home.test: [claude-01.home.test, "22", most, "yes", accept-new]
+      # an address or port of their own
+      cloud-01: [cloud.test, "2200", most, "yes", accept-new]
+      cloud.test: [cloud.test, "2200", most, "yes", accept-new]
+      backup-01: [management.backup-01.home.test, "22", most, "yes", accept-new]
+      backup-01.home.test: [backup-01.home.test, "22", most, "yes", accept-new]
+      wsl-01: [eta.home.test, "2222", linux, "yes", accept-new]
+      wsl-01.home.test: [eta.home.test, "2222", linux, "yes", accept-new]
+      ideapad3: [192.168.1.77, "22", laptop, "no", accept-new]
+      192.168.1.77: [192.168.1.77, "22", laptop, "no", accept-new]
+      # a username of their own, by short and full name
+      eta: [eta.home.test, "22", windows, "yes", accept-new]
+      eta.home.test: [eta.home.test, "22", windows, "yes", accept-new]
+      htpc-01: [htpc-01.home.test, "22", console, "yes", accept-new]
+      htpc-01.home.test: [htpc-01.home.test, "22", console, "yes", accept-new]
+      bazzite: [bazzite.home.test, "22", console, "yes", accept-new]
+      bazzite.home.test: [bazzite.home.test, "22", console, "yes", accept-new]
+      homeassistant: [homeassistant.tail.test, "22", device, "yes", accept-new]
+      homeassistant.home.test: [homeassistant.home.test, "22", device, "yes", accept-new]
+      offsite-homeassistant: [offsite-homeassistant.tail.test, "22", addon, "yes", accept-new]
+      offsite-homeassistant.tail.test: [offsite-homeassistant.tail.test, "22", addon, "yes", accept-new]
+      pikvm: [pikvm.tail.test, "22", device, "no", accept-new]
+      pikvm.home.test: [pikvm.home.test, "22", device, "no", accept-new]
+      offsite-pikvm: [offsite-pikvm.tail.test, "22", offsite-device, "no", accept-new]
+      offsite-pikvm.tail.test: [offsite-pikvm.tail.test, "22", offsite-device, "no", accept-new]
+      turingpi: [turingpi.home.test, "22", bmc, "no", accept-new]
+      turingpi.home.test: [turingpi.home.test, "22", bmc, "no", accept-new]
+      turingpi-rk1-01: [turingpi-rk1-01.home.test, "22", most, "yes", accept-new]
+      trimui-brick: [trimui-brick.home.test, "22", device, "no", accept-new]
+      trimui-brick.home.test: [trimui-brick.home.test, "22", device, "no", accept-new]
+      trimuibrick: [trimuibrick.home.test, "22", device, "no", accept-new]
+      unifi: [unifi.home.test, "22", device, "no", accept-new]
+      unifi.home.test: [unifi.home.test, "22", device, "no", accept-new]
+      # by IP, ssh asks about a host key it hasn't met: in another network these are other people's machines
+      192.168.1.10: [192.168.1.10, "22", most, "yes", ask]
+      # nothing outside the homelab changes
+      github.com: [github.com, "22", root, "no", ask]
+      localhost: [localhost, "22", root, "no", ask]
+      10.0.0.5: [10.0.0.5, "22", root, "no", ask]
+      "2001:db8::5": ["2001:db8::5", "22", root, "no", ask]
+
+  tasks:
+    # ---------- 1. what ssh does with each name ----------
+    - name: Write the file, in a folder that isn't there yet
+      vars: &real
+        ssh_config_src: "{{ real_file }}"
+        ssh_config_path: "{{ path }}"
+        ssh_config_owner: daemon
+      ansible.builtin.include_role:
+        name: ssh_config
+
+    - name: Ask ssh about each name
+      ansible.builtin.command:
+        argv: [ssh, -G, -F, "{{ path }}", "{{ item.key }}"]
+      loop: "{{ expected | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: answers
+      changed_when: false
+
+    - name: Each name gets its address, port, username, agent and StrictHostKeyChecking
+      vars:
+        line: "{{ dict(item.stdout_lines | select('match', '^(hostname|port|user|forwardagent|stricthostkeychecking) ') | map('split')) }}"
+        got: "{{ [line.hostname, line.port, line.user, line.forwardagent, line.stricthostkeychecking] }}"
+      ansible.builtin.assert:
+        that: got == item.item.value
+        fail_msg: "{{ item.item.key }}: ssh would use {{ got }}, not {{ item.item.value }}"
+        quiet: true
+      loop: "{{ answers.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+
+    # ---------- 2. when it can't or mustn't write ----------
+    - name: Look at the file
+      ansible.builtin.stat:
+        path: "{{ path }}"
+      register: before
+
+    - name: Write the same file again
+      vars: *real
+      ansible.builtin.include_role:
+        name: ssh_config
+
+    # Each of these has to stop the role, and `refused` keeps why it stopped.
+    - name: Give the role a file ssh can't read
+      block:
+        - name: Run it
+          vars:
+            ssh_config_src: "{{ playbook_dir }}/broken.j2"
+            ssh_config_path: "{{ path }}"
+          ansible.builtin.include_role:
+            name: ssh_config
+      rescue:
+        - name: Keep the reason
+          ansible.builtin.set_fact:
+            refused: "{{ {'broken': ansible_failed_result.msg} }}"
+
+    - name: Give the role an empty file
+      block:
+        - name: Run it
+          vars:
+            ssh_config_src: "{{ playbook_dir }}/empty.j2"
+            ssh_config_path: "{{ path }}"
+          ansible.builtin.include_role:
+            name: ssh_config
+      rescue:
+        - name: Keep the reason
+          ansible.builtin.set_fact:
+            refused: "{{ refused | default({}) | combine({'empty': ansible_failed_result.msg}) }}"
+
+    # Until 2026-12-24 the role had the Mac's real path built in, and a test run on the Mac emptied that file.
+    - name: Give the role no path
+      block:
+        - name: Run it
+          vars:
+            ssh_config_src: "{{ real_file }}"
+          ansible.builtin.include_role:
+            name: ssh_config
+      rescue:
+        - name: Keep the reason
+          ansible.builtin.set_fact:
+            refused: "{{ refused | default({}) | combine({'no path': ansible_failed_result.msg}) }}"
+
+    # The Mac's ~/.ssh/config is a link into the dotfiles. Ansible empties a link's place before it lets ssh read the new file.
+    - name: Make a link, as dotfiles do
+      ansible.builtin.file:
+        src: "{{ path }}"
+        path: /root/.ssh/config
+        state: link
+
+    - name: Give the role the path of a link
+      block:
+        - name: Run it
+          vars:
+            ssh_config_src: "{{ playbook_dir }}/broken.j2"
+            ssh_config_path: /root/.ssh/config
+          ansible.builtin.include_role:
+            name: ssh_config
+      rescue:
+        - name: Keep the reason
+          ansible.builtin.set_fact:
+            refused: "{{ refused | default({}) | combine({'link': ansible_failed_result.msg}) }}"
+
+    - name: Each one stopped the role, for its own reason
+      vars:
+        why: "{{ (refused | default({}))[item.key] | default('nothing: it wrote the file') }}"
+      ansible.builtin.assert:
+        that: item.value in why
+        fail_msg: "{{ item.key }}: expected \"{{ item.value }}\", but what stopped it was {{ why }}"
+        quiet: true
+      loop: "{{ {'broken': 'failed to validate', 'empty': 'gives an empty file', 'no path': \"'ssh_config_path' is undefined\", 'link': 'is a link'} | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Look at the file and the link again
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: ["{{ path }}", /root/.ssh/config]
+      register: after
+
+    - name: None of it touched the file or the link
+      ansible.builtin.assert:
+        that:
+          - file.checksum == before.stat.checksum
+          - file.mtime == before.stat.mtime
+          - file.mode == '0644'
+          - file.pw_name == 'daemon'
+          - after.results[1].stat.islnk
+      vars:
+        file: "{{ after.results[0].stat }}"

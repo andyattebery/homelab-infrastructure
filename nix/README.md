@@ -266,10 +266,11 @@ nix/scripts/nix-shell.sh flake check
 nix/scripts/deploy-host.sh <hostname>
 ```
 
-   `deploy-host.sh` connects to `<hostname>.<domain_name>` from inside the nix container, where a
-   host-key prompt can't be answered. Before the first deploy, give the host an ssh config entry
-   whose `HostName` is that full name, and accept its key with `ssh <hostname>`. A key accepted
-   under a bare name fails the deploy with "Host key verification failed".
+   Before the first deploy, run `ssh <hostname> true` once. It stores the host key under
+   `<hostname>.<domain_name>`, without asking (`ansible/files/ssh/homelab_config.j2`).
+   `deploy-host.sh` connects to that name from inside the nix container, where ssh can't store a
+   host key. On the Mac it also has no ssh config in there, and without this step the deploy fails
+   with "Host key verification failed".
 
 **If `add-host.sh` fails partway** — most likely `populate-secrets-from-op.sh` without 1Password auth
 — it prints what to clean up. The host directory and the `.sops.yaml` edit both survive the failure,

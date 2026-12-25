@@ -144,3 +144,12 @@
           - Library/Photos/Libraries/Syndication.photoslibrary
           - Library/Suggestions
           - Library/Trial
+
+    # The ssh config for the homelab's hosts, the same file as on claude-01 (playbook-claude-01.yaml). ~/.ssh/config, from the dotfiles,
+    # includes conf.d/*. It comes after restic_client_macos, whose first task stops the play on a machine that isn't a Mac.
+    - name: Configure ssh_config
+      ansible.builtin.import_role:
+        name: ssh_config
+      vars:
+        ssh_config_src: files/ssh/homelab_config.j2
+        ssh_config_path: ~/.ssh/conf.d/homelab_config

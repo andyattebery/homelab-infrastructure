@@ -34,7 +34,7 @@ Run the commands from the repo root.
    shows the nodes' power state. Add `--yes` to flash.
 5. **Log in:** forget the old host key under the name ssh connects to, which your ssh config sets:
    `ssh-keygen -R "$(ssh -G turingpi-cm4-01 | awk '/^hostname /{print $2}')"`. Then
-   `ssh turingpi-cm4-01`, and accept the new key.
+   `ssh turingpi-cm4-01`. ssh stores the new host key without asking.
 
 **A new node:** add `cloud-init/<hostname>/meta-data`, then seed an image for it.
 

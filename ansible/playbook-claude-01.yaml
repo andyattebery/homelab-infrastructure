@@ -643,30 +643,17 @@
         mode: "0600"
       no_log: true
 
-    # Ansible names hosts by their bare inventory names, which live in the homelab's domain, and Claude can't answer ssh's
-    # question about a new host's key. accept-new records a key the first time ssh meets the host and still refuses a changed
-    # one. The offsite hosts ([offsite]) are only on the tailnet (the play's last task), as <host>.<tailnet>; ssh takes the first
-    # HostName that matches, so their block comes first. The account is services: the NixOS hosts' one login (nix/modules/base.nix)
-    # and ansible_user on most Ansible hosts. nix/scripts/deploy-host.sh's own ssh calls take it from here; Ansible and user@host
-    # name their own. Root's file: nix/scripts/nix-shell.sh mounts ~/.ssh into a container where ssh runs as root, and ssh refuses
-    # a user config that neither root nor the caller owns.
+    # The ssh config for the homelab's hosts, the same file as on the Mac (playbook-macbook-pro-01.yaml). Ansible and
+    # nix/scripts/deploy-host.sh connect with it. It makes ssh store a new host's host key without asking, because Claude couldn't answer.
+    # The offsite hosts need the tailnet, which the play's last task sets up. The file is root's: nix/scripts/nix-shell.sh mounts ~/.ssh into
+    # a container where ssh runs as root, and ssh refuses a config that belongs neither to root nor to the user it runs as.
     - name: Give Claude's ssh the homelab's names
-      ansible.builtin.copy:
-        dest: /home/{{ claude_01_user }}/.ssh/config
-        owner: root
-        group: root
-        mode: "0644"
-        content: |
-          # Managed by playbook-claude-01.yaml (docs/claude-01.md).
-          Host {{ groups['offsite'] | join(' ') }}
-            HostName %h.{{ tailscale_tailnet }}
-          Host * !*.* !localhost
-            HostName %h.{{ domain_name }}
-            User services
-            StrictHostKeyChecking accept-new
-          Host *.{{ domain_name }}
-            User services
-            StrictHostKeyChecking accept-new
+      ansible.builtin.import_role:
+        name: ssh_config
+      vars:
+        ssh_config_src: files/ssh/homelab_config.j2
+        ssh_config_path: /home/{{ claude_01_user }}/.ssh/config
+        ssh_config_owner: root
 
     # RackPeek, Home Assistant and UniFi for Claude's sessions (docs/claude-01.md). UniFi's is a plugin your shared settings turn on.
     # It starts its server with uvx, from uv, which is in the dotfiles' base mise list. Once: a newer uv is `mise upgrade uv`, as claude.

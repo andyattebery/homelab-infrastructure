@@ -31,7 +31,7 @@ From the repo root:
    11 minutes in all.
 3. Forget the node's old host key under the name ssh connects to, which your ssh config sets:
    `ssh-keygen -R "$(ssh -G <hostname> | awk '/^hostname /{print $2}')"`.
-4. Log in: `ssh <hostname>`, and accept the new key.
+4. Log in: `ssh <hostname>`. ssh stores the new host key without asking.
 
 **A new node:** add `cloud-init/<hostname>/meta-data`. The script seeds node N as `turingpi-rk1-0N`.
 

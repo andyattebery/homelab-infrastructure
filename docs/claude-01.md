@@ -177,15 +177,20 @@ spaces, as the vault's YAML needs), through `host_vars/claude-01/vault.yaml`. It
   ControlMaster=no"` for Ansible there. The Mac's ssh config forwards its agent to claude-01, and with the agent the Mac's own key
   logs in; Ansible's shared connections (`ControlPersist=60s`) then carry that login into the next runs. On a PiKVM, whose root
   filesystem is read-only, use `-m ansible.builtin.raw`: every other module needs a temp folder there.
-- **`~claude/.ssh/config`** is root's, so `nix/scripts/nix-shell.sh`'s container, where ssh runs as root, accepts it too. It maps
-  a bare name such as `backup-01`, as Ansible's inventory has them, to `backup-01.<domain_name>`, and the offsite hosts'
-  (`[offsite]`) to `<host>.<tailnet>`, since they are only on the tailnet (Tailscale, below). It logs in as `services`, the NixOS
-  hosts' one login and `ansible_user` on most hosts; Ansible and `user@host` give their own. It sets
-  `StrictHostKeyChecking accept-new` for the homelab's names: a host's key is recorded the first time Claude's ssh meets it, and
-  a changed key is refused. An address that is an IP, or a full `<host>.<tailnet>` name, isn't covered, so its key has to be
-  accepted first.
-- **A re-imaged host** has a new key: as `claude`, `ssh-keygen -R <host>.<domain_name>` (an offsite host: `<host>.<tailnet>`),
-  then connect again.
+- **`~claude/.ssh/config`** is the same file as the Mac's `~/.ssh/conf.d/homelab_config`. The playbooks of both machines write it
+  from `ansible/files/ssh/homelab_config.j2`, through the role `ssh_config`.
+  - A short name gets the homelab's domain, and a full name stays as it is. The offsite hosts, claude-01, pikvm and homeassistant get
+    the tailnet's name instead. Hosts with another address, port or username have an entry, and Ansible fills in the values from its
+    variables.
+  - ssh stores the host key of a host it hasn't met, because Claude couldn't answer a question about it, and refuses a host whose host
+    key has changed. For an IP it does ask, except for ideapad3's, which the inventory has. With another IP, give ssh
+    `-o StrictHostKeyChecking=accept-new`.
+  - The file is root's, because ssh runs as root in `nix/scripts/nix-shell.sh`'s container, and ssh refuses a config that belongs
+    neither to root nor to the user it runs as.
+  - To change it: edit `ansible/files/ssh/homelab_config.j2`, run `ansible/tests/ssh-config/run.sh`, then `playbook-claude-01.yaml`,
+    and on the Mac `playbook-macbook-pro-01.yaml`.
+- **A re-imaged host** has a new host key, so ssh refuses it and prints the `ssh-keygen -R` command that removes the old one. Run that
+  command as `claude`, then connect again.
 - **A new key:** the 1Password item and its "indented private key" field, `claude_01_ssh_public_key`, the populate of
   `host_vars/claude-01` on the Mac, a full run of this playbook, then `playbook-ssh-authorized-keys.yaml`, with the old public
   key moved to `ssh_authorized_keys_absent`.

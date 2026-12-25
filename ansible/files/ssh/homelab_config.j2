@@ -1,0 +1,63 @@
+{% set home = hostvars['nas-01'].domain_name %}
+# Managed by Ansible: ansible/files/ssh/homelab_config.j2 in the homelab-infrastructure repo. The Mac and claude-01 have the same file.
+# ssh takes the first value it finds for each setting, so a host's own value stands above the one for all hosts.
+
+# Addresses. First the hosts whose address isn't their name plus the domain, or whose port isn't 22.
+Host cloud-01 {{ hostvars['cloud-01'].domain_name }}
+  HostName {{ hostvars['cloud-01'].domain_name }}
+  Port {{ hostvars['cloud-01'].sshd_port }}
+Host backup-01
+  HostName management.backup-01.{{ home }}
+Host wsl-01 wsl-01.{{ home }}
+  HostName {{ hostvars['wsl-01'].ansible_host }}
+  Port {{ hostvars['wsl-01'].sshd_port }}
+  User {{ hostvars['wsl-01'].ansible_user }}
+Host ideapad3 {{ hostvars['ideapad3'].ansible_host }}
+  HostName {{ hostvars['ideapad3'].ansible_host }}
+  User {{ hostvars['ideapad3'].ansible_user }}
+  ForwardAgent no
+  StrictHostKeyChecking accept-new
+
+# Every other name without a dot gets its domain. A full name (!*.*) and an IPv6 address (!*:*) stay as they are.
+# The tailnet's name goes to the offsite hosts, which are only there, and to three that are on it too: away from home, a Mac can lose a
+# homelab name for half an hour, and these three still answer.
+Host offsite-* claude-01 pikvm homeassistant !*.*
+  HostName %h.{{ tailscale_tailnet }}
+Host * !*.* !*:* !localhost
+  HostName %h.{{ home }}
+
+# Usernames. First the hosts whose username isn't the one that most hosts have. "Match host" compares the full address, so these work for
+# short and for full names.
+Match host eta.*
+  User {{ hostvars['eta'].ansible_user }}
+Match host htpc-01.*,bazzite.*
+  User {{ hostvars['htpc-01'].ansible_user }}
+Match host offsite-homeassistant.*
+  User {{ offsite_homeassistant_username }}
+Match host pikvm.*
+  User {{ hostvars['pikvm'].ansible_user }}
+  ForwardAgent no
+Match host offsite-pikvm.*
+  User {{ hostvars['offsite-pikvm'].ansible_user }}
+  ForwardAgent no
+Match host turingpi.*
+  User {{ turingpi_bmc_username }}
+  ForwardAgent no
+# These have no username variable yet. Theirs is the same as the PiKVM's.
+Match host homeassistant.*
+  User {{ hostvars['pikvm'].ansible_user }}
+Match host trimui-brick.*,trimuibrick.*,unifi.*
+  User {{ hostvars['pikvm'].ansible_user }}
+  ForwardAgent no
+
+# Every homelab host. accept-new: ssh stores the host key of a machine it hasn't met in known_hosts without asking, and still refuses a
+# machine whose host key has changed.
+Match host *.{{ home }},*.{{ tailscale_tailnet }},{{ hostvars['cloud-01'].domain_name }}
+  User {{ ansible_user }}
+  ForwardAgent yes
+  StrictHostKeyChecking accept-new
+
+# By IP, ssh asks as usual: in another network, 192.168.1.* are other people's machines.
+Match host 192.168.1.*
+  User {{ ansible_user }}
+  ForwardAgent yes
