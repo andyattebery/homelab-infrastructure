@@ -11,23 +11,29 @@
   vars:
     real_file: "{{ playbook_dir }}/../../files/ssh/homelab_config.j2"
     path: /root/.ssh/conf.d/homelab_config
-    # name typed: [address, port, username, agent forwarded, StrictHostKeyChecking]. most stands for the username that most hosts have, and
-    # root is the container's own user, whom ssh takes when no rule names one.
+    # docker-01, media-01 and nas-01 share a name, and ssh has to give it to every name that isn't in here, too. The others all differ, so a
+    # host that gets another's name shows.
+    host_usernames: {docker-01: most, media-01: most, nas-01: most, backup-01: backup, claude-01: claude, cloud-01: cloud, eta: windows,
+      homeassistant: house, htpc-01: console, ideapad3: laptop, offsite-homeassistant: addon, offsite-nas: offsite,
+      offsite-pikvm: offsite-device, pi-rack: rack, pikvm: device, trimui-brick: handheld, turingpi: bmc, turingpi-rk1-01: node,
+      unifi: gateway, wsl-01: linux}
+    # name typed: [address, port, username, agent forwarded, StrictHostKeyChecking]. root is the container's own user, whom ssh takes when no
+    # rule names one.
     expected:
       # hosts without an entry, by short and full name, and one that exists nowhere
       docker-01: [docker-01.home.test, "22", most, "yes", accept-new]
       docker-01.home.test: [docker-01.home.test, "22", most, "yes", accept-new]
       brand-new: [brand-new.home.test, "22", most, "yes", accept-new]
-      offsite-nas: [offsite-nas.tail.test, "22", most, "yes", accept-new]
-      offsite-nas.tail.test: [offsite-nas.tail.test, "22", most, "yes", accept-new]
+      offsite-nas: [offsite-nas.tail.test, "22", offsite, "yes", accept-new]
+      offsite-nas.tail.test: [offsite-nas.tail.test, "22", offsite, "yes", accept-new]
       # by their tailnet names, though they are on both networks
-      claude-01: [claude-01.tail.test, "22", most, "yes", accept-new]
-      claude-01.home.test: [claude-01.home.test, "22", most, "yes", accept-new]
+      claude-01: [claude-01.tail.test, "22", claude, "yes", accept-new]
+      claude-01.home.test: [claude-01.home.test, "22", claude, "yes", accept-new]
       # an address or port of their own
-      cloud-01: [cloud.test, "2200", most, "yes", accept-new]
-      cloud.test: [cloud.test, "2200", most, "yes", accept-new]
-      backup-01: [management.backup-01.home.test, "22", most, "yes", accept-new]
-      backup-01.home.test: [backup-01.home.test, "22", most, "yes", accept-new]
+      cloud-01: [cloud.test, "2200", cloud, "yes", accept-new]
+      cloud.test: [cloud.test, "2200", cloud, "yes", accept-new]
+      backup-01: [management.backup-01.home.test, "22", backup, "yes", accept-new]
+      backup-01.home.test: [backup-01.home.test, "22", backup, "yes", accept-new]
       wsl-01: [eta.home.test, "2222", linux, "yes", accept-new]
       wsl-01.home.test: [eta.home.test, "2222", linux, "yes", accept-new]
       ideapad3: [192.168.1.77, "22", laptop, "no", accept-new]
@@ -39,8 +45,8 @@
       htpc-01.home.test: [htpc-01.home.test, "22", console, "yes", accept-new]
       bazzite: [bazzite.home.test, "22", console, "yes", accept-new]
       bazzite.home.test: [bazzite.home.test, "22", console, "yes", accept-new]
-      homeassistant: [homeassistant.tail.test, "22", device, "yes", accept-new]
-      homeassistant.home.test: [homeassistant.home.test, "22", device, "yes", accept-new]
+      homeassistant: [homeassistant.tail.test, "22", house, "yes", accept-new]
+      homeassistant.home.test: [homeassistant.home.test, "22", house, "yes", accept-new]
       offsite-homeassistant: [offsite-homeassistant.tail.test, "22", addon, "yes", accept-new]
       offsite-homeassistant.tail.test: [offsite-homeassistant.tail.test, "22", addon, "yes", accept-new]
       pikvm: [pikvm.tail.test, "22", device, "no", accept-new]
@@ -49,12 +55,13 @@
       offsite-pikvm.tail.test: [offsite-pikvm.tail.test, "22", offsite-device, "no", accept-new]
       turingpi: [turingpi.home.test, "22", bmc, "no", accept-new]
       turingpi.home.test: [turingpi.home.test, "22", bmc, "no", accept-new]
-      turingpi-rk1-01: [turingpi-rk1-01.home.test, "22", most, "yes", accept-new]
-      trimui-brick: [trimui-brick.home.test, "22", device, "no", accept-new]
-      trimui-brick.home.test: [trimui-brick.home.test, "22", device, "no", accept-new]
-      trimuibrick: [trimuibrick.home.test, "22", device, "no", accept-new]
-      unifi: [unifi.home.test, "22", device, "no", accept-new]
-      unifi.home.test: [unifi.home.test, "22", device, "no", accept-new]
+      turingpi-rk1-01: [turingpi-rk1-01.home.test, "22", node, "yes", accept-new]
+      pi-rack.tail.test: [pi-rack.tail.test, "22", rack, "yes", accept-new]
+      trimui-brick: [trimui-brick.home.test, "22", handheld, "no", accept-new]
+      trimui-brick.home.test: [trimui-brick.home.test, "22", handheld, "no", accept-new]
+      trimuibrick: [trimuibrick.home.test, "22", handheld, "no", accept-new]
+      unifi: [unifi.home.test, "22", gateway, "no", accept-new]
+      unifi.home.test: [unifi.home.test, "22", gateway, "no", accept-new]
       # by IP, ssh asks about a host key it hasn't met: in another network these are other people's machines
       192.168.1.10: [192.168.1.10, "22", most, "yes", ask]
       # nothing outside the homelab changes

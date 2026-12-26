@@ -428,5 +428,4 @@ inventory sees neither, so `ansible/group_vars/all/vault.yaml` is never opened. 
 the same playbook at `inventory.ini` and it is back to needing a real password.
 `tests/test-media-data-disks.yml` pulls in the real `group_vars`/`host_vars` files it
 checks with `include_vars` instead — and namespaces `group_vars/all` under a name,
-because loading it flat also defines `ansible_user: "{{ vault_ansible_user }}"`, which
-Ansible templates as the `remote_user` keyword for every later task.
+so that nothing else in it reaches the later tasks.

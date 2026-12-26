@@ -50,12 +50,12 @@ Run the commands from the repo root.
 8. Put the card in the module, then power on: `mise -C turingpi exec -- tpi power on -n 4`.
 
 **A new node:** add `cloud-init/<hostname>/meta-data` with its `instance-id` and `local-hostname`,
-then make a card.
+put its own 1Password item into `user-data.tpl`'s `name:` line, then make a card.
 
 ## What user-data does
 
 - **Access:** as on the NixOS hosts (`nix/modules/base.nix`), except for the password.
-  - User `services`, uid 1000, groups `sudo video render`.
+  - The login user, uid 1000, groups `sudo video render`. Its name is the username of the node's own item in 1Password.
   - Passwordless sudo that keeps `SSH_AUTH_SOCK`.
   - The keys from `nix/modules/ssh-keys.nix`, and no password logins.
   - No password at all, so there's no console login over the BMC UART. Recovery is rewriting the
@@ -95,7 +95,7 @@ then make a card.
 
 ## First-boot checks
 
-Over ssh as `services`:
+Over ssh as the login user:
 
 | Check | Expect |
 |---|---|
@@ -104,7 +104,7 @@ Over ssh as `services`:
 | `cat /var/lib/cloud/instance/datasource` | `DataSourceNoCloud [seed=/dev/mmcblk0pN]` |
 | `sudo grep -m1 'modules:final' /var/log/cloud-init.log` | The day's date, not 1970: the final stage waited for NTP |
 | `hostname` | `turingpi-jetson-01` |
-| `getent passwd services; id services` | uid 1000, shell `/bin/bash` until Ansible runs, groups `sudo video render` |
+| `getent passwd "$USER"; id` | uid 1000, shell `/bin/bash` until Ansible runs, groups `sudo video render` |
 | `findmnt -no SOURCE,SIZE /` | `/dev/mmcblk0p1`, about the card's size |
 | `apt-mark showhold` | nothing. A list of `nvidia-l4t-*` means the check didn't find the rebuild; its reason is in `/var/log/cloud-init-output.log` (Traps) |
 | `apt-cache policy nvidia-l4t-bootloader` | Candidate `…+tp1` at 990; NVIDIA's versions at -1 |

@@ -4,7 +4,7 @@
 # - the UI is published on localhost only, for nginx on the host
 # - the virtual node is published for phone apps
 # - the T-Echo's device path comes from the host file (TECHO_DEVICE)
-# - data lives in a host directory owned by the services user (PUID/PGID), not a named volume
+# - data lives in a host directory owned by the login user (PUID/PGID), not a named volume
 # - the settings for running behind an HTTPS proxy, from upstream's production compose file;
 #   COOKIE_SAMESITE stays at its default, lax, which is that file's value
 # - the container names, and a dsm.url label for the dashboard

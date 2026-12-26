@@ -198,7 +198,7 @@ tank's four disks (7HJYJ4YF, 2TKESS1D, 2TGUA9MD, 7JK4JMSC) need no names: ZFS fi
 
 **R1. `ansible_non_become_user_facts` (L85).**
 - Works: `id --user` and `id --group` exist in uutils.
-- Needs the login user, which cloud-init creates as `services` (uid 1000, as today).
+- Needs the login user, which cloud-init creates (uid 1000, as today).
 
 **R2. `configure_server` (L87).** Works on 26.04 (the media-01 run).
 - **Nothing blocks with the cloud image:**
@@ -279,8 +279,8 @@ before the pool mounts.
 **R14. `samba` (L123-145).**
 - Works: Samba 4.23.6 accepts every option the template renders.
 - Must run after the storage play.
-- `tasks/main.yaml:26` hard-codes `smbpasswd -s -a services`. The live host's only Samba user is `services`,
-  so it is right here. Backlog: make it use the variable.
+- `tasks/main.yaml:26` hard-coded the login user, the live host's only Samba user. Since
+  December 2026 it takes the user from `samba_users`.
 - The veto rename: README decision 3.
 
 **R15. `mise` (L146).** Works: the PPA publishes resolute, and the role's `>= 26` branch is proven on media-01.

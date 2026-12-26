@@ -554,7 +554,7 @@
     # Homebrew is the supported package path on Bazzite: rpm-ostree makes /usr read-only,
     # so the role's dnf-based Fedora path cannot work here (see roles/mise/README.md for
     # the same trap). become: false because Homebrew refuses to run as root — the install
-    # tree is owned by `bazzite`, which is also ansible_user.
+    # tree is owned by ansible_user.
     - name: Install the HuggingFace CLI
       become: false
       community.general.homebrew:

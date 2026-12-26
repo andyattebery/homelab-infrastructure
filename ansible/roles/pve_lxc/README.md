@@ -122,7 +122,7 @@ Optional bootstrap of a login account:
     pve_lxc_devices:
       - path: /dev/dri/renderD128
         group: render
-    pve_lxc_bootstrap_user: "{{ ansible_user }}"
+    pve_lxc_bootstrap_user: "{{ the_containers_login_user }}"
     pve_lxc_bootstrap_ssh_public_keys: "{{ ssh_authorized_keys_present }}"
 ```
 

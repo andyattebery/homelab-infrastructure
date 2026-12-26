@@ -5,7 +5,7 @@
 # names the recipient, and the `- *<host>` line inside creation_rules' key_group is what
 # actually adds it. With the anchor alone, sops re-encrypts to the existing recipients and
 # the host silently cannot decrypt anything -- which surfaces as a failed activation,
-# because services-user-password-hash is neededForUsers.
+# because user-password-hash is neededForUsers.
 #
 # Separate from add-host.sh because a host that already has config needs this and cannot
 # run that: add-host.sh refuses when nix/hosts/<name>/ exists.

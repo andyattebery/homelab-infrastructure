@@ -1,4 +1,4 @@
-{ config, lib, pkgs, vars, nim, ... }:
+{ config, lib, pkgs, vars, username, nim, ... }:
 let
   adguardhome-sync = pkgs.callPackage ../../pkgs/adguardhome-sync.nix {};
 in {
@@ -51,7 +51,7 @@ in {
   sops.secrets."adguardhome-sync-replica-03-password" = {};
 
   sops.templates."adguardhome-sync.yaml" = {
-    owner = "services";
+    owner = username;
     restartUnits = [ "adguardhome-sync.service" ];
     content = ''
       cron: "*/30 * * * *"
@@ -80,8 +80,8 @@ in {
     wantedBy = [ "multi-user.target" ];
     serviceConfig = {
       Type = "simple";
-      User = "services";
-      Group = "services";
+      User = username;
+      Group = username;
       ExecStart = "${adguardhome-sync}/bin/adguardhome-sync run --config ${config.sops.templates."adguardhome-sync.yaml".path}";
       Restart = "always";
       RestartSec = 10;

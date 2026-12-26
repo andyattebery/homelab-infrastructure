@@ -84,7 +84,7 @@ Each decision gives:
   - Fresh Docker 29 installs use the containerd image store, which "stores images in both compressed and
     uncompressed formats" (docs.docker.com/engine/storage/containerd).
   - Today's root uses 70 GiB of 124, and `pve-optane-01` has 345 GiB free.
-- **VM 200's existing cloud-init drive (`ide0`) is reused as it is:** `ciuser services`, `sshkeys`,
+- **VM 200's existing cloud-init drive (`ide0`) is reused as it is:** `ciuser` (the login user), `sshkeys`,
   `ipconfig0 ip=dhcp`.
 - **Its `cipassword` stays.**
   - PVE's user-data writes no `ssh_pwauth` (`qemu-server` `Cloudinit.pm:171-204`).
@@ -527,14 +527,14 @@ Read on 2026-10-22, with your OK.
 
 | What | Value |
 |---|---|
-| VM 200 | q35, SeaBIOS, 14 cores, `agent: 1`. 32 GB of RAM now (you, 2026-11-15), down from the `memory: 81920` staged on 2026-10-22. `scsihw: virtio-scsi-pci`. On `local-zfs_pve-optane-01`: `scsi0` 128G (`discard=on`, `ssd=1`), `scsi1` 32G, `scsi2` 64G. `ide0` is the cloud-init drive (`ciuser services`, `ipconfig0 ip=dhcp`; `sshkeys` and `cipassword` set). `ide2` is an empty CD drive. Boot order `ide2;scsi0;net0` |
+| VM 200 | q35, SeaBIOS, 14 cores, `agent: 1`. 32 GB of RAM now (you, 2026-11-15), down from the `memory: 81920` staged on 2026-10-22. `scsihw: virtio-scsi-pci`. On `local-zfs_pve-optane-01`: `scsi0` 128G (`discard=on`, `ssd=1`), `scsi1` 32G, `scsi2` 64G. `ide0` is the cloud-init drive (`ciuser` the login user, `ipconfig0 ip=dhcp`; `sshkeys` and `cipassword` set). `ide2` is an empty CD drive. Boot order `ide2;scsi0;net0` |
 | `pve-optane-01` | 345 GiB free |
 | Root disk | already a cloud image; 70 GiB of 124 GiB used |
 | SnapRAID | `v12.2`; content header `SNAPCNT2` |
 | `/mnt/docker` | btrfs on `scsi2` (`scsi-0QEMU_QEMU_HARDDISK_drive-scsi2-part1`), mounted from an fstab line outside the managed block |
 | Disk links on jammy | HBA disks have `scsi-SATA_*` and `wwn-0x*`, and no `ata-*`. The depot's `nvme-…_1-part1` exists |
 | sanoid | the buggy render; effectively 48/90/6 |
-| Login user | `services`, uid and gid 1000; also the only Samba user |
+| Login user | nas-01's entry in `host_usernames`, uid and gid 1000; also the only Samba user |
 | Tailscale | prefs at defaults; the artis3n state file exists |
 | Beszel | agent 0.21.0; the fingerprint file exists |
 | Docker | already 29.9.2; no `daemon.json`; 87 volumes, all anonymous; images 42.3 GB. Floating tags are current, because you ran `dc up` |

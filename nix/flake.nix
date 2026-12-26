@@ -74,6 +74,8 @@
     mkHost = hostname: lib.nixosSystem {
       specialArgs = {
         inherit sops-nix nixpkgs-unstable vars;
+        # The account that logs in to this host, from its own 1Password item (secrets/vars.nix.tpl).
+        username = vars.hostUsernames.${hostname};
         # Consumed by host files that import input-derived modules:
         # nixos-raspberrypi's board modules read nixos-raspberrypi.packages.<system>
         # directly, and dsm/nim/needledrop expose nixosModules the hosts import by hand.
@@ -91,7 +93,7 @@
     hostDirs = lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./hosts);
 
     # proxmox-template is the one host not built by mkHost: it is a bare bootstrap image
-    # with root SSH and deliberately no base.nix, no sops and no services user, so it must
+    # with root SSH and deliberately no base.nix, no sops and no login user, so it must
     # not receive the foundation. Excluding it here also keeps it out of deploy.nodes --
     # it is never a deploy target. install-proxmox-template.sh:55 installs it by this exact
     # attribute name, so do not rename it.
@@ -128,7 +130,7 @@
     # so `deploy .#some-host` never forces the others.
     deploy.nodes = builtins.mapAttrs (hostname: _: {
       hostname = "${hostname}.${vars.domainName}";
-      sshUser = "services";
+      sshUser = vars.hostUsernames.${hostname};
       remoteBuild = true;
       profiles.system = {
         user = "root";

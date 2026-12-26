@@ -56,7 +56,8 @@ hostDirs     = lib.filterAttrs (_: type: type == "directory") (builtins.readDir 
 managedHosts = builtins.removeAttrs hostDirs [ "proxmox-template" ];
 
 mkHost = hostname: lib.nixosSystem {
-  specialArgs = { inherit sops-nix nixpkgs-unstable vars nixos-raspberrypi dsm nim needledrop; };
+  specialArgs = { inherit sops-nix nixpkgs-unstable vars nixos-raspberrypi dsm nim needledrop;
+                  username = vars.hostUsernames.${hostname}; };
   modules = [ ./modules/base.nix ./hosts/${hostname} ];
 };
 
@@ -64,14 +65,14 @@ nixosConfigurations = (builtins.mapAttrs (hostname: _: mkHost hostname) managedH
 deploy.nodes        = builtins.mapAttrs (hostname: _: { … }) managedHosts;
 ```
 
-So **adding a host means adding a directory under `hosts/`** — there is no list to keep in sync,
-and no marker comment for a script to `sed` against. `deploy.nodes` is derived the same way, taking
+So **adding a host means adding a directory under `hosts/`,** and its username to `hostUsernames` in `secrets/vars.nix.tpl`
+("Provisioning a new host", below). There is no other list to keep in sync, and no marker comment for a script to `sed` against. `deploy.nodes` is derived the same way, taking
 each host's architecture from its own evaluated `nixpkgs.hostPlatform`. `mapAttrs` is lazy per
 attribute and deploy-rs narrows `nodes` to the one node being deployed before serialising it, so
 `deploy .#some-host` never forces the others.
 
 `proxmox-template` is the one exception, defined by hand: it is a bare bootstrap image with root SSH
-and deliberately no `base.nix`, no sops and no `services` user. Excluding it from `managedHosts` also
+and deliberately no `base.nix`, no sops and no login user. Excluding it from `managedHosts` also
 keeps it out of `deploy.nodes`, so it can never become a deploy target.
 
 ### Where a module goes
@@ -106,7 +107,7 @@ an explicit `key`, dedups. Worth knowing before importing any flake's module fro
 `tailscale.nix` and `owntone.nix` still need `base.nix` for `pkgs-unstable`, which `mkHost` always
 supplies.
 
-`vars` (from `secrets/vars.nix`) provides infrastructure values at Nix eval time -- domain name, subnet CIDR, DNS VIP, ACME email. These are available in any module via `{ vars, ... }:` in the function args.
+`vars` (from `secrets/vars.nix`) provides infrastructure values at Nix eval time -- domain name, subnet CIDR, DNS VIP, ACME email, each host's username. These are available in any module via `{ vars, ... }:` in the function args. `username` is an argument of its own: this host's.
 
 ## Secrets
 
@@ -114,8 +115,8 @@ Three categories, all populated by `scripts/populate-secrets-from-op.sh`:
 
 | File | What | How it's used |
 |---|---|---|
-| `secrets.yaml` | Credentials — the services user's password hash, Tailscale auth key, Cloudflare token, AdGuard/NIM/beszel/Pushover/NUT passwords, needledrop's Last.fm credentials, pi-turntable's Wi-Fi password, MeshMonitor's session secret | sops-encrypted. Decrypted at boot by sops-nix to `/run/secrets/`. |
-| `vars.nix` | Infrastructure values (domain, subnet, VIP, email), pi-turntable's Wi-Fi SSID, and the Wi-Fi password its first-boot image needs (`docs/raspberry-pi.md`) | Plain Nix. Read at eval time via `specialArgs`. Committed with placeholders, overwritten locally by the populate script. |
+| `secrets.yaml` | Credentials — the login user's password hash, Tailscale auth key, Cloudflare token, AdGuard/NIM/beszel/Pushover/NUT passwords, needledrop's Last.fm credentials, pi-turntable's Wi-Fi password, MeshMonitor's session secret | sops-encrypted. Decrypted at boot by sops-nix to `/run/secrets/`. |
+| `vars.nix` | Infrastructure values (domain, subnet, VIP, email), each host's username, pi-turntable's Wi-Fi SSID, and the Wi-Fi password its first-boot image needs (`docs/raspberry-pi.md`) | Plain Nix. Read at eval time via `specialArgs`. Committed with placeholders, overwritten locally by the populate script. |
 | `ssh-keys.nix` | SSH public keys | Plain Nix. Imported by `base.nix` and `proxmox-template`. Committed with real values (public keys aren't secret). |
 
 After running `populate-secrets-from-op.sh`:
@@ -258,8 +259,13 @@ nix/scripts/add-host.sh --proxmox --tailscale --target root@<ip> <hostname>
    key on its own, and prints the public half to pass to `add-host.sh` positionally. Install it later
    with `host-age-key.sh --target <ssh-target> <hostname>`.
 
-3. Add capability modules to `hosts/<hostname>/default.nix` — see "Where a module goes" above.
-4. Validate and deploy:
+3. Give it a username. Without one, the flake check stops with "attribute '<hostname>' missing".
+   - 1Password: the `username` field of the host's item.
+   - `secrets/vars.nix.tpl`: a line in `hostUsernames`, then `nix/scripts/populate-secrets-from-op.sh vars`.
+   - `ansible/group_vars/all/`: a line in `vault.yaml.tpl` and one in `host_usernames` (`vars.yaml`), for the ssh config. Then fill
+     that vault again.
+4. Add capability modules to `hosts/<hostname>/default.nix` — see "Where a module goes" above.
+5. Validate and deploy:
 
 ```sh
 nix/scripts/nix-shell.sh flake check

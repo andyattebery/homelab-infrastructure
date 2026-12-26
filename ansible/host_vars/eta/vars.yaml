@@ -35,14 +35,13 @@ eta_uv_dir: 'C:\Program Files\uv'
 #
 # The WSL scorer sees this same directory as /mnt/d/sweep and scores in place, which is why eta's
 # cells never leave the machine.
-# The local service account the sweep agent's boot task runs as -- not the connecting user. The name
-# is deliberately redundant: `svc-` is the conventional Windows marker for a service identity, and
-# this one is denied interactive and remote-interactive logon, so the name states a contract that
-# win_user_right actually enforces.
+# The local service account the sweep agent's boot task runs as -- not the connecting user.
+# win_user_right denies it interactive and remote-interactive logon. Its name and password are in 1Password,
+# in a section of the item eta.
 #
 # Wherever this is handed to win_user_right or win_acl it must carry the `.\` prefix; the module's own
 # documentation recommends it so a local name is never sent to a domain controller for lookup.
-eta_service_account: svc-services
+eta_service_account: "{{ vault_eta_service_account_username }}"
 
 # The sweep role's own directory on this host, named here rather than left to the role default so it
 # sits beside the host's other paths. The role breaks inheritance on it and grants exactly three ACEs,

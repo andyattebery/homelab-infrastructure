@@ -27,7 +27,7 @@ Run the commands from the repo root.
 2. **Download** `ubuntu-<version>-preinstalled-server-arm64+raspi.img.xz` from
    `cdimage.ubuntu.com/releases/<version>/release/`.
 3. **Seed it:** `turingpi/cm4/scripts/seed-image.sh turingpi-cm4-01 <the .img.xz>`. It needs mtools
-   (`brew install mtools`).
+   (`brew install mtools`) and asks 1Password once, for the username.
    - It checks the download against Ubuntu's `SHA256SUMS`.
    - It writes `turingpi/cm4/images/turingpi-cm4-01/<name>.img.xz`, recompressed, and its `.sha`.
 4. **Flash it:** `turingpi/scripts/flash-node.sh 3 turingpi/cm4/images/turingpi-cm4-01/<name>.img.xz`
@@ -36,12 +36,14 @@ Run the commands from the repo root.
    `ssh-keygen -R "$(ssh -G turingpi-cm4-01 | awk '/^hostname /{print $2}')"`. Then
    `ssh turingpi-cm4-01`. ssh stores the new host key without asking.
 
-**A new node:** add `cloud-init/<hostname>/meta-data`, then seed an image for it.
+**A new node:** add `cloud-init/<hostname>/meta-data`, and an item with the host's name and its username to 1Password's Home Lab vault,
+then seed an image for it.
 
 ## What the seed does
 
 - **Access:** the Jetson's ([../jetson/README.md](../jetson/README.md)).
-  - User `services`, uid 1000, groups `sudo video render`.
+  - The login user, uid 1000, groups `sudo video render`. Its name is the username of the node's own item in 1Password,
+    which `../scripts/write-seed.sh` reads on every run.
   - Passwordless sudo that keeps `SSH_AUTH_SOCK`.
   - The keys from `nix/modules/ssh-keys.nix`, and no password.
   - Ubuntu's `ubuntu` user isn't created.
@@ -54,14 +56,14 @@ Run the commands from the repo root.
 
 ## First-boot checks
 
-Over ssh as `services`:
+Over ssh as the login user:
 
 | Check | Expect |
 |---|---|
 | `cloud-init status --long` | `status: disabled` |
 | `sudo cat /var/lib/cloud/data/result.json` | `"errors": []` |
 | `hostname` | `turingpi-cm4-01` |
-| `id services` | uid 1000, groups `sudo video render` |
+| `id` | uid 1000, groups `sudo video render` |
 | `getent passwd ubuntu` | nothing |
 | `findmnt -no SIZE /` | about 28 G: the root grew to fill the eMMC |
 

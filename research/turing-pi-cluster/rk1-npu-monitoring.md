@@ -3,7 +3,7 @@
 Researched 2026-11-22. **[I]** marks inference; **U** means unverified.
 
 - **Method:**
-  - **Read-only checks ran on `turingpi-rk1-02`,** on 2026-11-22, as `services` with `sudo`, while the Immich ML container was idle.
+  - **Read-only checks ran on `turingpi-rk1-02`,** on 2026-11-22, as the login user with `sudo`, while the Immich ML container was idle.
   - **`turingpi-rk1-01` was read only to check the collector,** on the same day. It runs the same kernel build ([../../turingpi/nodes.md](../../turingpi/nodes.md)).
   - **Everything else is source, release pages and docs,** read through WebFetch at the versions named. The nodes' boot logs from 2026-11-20 and 2026-11-22 come from the gitignored `tasks/2026-11-20-rk1-armbian-v26.11-apt-updates/`.
   - Nothing was cloned, so source is cited by file and function, not by line.

@@ -7,7 +7,7 @@
 # has passwordless sudo everywhere (group_vars/all/vars.yaml,
 # security_sudoers_passwordless), and the browser is this box's entire attack
 # surface. This one has no password and no sudo.
-vdesktop_desktop_user: andy
+vdesktop_desktop_user: "{{ vault_vdesktop_01_desktop_username }}"
 
 # THE BOOT DEFAULT ONLY -- NOT what this host is running at now.
 #
@@ -51,7 +51,7 @@ vdesktop_render_node: /dev/dri/renderD128
 # Sunshine Web UI login. Seeding this is what keeps the web page off the
 # critical path: without it Sunshine demands first-run setup in a browser
 # before it will do anything, which is not something a playbook can drive.
-vdesktop_sunshine_username: andy
+vdesktop_sunshine_username: "{{ vault_vdesktop_01_sunshine_username }}"
 # default('') so the rest of the playbook stays runnable before this vault
 # entry exists. The role treats an empty password as "do not touch
 # credentials", so the only consequence of forgetting it is that Sunshine

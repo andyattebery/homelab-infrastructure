@@ -220,8 +220,8 @@ commit with its push, and make it on a yes, which is quoted first. The message i
 and no trailers.
 
 Triggered by: staging, committing.
-Required artifact: after each `git add`, `git diff --cached --stat` and `git status --short`; before the commit, the domain check
-("This repo is public"); after the push, `git status --short --branch` without `ahead`. No output = not done.
+Required artifact: after each `git add`, `git diff --cached --stat` and `git status --short`; before the commit, the domain and
+username checks ("This repo is public"); after the push, `git status --short --branch` without `ahead`. No output = not done.
 
 ## Roles must not bake in host config
 
@@ -339,6 +339,9 @@ go in.
 - Prose, comments, READMEs, docs: `<domain_name>`
 - An `op inject` `.tpl`: `{{ op://Home Lab/Home Lab/domains/internal }}`
 
+A host's username stays out too. Ansible has it as `ansible_user`, and as `host_usernames['<host>']` for another host; Nix has it as
+`username`; prose says "the login user".
+
 Triggered by: a commit, once everything for it is staged.
 Required artifact — the domain is read from the local, never-committed secrets file rather
 than written here, because spelling it out to grep for it would publish it:
@@ -348,6 +351,13 @@ than written here, because spelling it out to grep for it would publish it:
 
 It looks through every tracked file as it is staged. `exit=1` is the pass. A file name is a hit. No `exit=` line means that
 `vars.nix` holds the committed placeholder, and nothing was checked: populate it first. Per commit, not once per session.
+
+For the usernames, from `ansible/`:
+
+    .venv/bin/python scripts/username-check.py
+
+It prints path and line, never the name. `0 lines` is the pass. It knows the usual shapes, such as `name@host`, `/home/name` and
+`user: name`. Most of the names are ordinary words, so it can miss one in a sentence.
 
 ## Never read a secret
 

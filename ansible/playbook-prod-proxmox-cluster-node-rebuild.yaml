@@ -179,6 +179,7 @@
   tags: bootstrap
   vars:
     ansible_user: root
+    rebuild_bootstrap_username: "{{ host_usernames[inventory_hostname] }}"
     ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
   tasks:
     - name: sudo, the user, its key, passwordless sudo

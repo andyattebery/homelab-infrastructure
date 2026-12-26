@@ -40,12 +40,12 @@ password` (`nix/secrets/secrets.yaml.tpl:26-32`). The Ansible clients read the s
 
 ## `deploy-host.sh` specifics
 
-- It uses `ssh-ng://services@<fqdn>`: `nix copy --derivation`, then `nix build --eval-store auto
+- It uses `ssh-ng://<login user>@<fqdn>`: `nix copy --derivation`, then `nix build --eval-store auto
   --store …`, then runs `nix run github:NixOS/nixpkgs/<nixpkgs-unstable rev>#dix` **on the host**,
   so the host needs flakes plus internet. Then deploy-rs with magic rollback.
 - `nix-shell.sh --ssh` mounts `~/.ssh` **read-only** in the container, so it can't record a new
-  host key. Run `ssh services@pi-rack.<domain_name> true` once from the Mac after a re-image.
-- `host-age-key.sh --target` must use `services@…`, not `root@…` (`PermitRootLogin = "no"`).
+  host key. Run `ssh <login user>@pi-rack.<domain_name> true` once from the Mac after a re-image.
+- `host-age-key.sh --target` must use `<login user>@…`, not `root@…` (`PermitRootLogin = "no"`).
 
 ## Tooling checks
 

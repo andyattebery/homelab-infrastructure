@@ -7,7 +7,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /run/sshd \
     && { ! id ubuntu || userdel --remove ubuntu; } \
-    && useradd --create-home --uid 1000 --groups docker services \
-    && echo 'services ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/services
+    && useradd --create-home --uid 1000 --groups docker deploy \
+    && echo 'deploy ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/deploy
 VOLUME /var/lib/docker
 CMD ["dockerd"]

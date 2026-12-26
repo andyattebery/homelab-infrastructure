@@ -104,16 +104,17 @@
             storage: "{{ claude_storage }}"
             timeout: 600
 
-        # First boot only: cloud-init creates ansible_user with the fleet's keys (ssh_authorized_keys_present,
+        # First boot only: cloud-init creates claude-01's login user with the fleet's keys (ssh_authorized_keys_present,
         # group_vars/all). After that, the keys belong to the playbooks (ssh_authorized_keys, through configure_server for
         # ansible_user and in play 2 for Claude's account), so this is gated on ciuser being set, not compared on every run.
+        # This play runs on vm-host-02, so its ansible_user is that host's.
         - name: Bootstrap cloud-init
-          when: "('ciuser: ' ~ ansible_user) not in claude_vm_lines"
+          when: "('ciuser: ' ~ host_usernames['claude-01']) not in claude_vm_lines"
           community.proxmox.proxmox_kvm:
             node: "{{ claude_vm_node }}"
             vmid: "{{ claude_vmid }}"
             update: true
-            ciuser: "{{ ansible_user }}"
+            ciuser: "{{ host_usernames['claude-01'] }}"
             # Double quotes: YAML makes the \n a line break. Ansible's templating leaves a \n in a template as two characters.
             sshkeys: "{{ ssh_authorized_keys_present | join('\n') }}"
             ipconfig:
@@ -205,7 +206,8 @@
             timeout: 900
 
 # --------------------------------------------------------------------------------------
-# Claude Code and its Remote Control server (`claude`), the fleet baseline (`baseline`), and, with no tag, Docker,
+# Claude Code and its Remote Control server (`claude`), the fleet baseline (`baseline`), the Playwright MCP server
+# (`playwright_mcp`), and, with no tag, Docker,
 # mise, your shared Claude settings and CLAUDE.md, Claude's own mise and git dotfiles, its gh sign-in, its clone
 # of this repo, 1Password and the vault password for Ansible in it, claude-01's ssh key with Claude's ssh config, RackPeek,
 # Home Assistant and UniFi for Claude, Syncthing for the notes and Claude's memory, and Tailscale.

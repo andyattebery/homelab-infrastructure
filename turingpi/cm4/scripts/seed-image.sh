@@ -9,7 +9,7 @@ usage() {
     echo "Check Canonical's Ubuntu Server image for Raspberry Pi against Ubuntu's SHA256SUMS, and write a"
     echo "copy into turingpi/cm4/images/<hostname>/ (same name, recompressed) whose cloud-init seed in"
     echo "the system-boot partition is turingpi/cm4/cloud-init/user-data and <hostname>/meta-data. Writes"
-    echo "the .sha that turingpi/scripts/flash-node.sh needs. Ubuntu's network-config stays. Needs mtools."
+    echo "the .sha that turingpi/scripts/flash-node.sh needs. Ubuntu's network-config stays. Needs mtools and op."
     echo
     echo "Example:"
     echo "  $(basename "$0") turingpi-cm4-01 ~/Downloads/ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz"

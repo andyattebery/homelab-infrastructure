@@ -7,6 +7,8 @@
 #   scripts/vdesktop-01/chromium-memory-watch.sh <host> report  # verdict from what it collected
 #   scripts/vdesktop-01/chromium-memory-watch.sh <host> stop    # stop sampling, keep the CSV
 #
+# start, status and stop need DESKTOP_USER in the environment: the account the desktop runs as.
+#
 # WHY THIS EXISTS. On 2026-10-02 one renderer on vdesktop-01 reached 6.86 GB of an 8 GB container
 # playing a Canvas 2D game. The container does not die when that happens -- PVE sets
 # `memory.high` just under `memory.max`, so the cgroup is THROTTLED into reclaim (34,494 events,
@@ -32,7 +34,7 @@ HOST="${1:-}"
 MODE="${2:-}"
 INTERVAL="${INTERVAL:-30}"
 MATCH="${MATCH:-birbplay}"
-USER_NAME="${DESKTOP_USER:-andy}"
+USER_NAME="${DESKTOP_USER:-}"
 
 # /var/tmp, NEVER /tmp: /tmp on this container is tmpfs advertising 31 G on an 8 G box, so a log
 # written there competes with the very memory being measured.
@@ -44,6 +46,7 @@ case "$MODE" in
   *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 [ -n "$HOST" ] || { echo "error: no host given" >&2; exit 2; }
+[ "$MODE" = report ] || [ -n "$USER_NAME" ] || { echo "error: set DESKTOP_USER to the desktop's account (1Password, Home Lab › vdesktop-01 › desktop)" >&2; exit 2; }
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SAMPLER="$HERE/chromium-memory-watch.py"

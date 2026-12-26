@@ -7,7 +7,8 @@ usage() {
     echo "Decompress <src.img.xz>, check that its first partition is the FAT filesystem labelled"
     echo "<fat-label>, replace the cloud-init seed there (user-data and meta-data), read both back, and"
     echo "compress the result to <out.img.xz>, with the <out.img.xz>.sha turingpi/scripts/flash-node.sh"
-    echo "needs. Needs xz and mtools."
+    echo "needs. HOST_USERNAME in user-data becomes the username of the item in 1Password's Home Lab vault"
+    echo "that has the name of the host in meta-data. Needs xz, mtools and op."
     exit 1
 }
 
@@ -17,9 +18,25 @@ SRC="$1" OUT="$2" LABEL="$3" USER_DATA="$4" META_DATA="$5"
 for f in "$SRC" "$USER_DATA" "$META_DATA"; do
     [[ -f "$f" ]] || { echo "Error: no $f"; exit 1; }
 done
-for tool in xz mcopy mtype mlabel shasum; do
+for tool in xz mcopy mtype mlabel shasum op; do
     command -v "$tool" >/dev/null || { echo "Error: $tool not found in PATH (mtools: brew install mtools)"; exit 1; }
 done
+
+# The username isn't in the repo. A temporary copy of user-data gets it, and that goes into the image. Before the
+# image is decompressed, so that a missing name costs nothing.
+HOST="$(sed -n 's/^local-hostname: *//p' "$META_DATA")"
+if [[ "$(grep -cx '  - name: HOST_USERNAME' "$USER_DATA")" != 1 || ! "$HOST" =~ ^[a-z0-9-]+$ ]]; then
+    echo "Error: $USER_DATA needs one line '  - name: HOST_USERNAME', and $META_DATA a local-hostname"
+    exit 1
+fi
+HOST_USERNAME="$(op read "op://Home Lab/$HOST/username")"
+if [[ ! "$HOST_USERNAME" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+    echo "Error: the username field of $HOST in 1Password is empty or isn't a Linux username"
+    exit 1
+fi
+SEED="$(mktemp)"
+trap 'rm -f "$SEED"' EXIT
+sed "s/^  - name: HOST_USERNAME$/  - name: $HOST_USERNAME/" "$USER_DATA" > "$SEED"
 
 # For an <out.img.xz> of <name>.img.xz, the image is seeded as <name>.img.part and renamed once it is
 # written, read back and compressed, so an interrupted run never leaves an image that looks finished.
@@ -57,9 +74,9 @@ fi
 # -D o overwrites the file of the same name. stdin is /dev/null, so a name-clash prompt can't wait
 # for input; the read-back below catches a file that wasn't written.
 echo "Writing user-data and meta-data into $LABEL..."
-mcopy -D o -i "$FS" "$USER_DATA" ::user-data < /dev/null
+mcopy -D o -i "$FS" "$SEED" ::user-data < /dev/null
 mcopy -D o -i "$FS" "$META_DATA" ::meta-data < /dev/null
-mtype -i "$FS" ::user-data | cmp - "$USER_DATA"
+mtype -i "$FS" ::user-data | cmp - "$SEED"
 mtype -i "$FS" ::meta-data | cmp - "$META_DATA"
 
 # The BMC decompresses .xz itself, so the stream it receives is a fraction of the image. -T0 makes a

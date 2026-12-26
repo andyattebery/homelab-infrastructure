@@ -19,25 +19,24 @@
     name: sudo
     state: present
 
-# The play runs as root, which shadows group_vars' `ansible_user: "{{ vault_ansible_user }}"`,
-# so the vault variable is read directly.
+# The play runs as root, so ansible_user is root here. The playbook passes the account's name.
 - name: Create the automation user
   ansible.builtin.user:
-    name: "{{ vault_ansible_user }}"
+    name: "{{ rebuild_bootstrap_username }}"
     groups: sudo
     append: true
     shell: /bin/bash
 
 - name: Authorize the bootstrap key
   ansible.posix.authorized_key:
-    user: "{{ vault_ansible_user }}"
+    user: "{{ rebuild_bootstrap_username }}"
     key: "{{ rebuild_bootstrap_pubkey }}"
     state: present
 
 - name: Passwordless sudo for the automation user
   ansible.builtin.copy:
     dest: /etc/sudoers.d/90-ansible
-    content: "{{ vault_ansible_user }} ALL=(ALL) NOPASSWD: ALL\n"
+    content: "{{ rebuild_bootstrap_username }} ALL=(ALL) NOPASSWD: ALL\n"
     owner: root
     group: root
     mode: "0440"

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Provisions a new NixOS host from a cloned Proxmox template.
 # First run: use root@<ip> (template allows root SSH).
-# Re-run: use <ssh-target> from SSH config (services user + sudo).
+# Re-run: use <ssh-target> from SSH config (login user + sudo).
 # Run from the repo root on Mac.
 set -euo pipefail
 
@@ -24,7 +24,6 @@ TARGET="$1"
 HOSTNAME="$2"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 NIX_DIR="$SCRIPT_DIR/../.."
-DEPLOY_USER="services"
 REPO_PATH="/root/homelab-infrastructure"
 
 # Extract hostname from user@host or plain host for ssh-keygen
@@ -83,6 +82,7 @@ echo "==> Running nixos-rebuild on host"
 ssh "$TARGET" "sudo nixos-rebuild switch --flake $REPO_PATH/nix#$HOSTNAME"
 
 echo "==> Setting up dotfiles"
+DEPLOY_USER=$("$SCRIPT_DIR/../nix-shell.sh" eval --raw ".#deploy.nodes.$HOSTNAME.sshUser" </dev/null)
 ssh "$DEPLOY_USER@$TARGET_HOST" "bash -c 'test -d ~/dotfiles || git clone https://github.com/andyattebery/dotfiles.git ~/dotfiles && cd ~/dotfiles && ./link_dotfiles.fish'"
 
 echo ""

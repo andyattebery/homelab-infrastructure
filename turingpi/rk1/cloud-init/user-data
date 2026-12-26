@@ -7,7 +7,7 @@
 # replacing the image's default, next to the node's meta-data (turingpi/rk1/cloud-init/<hostname>/).
 # cloud-init applies both on the first boot, then disables itself (the last write_files entry).
 #
-# Access is the CM4's and the Jetson's: user services, uid 1000, passwordless sudo that keeps
+# Access is the CM4's and the Jetson's: the login user, uid 1000, passwordless sudo that keeps
 # SSH_AUTH_SOCK, SSH keys only, no password. The keys are copied from nix/modules/ssh-keys.nix. A key
 # changed there must be changed here too. users has no "default" entry, so the distro's default
 # user isn't created. The image sets root's password to 1234; runcmd replaces the hash with "*", so
@@ -15,7 +15,8 @@
 # jobs run; an expired one would not.
 
 users:
-  - name: services
+  # turingpi/scripts/write-seed.sh puts the username of the node's own 1Password item here.
+  - name: HOST_USERNAME
     uid: 1000
     groups: [sudo, video, render]
     shell: /bin/bash

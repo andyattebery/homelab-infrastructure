@@ -11,6 +11,9 @@
 #                        way through, so preflight tolerates the degradation that teardown
 #                        caused — and only that. See "Resuming a part-finished teardown"
 #                        in the README.
+#   rebuild_bootstrap_username
+#                        the account the bootstrap creates (required). Not with -e: the
+#                        playbook passes it.
 rebuild_node_dead: false
 rebuild_resume: false
 

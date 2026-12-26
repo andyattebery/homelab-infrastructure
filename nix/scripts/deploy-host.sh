@@ -89,9 +89,10 @@ FQDN="${HOSTNAME}.${DOMAIN}"
 # Not wasted work: the activatable-* wrapper the real deploy builds references this
 # toplevel directly, so only two small activate scripts remain to realise afterwards.
 REF=".#nixosConfigurations.$HOSTNAME.config.system.build.toplevel"
-# services@ matches deploy.nodes.<host>.sshUser in flake.nix. The other ssh calls here
-# use a bare $FQDN and rely on ssh config; the store URL has to name the user.
-STORE="ssh-ng://services@$FQDN"
+# The store URL has to name the user, the one deploy-rs logs in with. The other ssh calls here use a
+# bare $FQDN and rely on ssh config. </dev/null as below.
+SSH_USER=$("$SCRIPT_DIR/nix-shell.sh" eval --raw ".#deploy.nodes.$HOSTNAME.sshUser" </dev/null)
+STORE="ssh-ng://$SSH_USER@$FQDN"
 
 echo "Building $HOSTNAME without activating..."
 "$SCRIPT_DIR/nix-shell.sh" --ssh copy -s --to "$STORE" --derivation "$REF"

@@ -15,6 +15,7 @@
         name: offsite-nas-new
         groups: [offsite]
         ansible_host: "{{ new_host }}"
+        ansible_user: "{{ host_usernames['offsite-nas'] }}"
         # It carries the old machine's host keys from the identity phase on.
         ansible_ssh_common_args: "-o HostKeyAlias=offsite-nas.{{ tailscale_tailnet }}"
 
@@ -24,6 +25,7 @@
   tags: [bootstrap]
   vars:
     ansible_user: root
+    rebuild_bootstrap_username: "{{ host_usernames['offsite-nas'] }}"
     # The installer's host keys are replaced by the identity phase, so they are not recorded.
     ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
   tasks:
@@ -226,7 +228,7 @@
         that:
           - owners.results[0].stat.gr_name == offsite_nas_syncoid_username
           - owners.results[1].stat.pw_name == ansible_user
-        fail_msg: The account numbers differ from the old machine's (services 1000, the syncoid user 1001).
+        fail_msg: The account numbers differ from the old machine's (the login user 1000, the syncoid user 1001).
         quiet: true
     # In the background. The pause file keeps the machine on until the scrub ends, as in scrub_then_poweroff.
     - name: Scrub the whole pool now

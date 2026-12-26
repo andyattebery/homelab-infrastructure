@@ -253,7 +253,7 @@ ssh vm-host-01  'sudo lsblk -d -o NAME,SIZE,MODEL,SERIAL,ROTA,TRAN'
 ssh vm-host-02  'sudo lsblk -d -o NAME,SIZE,MODEL,SERIAL,ROTA,TRAN'
 ssh nas-01      'lsblk -d -o NAME,SIZE,MODEL,SERIAL,ROTA,TRAN && sudo zpool status tank sink'
 
-# htpc-01 is Bazzite: ssh as `bazzite`, TERM=dumb, and the interesting part is which btrfs
+# htpc-01 is Bazzite: TERM=dumb, and the interesting part is which btrfs
 # label sits on which serial -- the labels are misleading (see its section above).
 ssh -o SetEnv=TERM=dumb htpc-01 'bash -lc "lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,FSTYPE,LABEL,MOUNTPOINTS"'
 ssh -o SetEnv=TERM=dumb htpc-01 'bash -lc "findmnt -no SOURCE,TARGET,FSTYPE,SIZE,USED -t btrfs,ext4,vfat"'

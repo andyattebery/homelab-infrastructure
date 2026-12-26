@@ -5,7 +5,7 @@
 # Imports dsm-provider, which it configures below (services.dsm-provider.providers). Safe
 # alongside network.nix, which imports it too: its exported module carries an explicit `key`,
 # so the duplicate collapses rather than conflicting.
-{ config, lib, pkgs, dsm, ... }:
+{ config, lib, pkgs, username, dsm, ... }:
 let
   cfg = config.services.docker-compose;
   docker = config.virtualisation.docker.package;
@@ -54,7 +54,7 @@ in {
   options.services.docker-compose-defaults = {
     user = lib.mkOption {
       type = lib.types.str;
-      default = "services";
+      default = username;
     };
     dataDirectory = lib.mkOption {
       type = lib.types.str;
@@ -115,7 +115,7 @@ in {
   in lib.mkIf (cfg != {}) {
     virtualisation.docker.enable = true;
     users.groups.docker.gid = lib.mkDefault 998;
-    users.users.services.extraGroups = [ "docker" ];
+    users.users.${username}.extraGroups = [ "docker" ];
 
     systemd.tmpfiles.rules = lib.mapAttrsToList (name: stack:
       "d ${stack.workingDirectory} 0755 root root -"

@@ -408,8 +408,8 @@
     #     owner: root
     #     group: root
     #     mode: '0755'
-    # - name: Copy snapper data subvolume template
-    #   ansible.builtin.copy:
+    # - name: Write the snapper data subvolume template
+    #   ansible.builtin.template:
     #     src: "files/nas-01/snapper_snapraid_data_template"
     #     dest: "/etc/snapper/config-templates/snapraid_data"
     #     owner: root

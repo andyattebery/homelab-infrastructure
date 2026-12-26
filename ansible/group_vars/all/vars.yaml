@@ -1,7 +1,47 @@
 ---
 # ansible
-ansible_user: "{{ vault_ansible_user }}"
 # ansible_host: "{{ inventory_hostname }}.{{ domain_name }}"
+
+# The account that logs in to each host. Every name comes from the host's own item in 1Password's Home Lab vault (vault.yaml.tpl). Ansible
+# logs in with it (ansible_user in inventory.ini), and so does ssh on the Mac and claude-01 (files/ssh/homelab_config.j2). The plays that
+# make a host's account take it from here too. The Turing Pi's first-boot files read 1Password themselves, and the NixOS hosts have theirs
+# in nix/secrets/vars.nix.tpl as well.
+# A new name in 1Password renames no account on a host that exists. Once the vault is filled again, every login to that host fails. Three
+# hosts do more: vdesktop-01's playbook makes a second account in the container and goes on as that one; claude-01's writes the new name
+# into the VM's cloud-init settings; and nas-01's field is also its SMB username, which other hosts mount its shares with.
+host_usernames:
+  backup-01: "{{ vault_backup_01_username }}"
+  claude-01: "{{ vault_claude_01_username }}"
+  cloud-01: "{{ vault_cloud_01_username }}"
+  docker-01: "{{ vault_docker_01_username }}"
+  eta: "{{ vault_eta_username }}"
+  homeassistant: "{{ vault_homeassistant_username }}"
+  htpc-01: "{{ vault_htpc_01_username }}"
+  ideapad3: "{{ vault_ideapad3_username }}"
+  media-01: "{{ vault_media_01_username }}"
+  nas-01: "{{ vault_nas_01_username }}"
+  nas-host-01: "{{ vault_nas_host_01_username }}"
+  network-01: "{{ vault_network_01_username }}"
+  network-03: "{{ vault_network_03_username }}"
+  offsite-homeassistant: "{{ vault_offsite_homeassistant_username }}"
+  offsite-nas: "{{ vault_offsite_nas_username }}"
+  offsite-pikvm: "{{ vault_offsite_pikvm_username }}"
+  pi-camera: "{{ vault_pi_camera_username }}"
+  pi-meshtastic: "{{ vault_pi_meshtastic_username }}"
+  pi-rack: "{{ vault_pi_rack_username }}"
+  pi-turntable: "{{ vault_pi_turntable_username }}"
+  pikvm: "{{ vault_pikvm_username }}"
+  trimui-brick: "{{ vault_trimui_brick_username }}"
+  turingpi: "{{ vault_turingpi_bmc_username }}"
+  turingpi-cm4-01: "{{ vault_turingpi_cm4_01_username }}"
+  turingpi-jetson-01: "{{ vault_turingpi_jetson_01_username }}"
+  turingpi-rk1-01: "{{ vault_turingpi_rk1_01_username }}"
+  turingpi-rk1-02: "{{ vault_turingpi_rk1_02_username }}"
+  unifi: "{{ vault_unifi_username }}"
+  vdesktop-01: "{{ vault_vdesktop_01_username }}"
+  vm-host-01: "{{ vault_vm_host_01_username }}"
+  vm-host-02: "{{ vault_vm_host_02_username }}"
+  wsl-01: "{{ vault_wsl_01_username }}"
 
 locale: en_US.UTF-8
 lang_two_letter: en
@@ -75,8 +115,6 @@ nas_02_syncoid_password: "{{ vault_nas_02_syncoid_password }}"
 
 nas_03_syncoid_username: "{{ vault_nas_03_syncoid_username }}"
 nas_03_syncoid_password: "{{ vault_nas_03_syncoid_password }}"
-
-offsite_homeassistant_username: "{{ vault_offsite_homeassistant_username }}"
 
 offsite_nas_mac_address: "{{ vault_offsite_nas_mac_address }}"
 offsite_nas_syncoid_username: "{{ vault_offsite_nas_syncoid_username }}"

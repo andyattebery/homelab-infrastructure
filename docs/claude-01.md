@@ -72,8 +72,8 @@ too, while vm-host-02 is in maintenance. With vm-host-02 down, it can't run at a
 
 ## Accounts
 
-- **`services`** (`ansible_user`) is the playbooks' account, with passwordless sudo, as on every
-  host.
+- **The login user** (`ansible_user`, from `host_usernames` in `group_vars/all`) is the playbooks' account, with
+  passwordless sudo, as on every host.
 - **`claude`** is the account Claude Code runs as. It has no password and no sudo, and logs in with the
   keys the fleet trusts, the same as `ansible_user` on the fleet's hosts: `ssh_authorized_keys_present` in `group_vars/all` (Blink,
   claude-01's own, ideapad_3, the Mac, ServerCat, Steam Deck), through the `ssh_authorized_keys` role, which also takes the
@@ -255,14 +255,15 @@ inherit it. A command that needs op loads it for itself:
   run.
 
 **The NixOS hosts** (`nix/hosts/`: network-01, network-03, pi-meshtastic, pi-rack, pi-turntable) deploy from this clone as from
-the Mac: `nix/scripts/deploy-host.sh [--dry-run] <host>` from the clone's root (`nix/README.md`). Their `services` account takes
+the Mac: `nix/scripts/deploy-host.sh [--dry-run] <host>` from the clone's root (`nix/README.md`). Their login user takes
 claude-01's key from `nix/modules/ssh-keys.nix`, so a deploy of a tree without it takes the key off that host.
 - **What a deploy needs here:** Docker (the `docker` group, above), for `nix/scripts/nix-shell.sh`; jq, from Claude's mise list
   (above); and `nix/secrets/vars.nix` populated in this clone. nix-shell.sh mounts `~/.ssh` read-only and no agent, so its ssh logs
   in with claude-01's key and can't record a host's key: before a host's first deploy from here, `ssh <host> true` records it.
   Its Nix store is the Docker volume `nix-store`.
-- **`vars.nix`** holds the domain, AdGuard's password hashes and pi-turntable's Wi-Fi password in plain text, as on the Mac. Tell
-  git to ignore its change first, so neither `git status` nor `git diff` shows the values, then populate it, from the clone's root:
+- **`vars.nix`** holds the domain, the NixOS hosts' usernames, AdGuard's password hashes and pi-turntable's Wi-Fi password in plain
+  text, as on the Mac. Tell git to ignore its change first, so neither `git status` nor `git diff` shows the values, then populate it,
+  from the clone's root:
 
       git update-index --assume-unchanged nix/secrets/vars.nix
       OP_SERVICE_ACCOUNT_TOKEN="$(cat ~/.config/homelab/op-service-account-token)" nix/scripts/populate-secrets-from-op.sh vars

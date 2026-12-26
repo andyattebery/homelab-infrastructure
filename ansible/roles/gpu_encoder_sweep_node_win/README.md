@@ -148,8 +148,8 @@ SYSTEM / LOCAL SERVICE / NETWORK SERVICE (`:748`). None of them can start this m
 which is registered in a user hive — so a single identity cannot be both passwordless and useful here.
 
 **So the question is whose password, not whether.** A generated service credential is rotatable and a
-leak is contained to one service; a person's login is neither. The account is denied interactive and
-remote-interactive logon by the calling play, so its name states a contract that is actually enforced.
+leak is contained to one service; a person's login is neither. The calling play denies the account
+interactive and remote-interactive logon.
 
 **What it costs, and what the play therefore grants.** A fresh account inherits nothing useful: it is
 not an Administrator, so it needs `SeBatchLogonRight` explicitly, and nothing establishes that it

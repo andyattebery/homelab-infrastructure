@@ -82,6 +82,8 @@
 #      unverified flags work.
 #
 # Usage:
+#   Each call needs the account the desktop runs as: --user NAME, or DESKTOP_USER in the environment.
+#
 #   scripts/vdesktop-01/browser-profile.sh <host> --start [--engine firefox|chromium]
 #                                      [--duration SECONDS]
 #                                      [--user NAME] [--display :N] [--url URL] [--out PATH]
@@ -104,7 +106,7 @@ set -euo pipefail
 
 ENGINE=firefox
 URL=""
-DESKTOP_USER=andy
+DESKTOP_USER=${DESKTOP_USER:-}   # the account the desktop runs as; or --user
 DISPLAY_NUM=":0"
 OUT=""            # defaulted per-engine below
 DUMPDIR=""        # where SIGUSR2 writes; defaulted from the desktop user below
@@ -178,6 +180,7 @@ done
 
 [ -n "$HOST" ] || { echo "error: no host given" >&2; usage; }
 [ -n "$MODE" ] || { echo "error: pass --start, --finish or --selftest" >&2; usage; }
+[ -n "$DESKTOP_USER" ] || { echo "error: name the desktop's account with --user or DESKTOP_USER (1Password, Home Lab › vdesktop-01 › desktop)" >&2; exit 2; }
 
 # $OUT is the CHROMIUM trace path, and for firefox it is only the MOZ_PROFILER_SHUTDOWN path --
 # which needs an orderly quit and is NOT how firefox --finish works any more. The firefox dump

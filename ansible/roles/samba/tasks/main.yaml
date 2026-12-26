@@ -23,7 +23,7 @@
     samba_users_to_create: "{{ samba_users | default([]) }}"
 - name: Create samba users
   ansible.builtin.shell: >
-    set -e -o pipefail; (pdbedit --user={{ samba_users_item.username }} > /dev/null 2>&1) || ((echo '{{ samba_users_item.password }}'; echo '{{ samba_users_item.password }}') | smbpasswd -s -a services)
+    set -e -o pipefail; (pdbedit --user={{ samba_users_item.username }} > /dev/null 2>&1) || ((echo '{{ samba_users_item.password }}'; echo '{{ samba_users_item.password }}') | smbpasswd -s -a {{ samba_users_item.username }})
   args:
     executable: /bin/bash
   register: samba_create_users

@@ -1,4 +1,35 @@
-vault_ansible_user: {{ op://Home Lab/ansible all group vars/variables/ansible_user}}
+vault_backup_01_username: {{ op://Home Lab/backup-01/3apgcq7ltn4aamiwiw3e7i24fm/username }}
+vault_claude_01_username: {{ op://Home Lab/claude-01/username }}
+vault_cloud_01_username: {{ op://Home Lab/cloud-01/username }}
+vault_docker_01_username: {{ op://Home Lab/docker-01/username }}
+vault_eta_username: {{ op://Home Lab/eta/username }}
+vault_homeassistant_username: {{ op://Home Lab/Home Assistant/ssh addon/username }}
+vault_htpc_01_username: {{ op://Home Lab/bazzite/username }}
+vault_ideapad3_username: {{ op://Home Lab/ideapad3/username }}
+vault_media_01_username: {{ op://Home Lab/media-01/username }}
+vault_nas_01_username: {{ op://Home Lab/nas-01/username }}
+vault_nas_host_01_username: {{ op://Home Lab/nas-host-01/username }}
+vault_network_01_username: {{ op://Home Lab/network-01/username }}
+vault_network_03_username: {{ op://Home Lab/network-03/username }}
+vault_offsite_homeassistant_username: {{ op://Home Lab/Home Assistant - Offsite/ssh addon/username }}
+vault_offsite_nas_username: {{ op://Home Lab/offsite-nas/username }}
+vault_offsite_pikvm_username: {{ op://Home Lab/offsite-pikvm/username }}
+vault_pi_camera_username: {{ op://Home Lab/pi-camera/username }}
+vault_pi_meshtastic_username: {{ op://Home Lab/pi-meshtastic/username }}
+vault_pi_rack_username: {{ op://Home Lab/pi-rack/username }}
+vault_pi_turntable_username: {{ op://Home Lab/pi-turntable/username }}
+vault_pikvm_username: {{ op://Home Lab/pikvm/username }}
+vault_trimui_brick_username: {{ op://Home Lab/trimui-brick/username }}
+vault_turingpi_cm4_01_username: {{ op://Home Lab/turingpi-cm4-01/username }}
+vault_turingpi_jetson_01_username: {{ op://Home Lab/turingpi-jetson-01/username }}
+vault_turingpi_rk1_01_username: {{ op://Home Lab/turingpi-rk1-01/username }}
+vault_turingpi_rk1_02_username: {{ op://Home Lab/turingpi-rk1-02/username }}
+vault_unifi_username: {{ op://Home Lab/UniFi/udm-pro/ssh username }}
+vault_vdesktop_01_username: {{ op://Home Lab/vdesktop-01/username }}
+vault_vm_host_01_username: {{ op://Home Lab/vm-host-01/users/username }}
+vault_vm_host_02_username: {{ op://Home Lab/vm-host-02/ott6uzxgtueeooonbncp5kmlba/username }}
+vault_wsl_01_username: {{ op://Home Lab/wsl-01/username }}
+
 vault_backup_01_mac_address: {{ op://Home Lab/backup-01/hardware/mac address }}
 vault_backup_01_syncoid_ssh_private_key: |
 {{ op://Home Lab/backup-01 - syncoid - SSH Key/add more/indented private key }}
@@ -35,7 +66,8 @@ vault_gpu_encoder_sweep_agent_token_eta: {{ op://Home Lab/gpu-encoder-sweep/toke
 vault_gpu_encoder_sweep_agent_token_eta_wsl: {{ op://Home Lab/gpu-encoder-sweep/tokens/wsl-01 score }}
 vault_gpu_encoder_sweep_agent_token_htpc_01: {{ op://Home Lab/gpu-encoder-sweep/tokens/htpc-01 encode }}
 vault_gpu_encoder_sweep_agent_token_nas_01: {{ op://Home Lab/gpu-encoder-sweep/tokens/nas-01 agent }}
-vault_eta_service_account_password: {{ op://Home Lab/eta/svc-services/password }}
+vault_eta_service_account_password: {{ op://Home Lab/eta/lvdsfx4xmv52rgepc5hp6kz45e/password }}
+vault_eta_service_account_username: {{ op://Home Lab/eta/lvdsfx4xmv52rgepc5hp6kz45e/username }}
 vault_healthchecks_superuser_email: {{ op://Home Lab/Healthchecks/username }}
 vault_healthchecks_superuser_password: {{ op://Home Lab/Healthchecks/password }}
 vault_healthchecks_pushover_subscription_url: {{ op://Home Lab/Pushover - API/subscription urls/healthchecks }}
@@ -118,7 +150,6 @@ vault_nut_pushover_token: {{ op://Home Lab/Pushover - API/tokens/nut }}
 vault_obico_django_secret_key: {{ op://Home Lab/Obico/config/django secret key }}
 vault_obico_ml_api_token: {{ op://Home Lab/Obico/config/ml api token }}
 vault_offsite_homeassistant_ssh_public_key: {{ op://Home Lab/SSH Public Keys/offsite-homeassistant/public key }}
-vault_offsite_homeassistant_username: {{ op://Home Lab/Home Assistant - Offsite/ssh addon/username }}
 vault_omnivore_content_fetch_verification_token: "{{ op://Home Lab/Omnivore/config/content_fetch_verification_token }}"
 vault_omnivore_image_proxy_secret: "{{ op://Home Lab/Omnivore/config/image_proxy_secret }}"
 vault_omnivore_jwt_secret: "{{ op://Home Lab/Omnivore/config/jwt_secret }}"
@@ -194,7 +225,9 @@ vault_turingpi_bmc_username: {{ op://Home Lab/turingpi/username }}
 vault_ups_rack_snmp_address: {{ op://Home Lab/ups-rack/config/address }}
 vault_ups_rack_snmp_read_write_community: {{ op://Home Lab/ups-rack/snmp v1/read write community }}
 vault_vdesktop_01_mac_address: {{ op://Home Lab/vdesktop-01/hardware/mac address }}
+vault_vdesktop_01_desktop_username: {{ op://Home Lab/vdesktop-01/desktop/username }}
 vault_vdesktop_01_sunshine_password: {{ op://Home Lab/vdesktop-01/sunshine/web password }}
+vault_vdesktop_01_sunshine_username: {{ op://Home Lab/vdesktop-01/sunshine/web username }}
 vault_vm_host_01_mac_address: {{ op://Home Lab/vm-host-01/hardware/mac address }}
 vault_vm_host_02_mac_address: {{ op://Home Lab/vm-host-02/hardware/mac address }}
 vault_vm_host_03_mac_address: {{ op://Home Lab/vm-host-03/hardware/mac address }}

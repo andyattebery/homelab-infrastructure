@@ -108,7 +108,7 @@
         github_release_install_win_release_tag: "0.12.10"
 
     # --- the service account the sweep agent runs as ---------------------------------------------
-    # A dedicated local account, not andya. A boot-triggered task runs with nobody logged in, so it
+    # A dedicated local account, not the login user's. A boot-triggered task runs with nobody logged in, so it
     # needs a stored password whatever the identity (win_scheduled_task refuses s4u without one), and
     # the only passwordless logon type is restricted to SYSTEM / LOCAL SERVICE / NETWORK SERVICE. So
     # the choice was never "password or not" but "whose" -- and a generated service credential is
@@ -129,7 +129,7 @@
     # ⚠ action: add on all three, never the module default.
     #
     # ansible.windows.win_user_right defaults to `action: set`, which REPLACES the users on a right.
-    # On SeBatchLogonRight that would strip Administrators and Backup Operators and take andya's
+    # On SeBatchLogonRight that would strip Administrators and Backup Operators and take the login user's
     # ability to run any scheduled task with them -- a silent, host-wide security-policy change that
     # nothing else here would surface.
     #
@@ -143,8 +143,8 @@
         users: ['.\{{ eta_service_account }}']
         action: add
 
-    # The account's name asserts no interactive login; these are what make that true rather than
-    # decorative. Neither denies a batch logon, so the task is unaffected.
+    # No interactive login for this account. Neither right denies a batch logon, so the task is
+    # unaffected.
     - name: Deny the sweep service account interactive logon
       tags: [gpu_encoder_sweep, svc_account]
       ansible.windows.win_user_right:

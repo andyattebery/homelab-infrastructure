@@ -3,8 +3,8 @@
 How this repo provisions a Windows machine, and the one-time host-side bootstrap that has to happen
 before Ansible can reach it.
 
-`eta` (Windows 11) is the only such host today. Its Ansible account is `andya`; the two names appear
-literally throughout, so substitute for a second Windows host.
+`eta` (Windows 11) is the only such host today, and its name appears literally throughout, so
+substitute for a second Windows host. Its Ansible account is `host_usernames['eta']` (`group_vars/all`).
 
 ## Context
 
@@ -40,13 +40,13 @@ gpu-encoder-sweep agent as a boot-triggered scheduled task.
 `wsl-01` is a separate inventory entry for the WSL install on the same physical machine, pointed at
 the same `eta.<domain_name>:22`. That install is being retired, and as of 2026-08-21 Windows sshd owns
 port 22 on that name — so `ansible wsl-01 -m ping` now fails with `Permission denied (publickey...)`
-from the *Windows* sshd rejecting the `services` account. That is the retirement showing through, not
+from the *Windows* sshd rejecting the WSL install's login user. That is the retirement showing through, not
 a broken inventory. Remove the `wsl-01` entry, `host_vars/wsl-01/`, and `playbook-wsl-01.yaml` once
 its services are rehomed.
 
 ## Prerequisites
 
-- The connecting account (`andya`) is a member of the local **Administrators** group. Ansible does
+- The connecting account (`ansible_user`) is a member of the local **Administrators** group. Ansible does
   not use `become` here (see Traps), so everything runs with whatever token the SSH login produces.
 - Console, RDP, or PiKVM access to the machine. Phases 1-3 all need a UAC elevation that an SSH
   session cannot give you before SSH works.
@@ -104,7 +104,7 @@ Put the control node's public key in **both** places: the ProgramData file for a
 is an admin, and the profile file so nothing breaks if the account is ever demoted.
 
 ```powershell
-$key = 'ssh-ed25519 AAAA... andy@mac'
+$key = 'ssh-ed25519 AAAA... you@mac'
 
 # Admin path — the one that is actually used
 Add-Content -Path C:\ProgramData\ssh\administrators_authorized_keys -Value $key

@@ -3,7 +3,8 @@
 #
 # It does NOT touch flake.nix. nixosConfigurations and deploy.nodes are both derived from
 # builtins.readDir ./hosts, so creating the directory is what registers the host -- there
-# is no list to keep in sync and no marker comment to sed against.
+# is no marker comment to sed against. The one list is hostUsernames in secrets/vars.nix.tpl: that
+# line is yours to add, and the output at the end says so.
 #
 # Only the steps whose failure is silent live here. The .sops.yaml two-place insert and the
 # re-encrypt are delegated to add-sops-recipient.sh; the key lifecycle to host-age-key.sh.
@@ -131,6 +132,7 @@ echo "    nix/secrets/.sops.yaml (age key added)"
 echo "    nix/secrets/{secrets.yaml,vars.nix}, nix/modules/ssh-keys.nix (regenerated)"
 echo ""
 echo "Next steps:"
-echo "  1. Add capability modules to $HOST_DIR/default.nix as needed"
-echo "  2. Validate: nix/scripts/nix-shell.sh flake check"
-echo "  3. Deploy:   nix/scripts/deploy-host.sh $HOSTNAME"
+echo "  1. Give it a username (nix/README.md, \"Provisioning a new host\")"
+echo "  2. Add capability modules to $HOST_DIR/default.nix as needed"
+echo "  3. Validate: nix/scripts/nix-shell.sh flake check"
+echo "  4. Deploy:   nix/scripts/deploy-host.sh $HOSTNAME"

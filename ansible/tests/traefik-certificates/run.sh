@@ -96,10 +96,10 @@ first() { echo "[ \"\$1\" = $1 ] && [ ! -e /tmp/once ] && touch /tmp/once &&"; }
 # ---------- the machine ----------
 docker run --detach --privileged --network none --hostname "$HOST" --name "$M" "traefik-certificates-test:$(release "$HOST")" >/dev/null || exit 1
 ssh-keygen -q -t ed25519 -N '' -f "$W/key"
-docker exec --interactive "$M" install -D -o services -g services -m 600 /dev/stdin /home/services/.ssh/authorized_keys <"$W/key.pub"
+docker exec --interactive "$M" install -D -o deploy -g deploy -m 600 /dev/stdin /home/deploy/.ssh/authorized_keys <"$W/key.pub"
 soon on docker info || { fail "the machine's Docker starts"; exit 1; }
 .venv/bin/python "$HERE/machine.py" "$HOST" "$NAMES" "${IMAGE#traefik:}" | docker exec --interactive "$M" tar -x -C / || exit 1
-[ "$S" = put-back ] && on sh -c "mv $FOLDER /tmp/files && mkdir $FOLDER && mount -t tmpfs -o size=300k tmpfs $FOLDER && cp -a /tmp/files/. $FOLDER/ && chown services:services $FOLDER"
+[ "$S" = put-back ] && on sh -c "mv $FOLDER /tmp/files && mkdir $FOLDER && mount -t tmpfs -o size=300k tmpfs $FOLDER && cp -a /tmp/files/. $FOLDER/ && chown deploy:deploy $FOLDER"
 docker save "$IMAGE" | docker exec --interactive "$M" docker load >/dev/null
 on update-ca-certificates >/dev/null 2>&1
 on docker compose --project-directory /opt/docker-compose --file /opt/docker-compose/docker-compose-traefik.yaml --env-file /opt/docker-compose/.env up --detach >/dev/null 2>&1
@@ -142,7 +142,7 @@ time.sleep(60)"
   check "just the listed names are gone, everything else in the file is as it was" \
     [ "$(sed -n 's/^< \([^" ]*\) [0-9a-f]*$/\1/p' "$W/diff" | sort)" = "$(tr ' ' '\n' <<<"$LISTED" | sort)" ]
   check "nothing was added" not grep -q '^>' "$W/diff"
-  check "the same owner and mode" [ "$(on stat -c '%U:%G %a' "$FOLDER/acme.json")" = "services:services 600" ]
+  check "the same owner and mode" [ "$(on stat -c '%U:%G %a' "$FOLDER/acme.json")" = "deploy:deploy 600" ]
   check "acme.json is alone in its folder" [ "$(on ls -A "$FOLDER")" = acme.json ]
   check "Traefik has the others, and only those" stays_only
   check "every page has a valid certificate" valid page-1 page-2 shared "traefik.$HOST"

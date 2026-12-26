@@ -88,4 +88,4 @@ The front door is built ([talos/README.md](../../talos/README.md), "Ingress and 
 - **Crash-looping on 2026-09-27:** `semaphore`, `stirling-pdf`, `trakt-for-appletv`.
 - **Running but commented out in `playbook-docker-01.yaml`,** so a playbook run doesn't manage them: diun, OctoPrint + Spoolman (the 3D-printing compose), Wallos (finance), Vaultwarden (privacy), SearXNG.
 - **`/mnt/data` holds directories no running container uses,** about 3 GB (lower bound): sonarr, radarr, obico (plus two `.bak` copies), portainer, prowlarr, jackett, ombi, swarmpit, netbootxyz, calibre, flexget, homebridge, adguardhome, mitmproxy-oldssl, perplexica.
-- **The Trakt image name includes the internal domain** (`forgejo.<domain_name>/andy/trakt-for-appletv`).
+- **The Trakt image name includes the internal domain** (`forgejo.<domain_name>/<account>/trakt-for-appletv`).

@@ -23,7 +23,8 @@ From the repo root:
    - downloads that image of the latest release into `turingpi/rk1/images/<tag>/<trixie|resolute>/`
      and checks it against its `.sha`. Each image of a release is downloaded only once.
    - writes the node's seed into a copy, recompressed, in `<hostname>/` under that directory, with
-     [../scripts/write-seed.sh](../scripts/write-seed.sh). It needs mtools (`brew install mtools`).
+     [../scripts/write-seed.sh](../scripts/write-seed.sh). It needs mtools (`brew install mtools`) and asks 1Password once,
+     for the username.
      The copy is rewritten on every run, so it always holds the current seed.
    - shows the nodes' power state.
 2. Run it again with `--yes` added to flash: it seeds again, powers the node off, writes the seeded
@@ -33,12 +34,14 @@ From the repo root:
    `ssh-keygen -R "$(ssh -G <hostname> | awk '/^hostname /{print $2}')"`.
 4. Log in: `ssh <hostname>`. ssh stores the new host key without asking.
 
-**A new node:** add `cloud-init/<hostname>/meta-data`. The script seeds node N as `turingpi-rk1-0N`.
+**A new node:** add `cloud-init/<hostname>/meta-data`, and an item with the host's name and its username to 1Password's Home Lab vault.
+The script seeds node N as `turingpi-rk1-0N`.
 
 ## What the seed does
 
 - **Access:** the CM4's and the Jetson's ([../cm4/README.md](../cm4/README.md)).
-  - User `services`, uid 1000, groups `sudo video render`.
+  - The login user, uid 1000, groups `sudo video render`. Its name is the username of the node's own item in 1Password,
+    which `../scripts/write-seed.sh` reads on every run.
   - Passwordless sudo that keeps `SSH_AUTH_SOCK`.
   - The keys from `nix/modules/ssh-keys.nix`, and no password.
   - The distro's default user (`ubuntu` or `debian`) isn't created.
@@ -50,7 +53,7 @@ From the repo root:
 
 ## First-boot checks
 
-Over ssh as `services`, after `cloud-init status --wait` returns. ssh can answer before cloud-init
+Over ssh as the login user, after `cloud-init status --wait` returns. ssh can answer before cloud-init
 has finished. Until it finishes, `cloud-init status` shows `running`, there is no `result.json`,
 and root's password is still `P`.
 
@@ -59,7 +62,7 @@ and root's password is still `P`.
 | `cloud-init status --long` | `status: disabled` |
 | `sudo cat /var/lib/cloud/data/result.json` | `DataSourceNoCloud` from `/dev/mmcblk0p1`, `"errors": []` |
 | `hostname` | `turingpi-rk1-0N` |
-| `id services` | uid 1000, groups `sudo video render` |
+| `id` | uid 1000, groups `sudo video render` |
 | `getent passwd ubuntu debian` | nothing |
 | `sudo passwd -S root` | `L`: no usable password |
 | `sudo journalctl -b -t CRON` | `(root) CMD` lines, and no "Authentication token is no longer valid" |

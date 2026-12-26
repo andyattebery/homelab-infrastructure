@@ -10,8 +10,8 @@
 # No dollar sign anywhere in this file: op inject replaces a dollar sign followed by a name with that
 # environment variable.
 #
-# Access matches the NixOS hosts (nix/modules/base.nix), except that there is no password: user
-# services, uid 1000, passwordless sudo that keeps SSH_AUTH_SOCK, SSH keys only. The keys are
+# Access matches the NixOS hosts (nix/modules/base.nix), except that there is no password: the
+# login user, uid 1000, passwordless sudo that keeps SSH_AUTH_SOCK, SSH keys only. The keys are
 # copied from nix/modules/ssh-keys.nix. A key changed there must be changed here too.
 
 # Turing Pi 2: the module's QSPI holds NVIDIA's firmware with the carrier-board EEPROM read turned
@@ -28,7 +28,8 @@ bootcmd:
   - [sed, -i, 's/^ENABLE_AUTO_QSPI_UPDATE=.*/ENABLE_AUTO_QSPI_UPDATE="0"/', /opt/nvidia/l4t-bootloader-config/nv-l4t-bootloader-config.conf]
 
 users:
-  - name: services
+  # From the node's own item. A second Jetson needs its item here.
+  - name: "{{ op://Home Lab/turingpi-jetson-01/username }}"
     uid: 1000
     groups: [sudo, video, render]
     shell: /bin/bash

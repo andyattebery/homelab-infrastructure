@@ -44,11 +44,12 @@
       - {server: /media, node: '\\other-host\share'}
 
     # C9 renders the role's own skeleton, whose unmappedNodeCache derives from this var. Set to
-    # the directory the committed reference config was generated in, so the derived value has to
-    # come out identical rather than merely plausible.
-    tdarr_node_win_install_dir: 'C:/Users/andya/Downloads/Tdarr_Updater'
+    # the directory that the committed reference config names, so the derived value has to come
+    # out identical rather than merely plausible.
+    tdarr_node_win_install_dir: 'C:/Users/tdarr/Downloads/Tdarr_Updater'
 
-    # The oracle for C9: the config Tdarr itself wrote on a fresh install, committed unmodified.
+    # The oracle for C9: the config Tdarr itself wrote on a fresh install, committed with only the
+    # username in it changed.
     default_config: >-
       {{ lookup('file', playbook_dir ~ '/fixtures/tdarr-node-config-default.json') | from_json }}
 

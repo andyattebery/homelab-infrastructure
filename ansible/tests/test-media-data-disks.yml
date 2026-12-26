@@ -107,10 +107,8 @@
       - {src: /run/media/system/tdarr_media_raw/data12, dest: /media-raw/data12, share: data12}
 
   tasks:
-    # Namespaced, and only storage_media_data_disks is lifted out of it. Loading that file
-    # unnamespaced also defines `ansible_user: "{{ vault_ansible_user }}"`, and Ansible
-    # templates the remote_user keyword for every task that follows — so every later task
-    # dies on an undefined vault variable, in a test that needs no vault at all.
+    # Namespaced, and only storage_media_data_disks is lifted out of it, so
+    # nothing else in that file reaches the tasks that follow.
     - name: Load the real group_vars/all
       ansible.builtin.include_vars:
         file: "{{ playbook_dir }}/../group_vars/all/vars.yaml"

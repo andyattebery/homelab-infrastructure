@@ -27,7 +27,7 @@ will be rebuilt one day too.
 
 ## Required inputs
 
-Passed with `-e`; the playbook refuses to guess any of them.
+Passed with `-e`, except the last; the playbook refuses to guess any of them.
 
 ### `rebuild_node`
 
@@ -49,14 +49,18 @@ Where the guests HA does not manage go — stopped VMs and templates included, w
 `node-maintenance` never touches. Required only when the node carries any; preflight names
 them and refuses otherwise. Must be another online member of the cluster group.
 
+### `rebuild_bootstrap_username`
+
+The account the bootstrap creates, which Ansible logs in with from then on. The playbook passes it, because
+that play runs as root and `ansible_user` is root there. Without it the bootstrap stops at "Create the
+automation user".
+
 ### Read from the inventory
 
 `pve_ceph_release` (verify: every daemon on it), the node's `pve_pin_network_interface_pins`
 (verify: each name carries its MAC), `install_realtek_r8125` and
-`kernel_parameters_new_parameters` (verify: `dkms status`, `/proc/cmdline`), `vault_ansible_user`
-(bootstrap: the user it creates — read directly, because that play runs as root and shadows
-`ansible_user`), and `domain_name` from the node's hostvars (bootstrap: the FQDN whose stale
-host key is forgotten).
+`kernel_parameters_new_parameters` (verify: `dkms status`, `/proc/cmdline`), and `domain_name`
+from the node's hostvars (bootstrap: the FQDN whose stale host key is forgotten).
 
 ## Optional inputs
 

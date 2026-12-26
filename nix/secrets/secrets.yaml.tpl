@@ -1,4 +1,4 @@
-services-user-password-hash: {{ op://Home Lab/NixOS Template/nixos/password hash }}
+user-password-hash: {{ op://Home Lab/NixOS Template/nixos/password hash }}
 tailscale-auth-key: {{ op://Home Lab/Tailscale - Tokens/auth keys/ansible artis3n.tailscale.machine }}
 beszel-agent-env: |
   KEY={{ op://Home Lab/Beszel/config/key }}

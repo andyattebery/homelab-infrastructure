@@ -185,10 +185,10 @@ From a terminal — the prompt is interactive, and the root password never goes 
 ```
 
 The connection user is set to `root` by the play itself, so do not pass `-u`/`-e ansible_user`:
-play vars outrank `group_vars/all`, and the override is already there.
+play vars outrank the inventory, and the override is already there.
 
 The control node forgets the node's old host key under its short name, FQDN and address; then,
-as root on the node: `sudo` is installed, the automation user (`vault_ansible_user`) is created
+as root on the node: `sudo` is installed, the automation user (the node's entry in `host_usernames`) is created
 in group `sudo` with the control node's `~/.ssh/id_ed25519.pub` and passwordless sudo
 (`/etc/sudoers.d/90-ansible`, validated). Nothing else. Mechanics, for when it does not work:
 the password goes through the builtin `ssh` connection's `ssh_askpass` mechanism (ansible-core

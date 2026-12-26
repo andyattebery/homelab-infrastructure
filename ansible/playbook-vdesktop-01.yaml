@@ -200,7 +200,7 @@
         # A container has no cloud-init, so nothing else creates the account Ansible connects
         # as in the play below. The role writes these keys once, when the account has none; from
         # then on ssh_authorized_keys keeps them, in that play.
-        pve_lxc_bootstrap_user: "{{ ansible_user }}"
+        pve_lxc_bootstrap_user: "{{ host_usernames['vdesktop-01'] }}"
         pve_lxc_bootstrap_ssh_public_keys: "{{ ssh_authorized_keys_present }}"
 
 # --------------------------------------------------------------------------------------
@@ -340,7 +340,7 @@
           # `systemctl --user` calls, the browser and wayvnc units -- hands its temp files over
           # with setfacl. Without /usr/bin/setfacl ansible falls back to a chmod ACL syntax that
           # does not exist on Linux and the task dies with `chmod: invalid mode:
-          # 'A+user:andy:rx:allow'`, which names neither acl nor become and sends you looking in
+          # 'A+user:<name>:rx:allow'`, which names neither acl nor become and sends you looking in
           # entirely the wrong place.
           #
           # It is listed here because REMOVING XFCE REMOVED IT. It was never declared; it
@@ -774,7 +774,7 @@
     #
     # Instead there is no port at all. ssh forwards a UNIX socket natively:
     #
-    #   ssh -L 5900:/run/user/$(ssh vdesktop-01 id -u andy)/wayvnc.sock vdesktop-01
+    #   ssh -L 5900:/run/user/$(ssh vdesktop-01 id -u <desktop account>)/wayvnc.sock vdesktop-01
     #
     # so the ssh key is the only gate, which is what was already true of x11vnc's loopback
     # port. Consequence stated rather than hedged: anyone with a shell on this container who

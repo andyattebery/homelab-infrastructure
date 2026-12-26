@@ -7,7 +7,7 @@
 #
 # Exports _module.args.pkgs-unstable, which tailscale.nix consumes -- that module cannot
 # evaluate without this one.
-{ config, lib, pkgs, vars, nixpkgs-unstable, sops-nix, ... }:
+{ config, lib, pkgs, vars, username, nixpkgs-unstable, sops-nix, ... }:
 let
   sshKeys = import ./ssh-keys.nix;
   pkgs-unstable = import nixpkgs-unstable {
@@ -23,7 +23,7 @@ in {
   sops.defaultSopsFile = ../secrets/secrets.yaml;
   sops.age.keyFile = "/var/lib/sops-nix/key.txt";
 
-  sops.secrets."services-user-password-hash" = {
+  sops.secrets."user-password-hash" = {
     neededForUsers = true;
   };
 
@@ -31,13 +31,13 @@ in {
   i18n.defaultLocale = "en_US.UTF-8";
 
   users.mutableUsers = false;
-  users.groups.services.gid = 1000;
-  users.users.services = {
+  users.groups.${username}.gid = 1000;
+  users.users.${username} = {
     isNormalUser = true;
     uid = 1000;
-    group = "services";
+    group = username;
     extraGroups = [ "wheel" ];
-    hashedPasswordFile = config.sops.secrets."services-user-password-hash".path;
+    hashedPasswordFile = config.sops.secrets."user-password-hash".path;
     openssh.authorizedKeys.keys = sshKeys.keys;
     shell = pkgs.fish;
   };
@@ -105,15 +105,15 @@ in {
   };
 
   systemd.services.dotfiles = {
-    description = "Clone/update and link dotfiles for services user";
+    description = "Clone/update and link dotfiles for ${username} user";
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     path = [ pkgs.git pkgs.fish pkgs.findutils pkgs.coreutils ];
     serviceConfig = {
       Type = "oneshot";
-      User = "services";
-      Group = "services";
+      User = username;
+      Group = username;
       RemainAfterExit = true;
     };
     script = ''

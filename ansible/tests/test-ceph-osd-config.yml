@@ -52,8 +52,8 @@
     # tests/README.md warns about.
     - name: C0 - checked_nodes matches the prod_proxmox_cluster group in inventory.ini
       vars:
-        _section: "{{ lookup('file', playbook_dir + '/../inventory.ini').split('[prod_proxmox_cluster]')[1].split('[')[0] }}"
-        _members: "{{ _section.split('\n') | map('trim') | select() | reject('match', '^#') | list }}"
+        _section: "{{ lookup('file', playbook_dir + '/../inventory.ini').split('[prod_proxmox_cluster]')[1].split('\n[')[0] }}"
+        _members: "{{ _section.split('\n') | map('trim') | select() | reject('match', '^#') | map('split') | map('first') | list }}"
       ansible.builtin.assert:
         that:
           - _members | length > 0

@@ -4,6 +4,15 @@
   dnsServerVip = "{{ op://Home Lab/Home Lab/dns/vip }}";
   acmeEmail = "{{ op://Home Lab/Certbot Email/notesPlain }}";
 
+  # The account that logs in to each host. Ansible has the same names in host_usernames (ansible/group_vars/all/vars.yaml).
+  hostUsernames = {
+    network-01 = "{{ op://Home Lab/network-01/username }}";
+    network-03 = "{{ op://Home Lab/network-03/username }}";
+    pi-meshtastic = "{{ op://Home Lab/pi-meshtastic/username }}";
+    pi-rack = "{{ op://Home Lab/pi-rack/username }}";
+    pi-turntable = "{{ op://Home Lab/pi-turntable/username }}";
+  };
+
   network-01 = {
     adguardhomeUsername = "{{ op://Home Lab/adguardhome/username }}";
     adguardhomePasswordHash = "{{ op://Home Lab/adguardhome/config/password bcrypt hash }}";

@@ -1,14 +1,16 @@
 # samba
 
-Installs Samba and renders `/etc/samba/smb.conf` from a list of share definitions, creating
-the Unix users the shares authenticate against.
+Installs Samba, renders `/etc/samba/smb.conf` from a list of share definitions, and creates the
+Samba users the shares authenticate against.
 
 ## Status: Production
 
 ## Inputs
 
 - `samba_shares` — list of share dicts. See below.
-- `samba_users` — list of `{ username, password }` created as Samba users.
+- `samba_users` — list of `{ username, password }` created as Samba users. Each needs a Unix account that
+  exists already: the role makes one only for `samba_timemachine`. Without it "Create samba users" fails,
+  and `no_log` hides why.
 - `samba_server_name` — value for `server string`.
 - `samba_workgroup` — default `WORKGROUP`.
 - `samba_homes_enabled` — default `false`. Adds a `[homes]` section.

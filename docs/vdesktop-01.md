@@ -361,11 +361,12 @@ Both are gone with the desktop, and are noted only so nobody reinstates the fixe
 ## Access
 
 Ssh with the fleet key as the login user; the desktop account is separate and has no sudo,
-deliberately, so the browser does not run as an account that can become root.
+deliberately, so the browser does not run as an account that can become root. Its name is in 1Password,
+Home Lab › vdesktop-01 › desktop.
 
 **wayvnc** listens on a **UNIX socket with no TCP port at all**, which ssh forwards natively:
 
-    ssh -L 5900:/run/user/$(ssh vdesktop-01 id -u andy)/wayvnc.sock vdesktop-01
+    ssh -L 5900:/run/user/$(ssh vdesktop-01 id -u <desktop account>)/wayvnc.sock vdesktop-01
     open vnc://localhost:5900        # macOS Screen Sharing
 
 This is tighter than the x11vnc it replaces, and not by choice: wayvnc 0.9.1 has **no

@@ -75,7 +75,7 @@ nixpkgs `c508844`). **[E]** means read-only `nix eval` / `build --dry-run` outpu
   activation re-runs.
 - Today `.sops.yaml` has 3 recipients (`operator`, `network-01`, `network-03`). An image built
   before `add-sops-recipient.sh pi-rack` cannot decrypt even once the key is installed.
-- [S] Install the key as `services@…`, not `root@…`: a system built from this flake's
+- [S] Install the key as `<login user>@…`, not `root@…`: a system built from this flake's
   `base.nix` sets `PermitRootLogin = "no"` (base.nix:54). `host-age-key.sh` escalates with
   sudo, which wheel gets without a password (base.nix:45).
 
@@ -85,7 +85,7 @@ nixpkgs `c508844`). **[E]** means read-only `nix eval` / `build --dry-run` outpu
   plus a random xkcdpass root password on every activation, shown only on the console / QR.
   Hostname `nixos-installer`, mDNS.
 - [E] bootloader `uboot`, mutableUsers true, no keys. Its toplevel is **built**, not cached (274
-  built / 566 fetched) at `7e39508`. No `services` user, so `deploy-host.sh` can't target it.
+  built / 566 fetched) at `7e39508`. No login user, so `deploy-host.sh` can't target it.
 
 ## Remote build on the Pi (`remoteBuild = true`)
 

@@ -6,13 +6,14 @@
 # user-data, replacing Ubuntu's, next to the node's meta-data (turingpi/cm4/cloud-init/<hostname>/).
 # cloud-init applies both on the first boot, then disables itself (the last write_files entry).
 #
-# Access is the Jetson's (turingpi/jetson/cloud-init/user-data.tpl): user services, uid 1000,
+# Access is the Jetson's (turingpi/jetson/cloud-init/user-data.tpl): the login user, uid 1000,
 # passwordless sudo that keeps SSH_AUTH_SOCK, SSH keys only, no password. The keys are copied from
 # nix/modules/ssh-keys.nix. A key changed there must be changed here too. users has no "default"
 # entry, so Ubuntu's ubuntu user isn't created.
 
 users:
-  - name: services
+  # turingpi/scripts/write-seed.sh puts the username of the node's own 1Password item here.
+  - name: HOST_USERNAME
     uid: 1000
     groups: [sudo, video, render]
     shell: /bin/bash

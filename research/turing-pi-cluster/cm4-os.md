@@ -158,7 +158,7 @@ The CM4's kernel choices are Ubuntu 24.04's 6.8 (`rpi-6.8.y` as of 2024-04, with
   - a `users:` entry: the first one renames the image's uid-1000 user and skips the dialog;
   - `enable_ssh: true`;
   - an explicit `sudo:` rule, since passwordless sudo has been off by default since 2026-04-13.
-- **That is the shape of the Jetson's `turingpi/jetson/cloud-init/user-data.tpl`:** user `services`, uid 1000, `NOPASSWD` sudo, keys only. A CM4 version would drop the Jetson's L4T and apt sections [I].
+- **That is the shape of the Jetson's `turingpi/jetson/cloud-init/user-data.tpl`:** the login user, uid 1000, `NOPASSWD` sudo, keys only. A CM4 version would drop the Jetson's L4T and apt sections [I].
 
 **Getting the seed onto an image the BMC writes [I: neither tested on this board]:**
 - **Before flashing:** decompress the image, `mcopy` `user-data` and `meta-data` into its FAT partition, and write a new `.sha` for `flash-node.sh`.

@@ -71,7 +71,8 @@ This single command:
    is not touched.
 3. Adds the key to `.sops.yaml` in both required places and re-encrypts `secrets.yaml`
 
-It runs no git commands. Stage and commit the result yourself, then deploy:
+It runs no git commands. Give the host its username (`nix/README.md`, "Provisioning a new host", step 3), stage and commit the result
+yourself, then deploy:
 
 ```sh
 nix/scripts/nix-shell.sh flake check
