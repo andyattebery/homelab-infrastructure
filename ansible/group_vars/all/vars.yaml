@@ -217,6 +217,9 @@ homeassistant_access_token: "{{ vault_homeassistant_access_token }}"
 hugging_face_access_token: "{{ vault_hugging_face_access_token }}"
 
 grafana_pushover_token: "{{ vault_grafana_pushover_token }}"
+# Grafana's own admin login. roles/grafana_service_account logs in with it.
+grafana_admin_username: "{{ vault_grafana_admin_username }}"
+grafana_admin_password: "{{ vault_grafana_admin_password }}"
 
 icecast_server_hostname: "{{ vault_icecast_server_hostname }}"
 icecast_server_port: "{{ vault_icecast_server_port }}"

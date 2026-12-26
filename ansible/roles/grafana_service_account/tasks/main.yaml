@@ -1,0 +1,184 @@
+---
+- name: Check the required inputs
+  ansible.builtin.assert:
+    that:
+      - grafana_service_account_url | default('') is match('^https?://[^/]+$')
+      - grafana_service_account_admin_username | default('') | length > 0
+      - grafana_service_account_admin_password | default('') | length > 0
+      - grafana_service_account_name | default('') is match('^[a-z0-9][a-z0-9-]*$')
+      - grafana_service_account_role in ['None', 'Viewer', 'Editor', 'Admin']
+      - grafana_service_account_folder_permissions | map(attribute='folder', default='') | select | list | length == grafana_service_account_folder_permissions | length
+      - grafana_service_account_folder_permissions | map(attribute='permission', default='') | difference(['View', 'Edit', 'Admin']) | length == 0
+      - grafana_service_account_token_store_command | default([]) | length > 0
+    fail_msg: >-
+      grafana_service_account needs grafana_service_account_url without a slash at the end, grafana_service_account_admin_username
+      and grafana_service_account_admin_password, a grafana_service_account_name of small letters, digits and hyphens, a
+      grafana_service_account_role of None, Viewer, Editor or Admin, folder permissions that each have a folder and a permission
+      of View, Edit or Admin, and grafana_service_account_token_store_command (README, Inputs).
+    quiet: true
+
+- name: Wait until Grafana answers
+  # For two minutes: the play that runs Grafana can have restarted it right before.
+  ansible.builtin.uri:
+    url: "{{ grafana_service_account_url }}/api/health"
+  register: grafana_service_account_health
+  vars:
+    _ok: >-
+      {{ grafana_service_account_health.status | default(0) == 200 }}
+  until: _ok | bool
+  failed_when: not (_ok | bool)
+  retries: 24
+  delay: 5
+
+- name: Set the service account up, logged in as Grafana's admin
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: "{{ grafana_service_account_admin_username }}"
+      url_password: "{{ grafana_service_account_admin_password }}"
+      force_basic_auth: true
+      body_format: json
+  block:
+    - name: Look for the service account
+      ansible.builtin.uri:
+        url: "{{ grafana_service_account_url }}/api/serviceaccounts/search?perpage=1000&query={{ grafana_service_account_name | urlencode }}"
+        status_code: [200, 401, 403]
+      register: grafana_service_account_search
+
+    - name: Stop if Grafana refuses the admin login
+      ansible.builtin.assert:
+        that: grafana_service_account_search.status == 200
+        fail_msg: >-
+          Grafana answered {{ grafana_service_account_search.status }} to the admin login. 401: the name or the password is wrong.
+          403: the account may not manage service accounts.
+        quiet: true
+
+    - name: Make the service account
+      ansible.builtin.uri:
+        url: "{{ grafana_service_account_url }}/api/serviceaccounts"
+        method: POST
+        body:
+          name: "{{ grafana_service_account_name }}"
+          role: "{{ grafana_service_account_role }}"
+          isDisabled: false
+        status_code: 201
+      register: grafana_service_account_made
+      when: grafana_service_account_found | length == 0
+      changed_when: true
+
+    - name: Put the service account's role back
+      ansible.builtin.uri:
+        url: "{{ grafana_service_account_url }}/api/serviceaccounts/{{ grafana_service_account_id }}"
+        method: PATCH
+        body:
+          role: "{{ grafana_service_account_role }}"
+      when:
+        - grafana_service_account_found | length > 0
+        - (grafana_service_account_found | first).role != grafana_service_account_role
+      changed_when: true
+
+    - name: Read Grafana's folders
+      # Grafana makes a folder of alert rules while it starts, which can be a moment after it answers.
+      ansible.builtin.uri:
+        url: "{{ grafana_service_account_url }}/api/folders?limit=1000"
+      register: grafana_service_account_folders
+      vars:
+        _ok: >-
+          {{ grafana_service_account_folders.status | default(0) == 200
+             and grafana_service_account_folder_permissions | map(attribute='folder')
+             | difference(grafana_service_account_folders.json | default([]) | map(attribute='title')) | length == 0 }}
+      until: _ok | bool
+      failed_when: not (_ok | bool)
+      retries: 24
+      delay: 5
+
+    - name: Stop if a folder's title isn't one folder's
+      ansible.builtin.assert:
+        that: grafana_service_account_folders.json | selectattr('title', 'equalto', item.folder) | list | length == 1
+        fail_msg: 'Grafana has more than one folder called "{{ item.folder }}" at the top level.'
+        quiet: true
+      loop: "{{ grafana_service_account_folder_permissions }}"
+      loop_control:
+        label: "{{ item.folder }}"
+
+    - name: Read who has which right on each folder
+      ansible.builtin.uri:
+        url: >-
+          {{ grafana_service_account_url }}/api/access-control/folders/{{
+          (grafana_service_account_folders.json | selectattr('title', 'equalto', item.folder) | first).uid }}
+      register: grafana_service_account_rights
+      loop: "{{ grafana_service_account_folder_permissions }}"
+      loop_control:
+        label: "{{ item.folder }}"
+
+    - name: Give the service account its right on each folder
+      ansible.builtin.uri:
+        url: >-
+          {{ grafana_service_account_url }}/api/access-control/folders/{{
+          (grafana_service_account_folders.json | selectattr('title', 'equalto', item.item.folder) | first).uid
+          }}/users/{{ grafana_service_account_id }}
+        method: POST
+        body:
+          permission: "{{ item.item.permission }}"
+      loop: "{{ grafana_service_account_rights.results }}"
+      loop_control:
+        label: "{{ item.item.folder }}"
+      when: >-
+        item.json | selectattr('userId', 'defined') | selectattr('userId', 'equalto', grafana_service_account_id | int)
+        | selectattr('permission', 'equalto', item.item.permission) | list | length == 0
+      changed_when: true
+
+    - name: Read the service account's tokens
+      ansible.builtin.uri:
+        url: "{{ grafana_service_account_url }}/api/serviceaccounts/{{ grafana_service_account_id }}/tokens"
+      register: grafana_service_account_tokens
+
+    - name: Delete the token that is renewed
+      ansible.builtin.uri:
+        url: "{{ grafana_service_account_url }}/api/serviceaccounts/{{ grafana_service_account_id }}/tokens/{{ item.id }}"
+        method: DELETE
+      loop: "{{ grafana_service_account_tokens.json | selectattr('name', 'equalto', grafana_service_account_token_name) | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: grafana_service_account_token_renew | bool
+      changed_when: true
+
+    - name: Make a token and store it
+      when: grafana_service_account_token_renew | bool or not (grafana_service_account_has_token | bool)
+      block:
+        - name: Make the token
+          ansible.builtin.uri:
+            url: "{{ grafana_service_account_url }}/api/serviceaccounts/{{ grafana_service_account_id }}/tokens"
+            method: POST
+            body:
+              name: "{{ grafana_service_account_token_name }}"
+          register: grafana_service_account_token
+          changed_when: true
+          no_log: true
+
+        - name: Store the token
+          # On the machine that runs Ansible, with the token on the command's standard input.
+          ansible.builtin.command:
+            argv: "{{ grafana_service_account_token_store_command }}"
+            stdin: "{{ grafana_service_account_token.json.key }}"
+            stdin_add_newline: false
+          delegate_to: localhost
+          become: false
+          vars:
+            # A task that runs on localhost gets a Python that Ansible looks for, and that can be one that doesn't work.
+            ansible_python_interpreter: "{{ ansible_playbook_python }}"
+          changed_when: true
+          no_log: true
+      rescue:
+        - name: Delete the token that couldn't be stored
+          ansible.builtin.uri:
+            url: "{{ grafana_service_account_url }}/api/serviceaccounts/{{ grafana_service_account_id }}/tokens/{{ grafana_service_account_token.json.id }}"
+            method: DELETE
+          when: grafana_service_account_token.json.id is defined
+
+        - name: Stop, because no token was stored
+          ansible.builtin.fail:
+            msg: >-
+              The new token couldn't be made or couldn't be stored, so the service account has none now. What the store command
+              printed isn't shown, since it was given the token. The command is
+              {{ grafana_service_account_token_store_command | first }}: run it by hand with a made-up value, on a throwaway item and
+              never on the real one, to see what it says. Then run the play again.

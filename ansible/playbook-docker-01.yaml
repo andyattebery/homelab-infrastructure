@@ -212,3 +212,23 @@
           - "https://uptime-kuma.{{ domain_name }}/"
           - "https://beszel.{{ domain_name }}/api/health"
       tags: [dead_mans_switch, healthchecks]
+    # The token of ResticBar, the Mac's backup app, for silences on the rules in Grafana's folder "macbook-pro-01 backup", which
+    # is restic-backup-stale alone (rules-backup.yaml). Its rights end at that folder (the role's README, "A token for
+    # silences"). A new token goes into 1Password from the machine that runs Ansible. At the end, so that a Grafana that
+    # refuses the login, or a 1Password that nobody approves, keeps nothing else from being deployed.
+    - role: grafana_service_account
+      vars:
+        grafana_service_account_url: "https://grafana.{{ domain_name }}"
+        grafana_service_account_admin_username: "{{ grafana_admin_username }}"
+        grafana_service_account_admin_password: "{{ grafana_admin_password }}"
+        grafana_service_account_name: resticbar
+        grafana_service_account_folder_permissions:
+          - folder: macbook-pro-01 backup
+            permission: Edit
+        grafana_service_account_token_store_command:
+          - "{{ playbook_dir }}/scripts/op-store-field.sh"
+          - Home Lab
+          - Grafana
+          - service account tokens
+          - resticbar
+      tags: monitoring

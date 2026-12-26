@@ -1,0 +1,9 @@
+---
+# What the service account may do in all of Grafana: None, Viewer, Editor or Admin. None is nothing beyond its folders.
+grafana_service_account_role: "None"
+# Its rights on folders at the top level, each {folder: <the folder's title>, permission: View, Edit or Admin}.
+grafana_service_account_folder_permissions: []
+# The token's name in Grafana.
+grafana_service_account_token_name: "{{ grafana_service_account_name }}"
+# true deletes the token of that name and makes a new one, which is stored like the first.
+grafana_service_account_token_renew: false

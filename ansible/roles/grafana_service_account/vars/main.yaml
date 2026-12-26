@@ -1,0 +1,9 @@
+---
+# Worked out from what Grafana answered. Each is read only after the task that registers what it uses.
+grafana_service_account_found: >-
+  {{ grafana_service_account_search.json.serviceAccounts | selectattr('name', 'equalto', grafana_service_account_name) | list }}
+grafana_service_account_id: >-
+  {{ (grafana_service_account_found | first).id if grafana_service_account_found | length > 0
+     else grafana_service_account_made.json.id }}
+grafana_service_account_has_token: >-
+  {{ grafana_service_account_tokens.json | selectattr('name', 'equalto', grafana_service_account_token_name) | list | length > 0 }}

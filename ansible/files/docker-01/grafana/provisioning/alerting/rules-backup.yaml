@@ -224,9 +224,11 @@ groups:
             and delete nothing.
             See docs/backups.md, "When a guest is deleted or moved".
 
+  # In a folder of its own. Grafana gives the right to silence for a whole folder, and the token of ResticBar, the Mac's backup
+  # app, may silence this rule and none of those in Backup (playbook-docker-01.yaml, grafana_service_account).
   - orgId: 1
     name: restic
-    folder: Backup
+    folder: macbook-pro-01 backup
     interval: 5m
     rules:
       # Seen from backup-01, so neither the Mac nor Healthchecks has to say anything.

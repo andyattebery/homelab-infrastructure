@@ -1,0 +1,59 @@
+# Two alert rules: one that stays in the folder Backup, and one with the uid of the Mac backup's rule, whose folder run.sh fills in.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: other
+    folder: Backup
+    interval: 1m
+    rules:
+      - uid: other-backup-rule
+        title: Another rule in Backup
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: testdata
+            model: {refId: A, scenarioId: random_walk}
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: classic_conditions
+              conditions:
+                - evaluator: {type: gt, params: [1000000]}
+                  operator: {type: and}
+                  query: {params: [A]}
+                  reducer: {type: last}
+        for: 5m
+        noDataState: OK
+        execErrState: KeepLast
+        labels: {severity: warning}
+        annotations: {summary: a test rule}
+  - orgId: 1
+    name: restic
+    folder: FOLDER_OF_THE_MAC_RULE
+    interval: 1m
+    rules:
+      - uid: restic-backup-stale
+        title: No new restic backup seen
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: testdata
+            model: {refId: A, scenarioId: random_walk}
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: classic_conditions
+              conditions:
+                - evaluator: {type: gt, params: [1000000]}
+                  operator: {type: and}
+                  query: {params: [A]}
+                  reducer: {type: last}
+        for: 5m
+        noDataState: OK
+        execErrState: KeepLast
+        labels: {severity: warning}
+        annotations: {summary: a test rule}

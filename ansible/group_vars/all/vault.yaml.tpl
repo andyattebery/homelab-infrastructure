@@ -78,6 +78,10 @@ vault_healthchecks_secret_key: {{ op://Home Lab/Healthchecks/config/secret key }
 vault_homeassistant_access_token: {{ op://Home Lab/Home Assistant/access tokens/ansible }}
 vault_hugging_face_access_token: {{ op://Home Lab/Hugging Face - Tokens/access tokens/ansible }}
 vault_grafana_pushover_token: {{ op://Home Lab/Pushover - API/tokens/grafana }}
+vault_grafana_admin_username: |-
+  {{ op://Home Lab/Grafana/username }}
+vault_grafana_admin_password: |-
+  {{ op://Home Lab/Grafana/password }}
 vault_icecast_server_hostname: {{ op://Home Lab/pi-turntable/icecast/hostname }}
 vault_icecast_server_port: {{ op://Home Lab/pi-turntable/icecast/port }}
 vault_icecast_server_password: {{ op://Home Lab/pi-turntable/icecast/password }}

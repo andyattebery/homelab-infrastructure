@@ -1,0 +1,13 @@
+---
+# The real role, against the throwaway Grafana that run.sh starts. Its inputs come from run.sh.
+- name: The role grafana_service_account
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # The Python that runs Ansible. The one Ansible finds by itself on a workstation can be one that doesn't work.
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - name: Run the role
+      ansible.builtin.import_role:
+        name: grafana_service_account

@@ -45,6 +45,7 @@ services:
      - DOMAIN_NAME=${DOMAIN_NAME}
     networks:
       - traefik
+      - tsdproxy
     volumes:
       - ${DOCKER_DATA_DIRECTORY}/grafana:/var/lib/grafana
       # File provisioning: provider configs, datasources, alert rules, contact points.
@@ -55,6 +56,11 @@ services:
       - ${DOCKER_DATA_DIRECTORY}/grafana-dashboards:/var/lib/grafana/dashboards:ro
     labels:
       - traefik.enable=true
+      # Its own Tailscale device, grafana.<tailnet>.ts.net, reachable from the tailnet only. ResticBar, the Mac's backup app, sets
+      # its silences there: a tailnet address needs no Local Network permission on macOS.
+      - tsdproxy.enable=true
+      - tsdproxy.name=grafana
+      - "tsdproxy.port.1=443/https:3000/http"
   healthchecks:
     image: lscr.io/linuxserver/healthchecks:latest
     container_name: healthchecks

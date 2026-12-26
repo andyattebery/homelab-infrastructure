@@ -18,3 +18,10 @@ healthchecks_checks:
   - name: "macbook-pro-01-containers"
     schedule: "30 12 * * *"
     grace_hours: 48
+
+# The keys of ResticBar, the Mac's backup app (github.com/andyattebery/resticbar), for the role that will write its settings.
+# roles/grafana_service_account makes Grafana's token, from the playbook of the machine that runs Grafana: it is for silencing
+# the Mac backup's alert rule, and its rights end at that rule's folder. The app also uses healthchecks_readonly_api_key and
+# pushover_user_key, from group_vars/all.
+resticbar_grafana_token: "{{ vault_resticbar_grafana_token }}"
+resticbar_pushover_token: "{{ vault_resticbar_pushover_token }}"

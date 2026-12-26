@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# A stand-in for 1Password's CLI, for the three calls scripts/op-store-field.sh makes. Each call's arguments go to $OP_LOG.
+#   item get          prints the file $OP_ITEM, and fails if $OP_FAIL is set
+#   item edit         keeps what it gets on standard input in $OP_OUT, or drops it if $OP_DROP is set
+#   read <reference>  prints the field that op://<vault>/<item>/<section>/<field> names, from $OP_OUT
+printf '%s\n' "$*" >> "$OP_LOG"
+case "$1 $2" in
+  "item get") [ -z "${OP_FAIL:-}" ] || { echo "[ERROR] a made-up failure" >&2; exit 1; }; cat "$OP_ITEM" ;;
+  "item edit") if [ -n "${OP_DROP:-}" ]; then cat > /dev/null; else cat > "$OP_OUT"; fi ;;
+  read\ op://*)
+    IFS=/ read -r _ _ _ _ section field <<< "$2"
+    jq -r --arg s "$section" --arg f "$field" '(.sections[] | select(.label == $s) | .id) as $id | .fields[] | select(.section.id == $id and .label == $f) | .value' "$OP_OUT" ;;
+  *) echo "the stand-in doesn't know: $*" >&2; exit 64 ;;
+esac

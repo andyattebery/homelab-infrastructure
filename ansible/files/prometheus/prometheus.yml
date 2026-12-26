@@ -307,6 +307,7 @@ scrape_configs:
   # tsdproxy's pages get a new certificate only when somebody opens them. This probe does.
   - targets:
       - beszel.{{ tailscale_tailnet }}:443
+      - grafana.{{ tailscale_tailnet }}:443
       - healthchecks.{{ tailscale_tailnet }}:443
       - podsync.{{ tailscale_tailnet }}:443
     labels:
