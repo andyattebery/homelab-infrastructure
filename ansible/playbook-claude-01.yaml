@@ -939,6 +939,13 @@
       vars:
         ssh_authorized_keys_user: "{{ claude_01_desktop_user }}"
 
+    - name: Authorize the phone's Screens key for it
+      ansible.builtin.import_role:
+        name: ssh_authorized_keys
+      vars:
+        ssh_authorized_keys_user: "{{ claude_01_desktop_user }}"
+        ssh_authorized_keys_present: ["{{ claude_01_screens_ssh_public_key }}"]
+
     - name: Give it a screen nobody sits at
       ansible.builtin.import_role:
         name: sway_headless_wayland_session

@@ -62,9 +62,15 @@ show() { app systemctl --user show "$1" --property "$2" --value; }
 locked() { app busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked; }
 runs() { is "$(app cat "/run/user/$uid/claude-desktop.version")" "$1"; }
 app_log() { app cat .config/Claude/logs/main.log; }
-greeting() { app python3 -c 'import os, socket
-s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(os.environ["XDG_RUNTIME_DIR"] + "/wayvnc.sock"); print(s.recv(12).decode())'; }
+greeting() { app python3 -c 'import socket
+s = socket.create_connection(("127.0.0.1", 5900), 5); print(s.recv(12).decode())'; }
 answers() { has "$(greeting)" "RFB 003.008"; }
+gets_in() { docker exec --user "$1" "$M" python3 -c 'import socket; socket.create_connection(("127.0.0.1", 5900), 5)'; }
+ssh_key() { on sh -c 'ssh-keygen -q -t ed25519 -N "" -f /root/key && install -d -o claude-desktop -g claude-desktop -m 0700 /home/claude-desktop/.ssh &&
+  install -o claude-desktop -g claude-desktop -m 0600 /root/key.pub /home/claude-desktop/.ssh/authorized_keys'; }
+through_ssh() { # as Screens does it: an ssh login as the account, which opens localhost:5900 on the host
+  has "$(on sh -c 'sleep 2 | ssh -i /root/key -o StrictHostKeyChecking=accept-new -W localhost:5900 claude-desktop@localhost | head -c 12' 2>&1)" "RFB 003.008"
+}
 link() { # opens it with the environment of the app's unit. The app's own can't be read: it writes its name over it.
   app systemd-run --user --quiet --collect --property "EnvironmentFile=/run/user/$uid/wayland-session.env" \
     $(show claude-desktop.service Environment | sed 's/[^ ]*/--setenv=&/g') xdg-open "$1"
@@ -120,13 +126,28 @@ needed "The roles run" play
 uid=$(on id -u claude-desktop)
 play || fails=$((fails + 1))
 check "A second run changes nothing" unchanged
-check "The units have no mistakes" is "$(app sh -c 'systemd-analyze --user verify ~/.config/systemd/user/*.service ~/.config/systemd/user/*.path 2>&1')" ""
+check "The units have no mistakes" is "$(app sh -c 'systemd-analyze --user verify ~/.config/systemd/user/*.service ~/.config/systemd/user/*.path 2>&1')$(on systemd-analyze verify /etc/systemd/system/wayvnc-port.service 2>&1 | grep -i wayvnc)" ""
 check "All five units are up" soon up
 check "The screen came up without a GPU, at the first try" is "$(on sh -c 'ls /dev/dri 2>/dev/null | wc -l') $(show sway-headless-wayland.service NRestarts)" "0 0"
 check "The keyring is open, with nobody logged in" is "$(locked)" "b false"
 check "The app writes its log" soon app test -s .config/Claude/logs/main.log
-check "The viewer answers on its socket" soon answers
-check "  and on no port" is "$(on ss -Htln | grep -c ':59[0-9][0-9] ')" 0
+check "The viewer answers its own account" soon answers
+check "  on 127.0.0.1 only" is "$(on ss -Htln 'sport = :5900' | awk '{print $4}')" "127.0.0.1:5900"
+check "  and refuses root" not gets_in root
+check "  and an ordinary account" not gets_in nobody
+needed "An ssh key for the account" ssh_key
+check "  It answers through ssh as the account" through_ssh
+on systemctl restart wayvnc-port.service
+check "  The rule holds when it is loaded again" not gets_in nobody
+on sh -c 'echo nonsense >>/etc/wayvnc/port.nft; ! systemctl restart wayvnc-port.service 2>/dev/null'
+check "  and when its file doesn't load" not gets_in nobody
+on sh -c 'sed -i "/^nonsense$/d" /etc/wayvnc/port.nft && nft delete table inet wayvnc'
+check "  Without the rule an ordinary account does get in, so it was the rule" gets_in nobody
+app systemctl --user restart wayvnc.service >/dev/null 2>&1
+sleep 8 # longer than wayvnc takes to open its port, and than one of its retries
+check "  and the viewer doesn't start again without it" not answers
+on systemctl start wayvnc-port.service
+check "  until the rule is back" soon answers
 check "The package added no second apt source" not on test -e /etc/apt/sources.list.d/claude-desktop.list
 check "Firefox is Mozilla's, not Ubuntu's snap" has "$(on sh -c 'apt-cache policy firefox | sed -n "/\*\*\*/,+1p"')" "packages.mozilla.org"
 check "No other account gets a keyring" is "$(on sh -c 'systemctl --global is-enabled gnome-keyring-daemon.service gnome-keyring-daemon.socket' | sort -u)" "disabled"
@@ -164,6 +185,8 @@ check "  and the role goes on" play -e "$tpm"
 docker restart --time 30 "$M" >/dev/null
 soon on sh -c 'systemctl is-system-running | grep -qE "running|degraded"'
 check "After a reboot all five are up again, with nobody logged in" soon up
+check "  and the viewer answers its own account" soon answers
+check "  and still refuses an ordinary one" not gets_in nobody
 check "  and the keyring is open" is "$(locked)" "b false"
 
 # The control for "never said": without the keyring the app does say it.

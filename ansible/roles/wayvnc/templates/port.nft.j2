@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# Only {{ wayvnc_user }} may open wayvnc's port, which asks for no password. An ssh tunnel counts as the account that logged in, because
+# sshd opens it as that account. The first two lines let a second load replace the table.
+table inet wayvnc
+delete table inet wayvnc
+table inet wayvnc {
+    chain output {
+        type filter hook output priority filter; policy accept;
+        ip daddr 127.0.0.1 tcp dport {{ wayvnc_port }} meta skuid != {{ wayvnc_uid }} reject with tcp reset
+    }
+}

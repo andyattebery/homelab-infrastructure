@@ -8,5 +8,5 @@ wayvnc_environment_file: "%t/wayland-session.env"
 
 wayvnc_unit_name: wayvnc.service
 
-# The socket a viewer connects to, in the account's runtime directory, which nobody else can enter.
-wayvnc_socket_name: wayvnc.sock
+# Where a viewer connects on 127.0.0.1, through ssh. wayvnc asks for no password, so a firewall rule lets only wayvnc_user open it.
+wayvnc_port: 5900

@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Let only {{ wayvnc_user }} open wayvnc's port
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# No ExecStop: a restart then replaces the rule in one step, and a file that doesn't load leaves the old rule in place.
+ExecStart=/usr/sbin/nft --file /etc/wayvnc/port.nft
+
+[Install]
+WantedBy=multi-user.target

@@ -88,7 +88,7 @@ too, while vm-host-02 is in maintenance. With vm-host-02 down, it can't run at a
     before that manager first starts.
 - **`claude-desktop`** is the account the Claude desktop app runs as. It has no password, no sudo, no Docker and none of Claude's keys,
   because the app's browser opens whatever page a chat asks for. It is in the group `tss`, which may use the TPM. The keys that log in
-  to `claude` log in to it, too.
+  to `claude` log in to it, too. So does the key of Screens on your phone (Home Lab › "SSH Key - Screens"), which is on no other account.
 
 ## Remote Control
 
@@ -361,10 +361,14 @@ sign-in opens a browser) and `claude_desktop`. While nobody uses it, all that it
 as much again as file cache. Over 3 GB the app is ended, and starts again. To see what it takes, ask the account's slice, because the
 app's own unit holds only part of it: `systemctl --user show app.slice -p MemoryCurrent -p CPUUsageNSec`.
 
-**To see its screen,** from the Mac. The first line stays open:
+**To see its screen:** wayvnc shows it on claude-01's `127.0.0.1:5900`. It asks for no password, and a firewall rule lets only `claude-desktop` open that port, so the
+way in is an ssh login as `claude-desktop` (`ansible/roles/wayvnc/README.md`).
+- **From the phone, with Screens 4:** ssh to claude-01 as `claude-desktop` with the Screens key, then `127.0.0.1`, port 5900, no VNC password. Away from home,
+  the phone reaches claude-01 through Tailscale.
+- **From the Mac.** The first line stays open:
 
-    ssh -N -L 5901:/run/user/$(ssh claude-desktop@claude-01 id -u)/wayvnc.sock claude-desktop@claude-01
-    open -a "Screens 4" vnc://localhost:5901
+      ssh -N -L 5901:127.0.0.1:5900 claude-desktop@claude-01
+      open -a "Screens 4" vnc://localhost:5901
 
 Not with Apple's Screen Sharing: wayvnc refuses its version of the protocol. No Claude window there?
 `ssh claude-desktop@claude-01 systemctl --user restart claude-desktop`.

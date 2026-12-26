@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 [Unit]
-Description=wayvnc on a UNIX socket: no port, no password, only this account can open it
+Description=wayvnc on 127.0.0.1:{{ wayvnc_port }}, which only this account can open
 After={{ wayvnc_compositor_unit }}
 # Not Requires=: a viewer must not be able to take the compositor down with it.
 Wants={{ wayvnc_compositor_unit }}
@@ -8,7 +8,9 @@ Wants={{ wayvnc_compositor_unit }}
 [Service]
 Type=simple
 EnvironmentFile={{ wayvnc_environment_file }}
-ExecStart=/usr/bin/wayvnc --unix-socket %t/{{ wayvnc_socket_name }}
+# Not before the firewall rule is loaded: without it everything on the machine could open the screen. systemd tries again every 5 seconds.
+ExecStartPre=/usr/bin/systemctl is-active --quiet wayvnc-port.service
+ExecStart=/usr/bin/wayvnc 127.0.0.1 {{ wayvnc_port }}
 Restart=on-failure
 RestartSec=5s
 

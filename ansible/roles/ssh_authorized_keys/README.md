@@ -47,7 +47,7 @@ and from `configure_server`, which gives `ansible_user` those keys on every host
 - Some playbooks for hosts that don't run `configure_server` import it themselves.
 - Where a host's own playbook runs it, either way, the key playbook changes nothing that a full run wouldn't. A host whose
   playbook doesn't run it gets the keys from `playbook-ssh-authorized-keys.yaml` alone.
-- A play can import it a second time with `ssh_authorized_keys_user` set, to give another account on the host the same keys.
+- A play can import it a second time with `ssh_authorized_keys_user` set, to give another account on the host the same keys, or keys of its own with `ssh_authorized_keys_present` set too.
 
 ## Traps
 

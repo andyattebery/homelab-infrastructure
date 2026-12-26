@@ -43,6 +43,10 @@ claude_01_playwright_mcp_url: "http://127.0.0.1:{{ claude_01_playwright_mcp_port
 # no ssh key, no vault password.
 claude_01_desktop_user: claude-desktop
 
+# The key of the Screens app on your phone, which logs in to that account to open its window, and is on no other account. From
+# 1Password's Home Lab › "SSH Key - Screens" (vault.yaml.tpl).
+claude_01_screens_ssh_public_key: "{{ vault_claude_01_screens_ssh_public_key }}"
+
 # apt installs of Claude Code don't update themselves, so unattended-upgrades takes its repo too.
 # The values are the repo's own Release file (Origin: Anthropic, Codename: stable; it has no Suite),
 # in geerlingguy.security's documented format. New sessions start on an upgraded version without

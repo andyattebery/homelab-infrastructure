@@ -7,9 +7,9 @@
     fail_msg: wayvnc_user and wayvnc_compositor_unit are required (README, "Inputs")
     quiet: true
 
-- name: Install wayvnc
+- name: Install wayvnc, and nftables for its firewall rule
   ansible.builtin.apt:
-    name: wayvnc
+    name: [wayvnc, nftables]
     state: present
     install_recommends: false
 
@@ -22,6 +22,34 @@
   ansible.builtin.set_fact:
     wayvnc_uid: "{{ ansible_facts['getent_passwd'][wayvnc_user][1] }}"
     wayvnc_home: "{{ ansible_facts['getent_passwd'][wayvnc_user][4] }}"
+
+# Before wayvnc listens: it asks for no password, and everything on the machine can reach 127.0.0.1.
+- name: Create the firewall rule's folder
+  ansible.builtin.file:
+    path: /etc/wayvnc
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the firewall rule and the unit that loads it
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: port.nft.j2, dest: /etc/wayvnc/port.nft}
+    - {src: wayvnc-port.service.j2, dest: /etc/systemd/system/wayvnc-port.service}
+  register: wayvnc_port_rule
+
+- name: Load the rule, and again when it changed
+  ansible.builtin.systemd_service:
+    name: wayvnc-port.service
+    enabled: true
+    daemon_reload: "{{ wayvnc_port_rule is changed }}"
+    state: "{{ 'restarted' if wayvnc_port_rule is changed else 'started' }}"
 
 - name: Create the account's systemd user directory
   ansible.builtin.file:
