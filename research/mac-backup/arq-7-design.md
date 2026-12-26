@@ -112,7 +112,7 @@ Arq trusts its own database. After the dataset is rolled back, or files are copi
 
 - The first Arq backup is the only copy until the offsite send finishes. Run it on the wired network, with the Mac awake.
 - Time Machine kept failing until its destination was removed, which the owner did on 2026-12-22.
-- `backups/timemachine` holds the dead backup and an old machine's Time Machine backup from 2025, and both can go. Its share was removed on 2026-12-22, and the owner deletes the dataset. Samba stays on backup-01, with no share.
+- `backups/timemachine`, with the dead backup and an old machine's Time Machine backup from 2025, is gone. Its share was removed on 2026-12-22, and the owner had deleted the dataset by 2026-12-25. Samba stays on backup-01, with no share.
 
 ## Why it's arranged this way
 

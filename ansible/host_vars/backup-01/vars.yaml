@@ -17,6 +17,10 @@ healthchecks_checks:
   - name: "syncoid - backup-01/pbs -> offsite-nas/pbs"
     schedule: "0 4 * * *"
     grace_hours: 4
+  # The same job starts this copy when the one above is done, which has taken up to 6.6 hours. So it has until noon.
+  - name: "syncoid - backup-01/restic -> offsite-nas/restic"
+    schedule: "0 4 * * *"
+    grace_hours: 8
   # The three jobs that look after the Mac's backups, at the times playbook-backup-01.yaml gives them. The grace counts from a job's start
   # too, and the cleanup may wait 12 hours for a Mac that fell asleep during a backup.
   - name: "macbook-pro-01-backup-cleanup"

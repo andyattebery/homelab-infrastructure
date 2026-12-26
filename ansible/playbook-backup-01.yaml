@@ -211,6 +211,11 @@
                 syncoid_destination_dataset: backups/pbs
                 syncoid_destination_dataset_mountpoint: /mnt/backups/pbs
                 syncoid_healthchecks_uuid: "{{ healthchecks_checks_uuids['syncoid - backup-01/pbs -> offsite-nas/pbs'] }}"
+              # The Mac's backups. They go second, so they never hold up PBS's copy.
+              - syncoid_source_dataset: backups/restic
+                syncoid_destination_dataset: backups/restic
+                syncoid_destination_dataset_mountpoint: /mnt/backups/restic
+                syncoid_healthchecks_uuid: "{{ healthchecks_checks_uuids['syncoid - backup-01/restic -> offsite-nas/restic'] }}"
 
     - name: Copy 10-arp-flux.conf
       ansible.builtin.copy:

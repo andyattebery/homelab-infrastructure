@@ -1,6 +1,6 @@
 # Design: restic to backup-01, copied to offsite-nas
 
-**The owner chose restic on 2026-12-21. The Mac backs up every hour since 2026-12-23, and backup-01 checks the backups by itself since 2026-12-24. Since that day Grafana also tells the owner when new ones stop coming. The offsite copy isn't built yet.** The signing test ran on macOS 27.2 ([mac-file-access.md](mac-file-access.md)), and the build keeps the access the way it showed: every new resticprofile is signed, through a topgrade hook. If restic stops working out, the CCC build is in [mac-copy-apps.md](mac-copy-apps.md). Facts are from this repo and the tools' docs as of 2026-12-21. Sources are in [restic.md](restic.md). **[I]** marks inference.
+**The owner chose restic on 2026-12-21. The Mac backs up every hour since 2026-12-23, and backup-01 checks the backups by itself since 2026-12-24. Since that day Grafana also tells the owner when new ones stop coming. Since 2026-12-25 offsite-nas has a copy, renewed every night.** The signing test ran on macOS 27.2 ([mac-file-access.md](mac-file-access.md)), and the build keeps the access the way it showed: every new resticprofile is signed, through a topgrade hook. If restic stops working out, the CCC build is in [mac-copy-apps.md](mac-copy-apps.md). Facts are from this repo and the tools' docs as of 2026-12-21. Sources are in [restic.md](restic.md). **[I]** marks inference.
 
 ## What's there now
 
@@ -107,7 +107,8 @@ Each of the three pings its own Healthchecks check, declared in the `host_vars` 
 ### Snapshots and the offsite copy
 
 - **On backup-01:** 14 daily ZFS snapshots, taken at 18:00 in winter and 19:00 in summer (sanoid works in UTC). They undo a bad cleanup, whose own check comes right after it. What a cleanup frees comes back when the last snapshot from before it is gone, two weeks later.
-- **On offsite-nas:** add the dataset to `syncoid_datasets`, with a Healthchecks check of its own. Copy the `[backups/pbs]` block in `ansible/files/offsite-nas/sanoid.conf`: two dailies, no monthlies.
+- **On offsite-nas:** a copy of the dataset, sent every night by backup-01's 04:00 job, right after PBS's (`ansible/playbook-backup-01.yaml`, "Configure syncoid to offsite-nas"). It carries the ZFS snapshot of 18:00 the evening before. Two dailies stay there (`ansible/files/offsite-nas/sanoid.conf`), because the next night needs the last one. The history is restic's. offsite-nas switches itself off once both copies are in. The first copy, on 2026-12-25, was 80 GB in 2 hours 34 minutes. What changed from 24 to 25 December was 2.4 GB.
+- **The first ZFS snapshot on backup-01,** from right before the first cleanup, still held the 125 GiB that the cleanup had cleared. The owner deleted it on 2026-12-25, so that it didn't go offsite.
 
 ### Alerts in Grafana
 
@@ -137,6 +138,7 @@ The first was set off on purpose on 2026-12-24, with a limit of 0 hours. Its mes
 | A database is damaged, or gone from the backup | the test restore, for the four it opens | a week |
 | The checks themselves stop | their Healthchecks checks | a day after the run that didn't come |
 | The ZFS snapshots stop | the cleanup, which then fails | a week |
+| The nightly copy to offsite-nas fails, or doesn't come | its Healthchecks check, `syncoid - backup-01/restic -> offsite-nas/restic` | at once, or by noon |
 | backup-01 stops reporting the backups to Grafana | Grafana | a day |
 
 **When docker-01 itself is down,** Healthchecks and Grafana are gone with it. healthchecks.io, outside the house, then says so after 2 hours, and also when only one of them is dead (`ansible/roles/dead_mans_switch/README.md`).
@@ -157,7 +159,7 @@ On this Mac, in a terminal, start with `cd /`: resticprofile lets the shell fill
 | A folder as it was on a date | `resticprofile home.snapshots` lists the backups with their times and paths. Take one of `/Users/andy`, then `resticprofile home.restore "<backup>:<folder>" --target ~/Restore`. |
 | Something in `~/Library/Containers` | The same, from a backup of that path. Until 22:25 on 2026-12-23 it's in the backups of `/Users/andy`. `find` searches both. |
 | Files on a new Mac | [Below](#on-a-new-mac). |
-| Files when backup-01 is dead | Point restic at offsite-nas's copy over SFTP [I]. It has every version up to the last nightly send. |
+| Files when backup-01 is dead | [From offsite-nas](#from-offsite-nas). It has everything up to 18:00 the evening before its last copy. |
 
 **What restored files lose:** file flags, such as locked and hidden, ACLs, and the creation date, which becomes the date of the last change. Contents, that date, permissions and Finder tags come back, and so do the other extended attributes (seen on 2026-12-24, restic 0.20.0, macOS 27.2).
 
@@ -180,7 +182,26 @@ On this Mac, in a terminal, start with `cd /`: resticprofile lets the shell fill
 
 A new Mac first downloads about 0.1 GB of restic's index and listings, and for anything in `~/Library/Containers` another 0.6 GB, nearly all of it that folder's listing. The login keychain won't work there: since macOS 26.4 it can't be unlocked on another Mac.
 
-**Proving it:** the first four rows were done by hand on 2026-12-24, the new Mac's on this one, with an empty cache and only the passwords from 1Password. Every file was the same as its original, or as the version in the backup, by checksum. Not tried: a Mac that's really new, and restoring everything at once, except as a dry run. The last row waits until offsite-nas has its copy. After that, the weekly test restore does it.
+### From offsite-nas
+
+For when backup-01 is dead. None of this needs backup-01.
+
+1. **Wake offsite-nas.** It is off except at night. With nas-01 still there, this wakes it, and it answers a minute later:
+   ```bash
+   ssh nas-01 "sudo /usr/local/bin/remote_power_control --profile offsite offsite-nas.<tailnet> pikvm on"
+   ```
+   Without nas-01, its power button can be pressed from the web page of offsite-pikvm, in the ATX menu. offsite-nas switches itself off 12 hours after it started, also in the middle of a restore. `ssh offsite-nas sudo touch /run/shutdown_tracker/pause` keeps it on until it restarts.
+2. **See what's there.** The files belong to an account of backup-01, and a normal login may not read them. So the `sftp.command` starts offsite-nas's SFTP server with sudo. `--no-lock` keeps restic from writing anything there.
+   ```bash
+   restic -r sftp:offsite-nas:/mnt/backups/restic/macbook-pro-01 -o sftp.command="ssh offsite-nas sudo /usr/lib/openssh/sftp-server" --password-file ~/.config/resticprofile/password --no-lock snapshots --latest 1
+   ```
+3. **Restore.** Everything before `snapshots` stays the same, and then `restore latest:/Users/andy/Documents --path /Users/andy --target ~/Restore`. `--path` picks the set, as [above](#on-a-new-mac).
+
+**On a new Mac,** leave out `--password-file`. restic then asks for the password, which is in 1Password, in `Restic - macbook-pro-01`. offsite-nas lets in only ssh keys it knows (`ssh_authorized_keys_present` in `ansible/group_vars/all/vars.yaml`), so add the new Mac's to `~/.ssh/authorized_keys` there from a device on that list, such as the phone. The playbook that adds keys can't do it: it needs such a key itself. Put the login's name in front of `offsite-nas`: it's in 1Password too. Not tried.
+
+**When backup-01 is alive but its backups are damaged,** stop its nightly copies first, or the next night brings the damage to offsite-nas: `ssh backup-01 sudo systemctl stop syncoid-offsite-nas-all.timer`. That stops PBS's copy too, and `start` brings both back. offsite-nas has the two evenings before as ZFS snapshots, in `/mnt/backups/restic/.zfs/snapshot/`, and backup-01 has up to 14 of its own.
+
+**Proving it:** the first four rows were done by hand on 2026-12-24, the new Mac's on this one, with an empty cache and only the passwords from 1Password. Every file was the same as its original, or as the version in the backup, by checksum. Not tried: a Mac that's really new, and restoring everything at once, except as a dry run. The last row was done on 2026-12-25, from offsite-nas's first copy: a folder of 228 files and 205 MiB came back in 49 seconds, every file the same by checksum, with an empty cache. This Mac was on the same network as offsite-nas. From elsewhere it depends on the upload at the offsite location, which wasn't measured. The weekly test restore goes on checking backup-01's own repository. The copy on offsite-nas is checked by ZFS alone, as it arrives and at the pool's monthly scrub.
 
 ## Order of work
 
@@ -193,7 +214,7 @@ A new Mac first downloads about 0.1 GB of restic's index and listings, and for a
 7. The checks on backup-01: the cleanup, the test restore and the full read, on their timers. **Done on 2026-12-24.**
 8. The alert in Grafana, set off once on purpose. The Mac's own Healthchecks check had gone off by itself on 2026-12-23, and both of its messages came. **Done on 2026-12-24.**
    The dashboard in Grafana is up. **Done on 2026-12-24.**
-9. The offsite copy, once offsite-nas has moved to its new hardware. Then a restore from that copy by hand, once.
-10. Remove Time Machine's destination from the Mac. **Done by the owner on 2026-12-22.** Its share on backup-01 was removed the same day, and the owner deletes the `backups/timemachine` dataset.
+9. The offsite copy, every night, and a restore from it by hand. **Done on 2026-12-25.**
+10. Remove Time Machine's destination from the Mac. **Done by the owner on 2026-12-22.** Its share on backup-01 was removed the same day, and the owner had deleted its dataset, `backups/timemachine`, by 2026-12-25.
 11. Whenever the Mac moves to macOS 27.3: remove the signed copy's access and grant it again, then the signing tests again. If the fresh grant is refused, the Mac app comes forward.
 12. The owner's Mac app, as an Xcode project: over the LAN at home, pausing while they travel, holding its own permissions. restic still writes and checks the backups.

@@ -4,7 +4,7 @@ December 2026. macbook-pro-01 is a MacBook Pro that lives on a CalDigit dock. It
 
 **No option is good.** That's the owner's verdict, and it stands. Each one fails at something that matters here.
 
-**The owner chose restic on 2026-12-21.** [design.md](design.md) is the build. The Mac backs up every hour since 2026-12-23, and backup-01 checks the backups by itself since 2026-12-24. Since that day Grafana also tells the owner when new ones stop coming. The offsite copy isn't built yet.
+**The owner chose restic on 2026-12-21.** [design.md](design.md) is the build. The Mac backs up every hour since 2026-12-23, and backup-01 checks the backups by itself since 2026-12-24. Since that day Grafana also tells the owner when new ones stop coming. Since 2026-12-25 offsite-nas has a copy, renewed every night.
 - **restic** writes reliably over the network, checks every version by itself, and fails loudly. Its flaw is that macOS takes away its Full Disk Access whenever the program changes, so at every upgrade. The build signs every new resticprofile with a certificate of the owner's, through a topgrade hook, and restic inherits the access from it, as tested on macOS 27.2 ([mac-file-access.md](mac-file-access.md)). The cost: its Local Network permission goes at every upgrade too, so every backup goes through WireGuard, even at home. A Mac app of the owner's is to follow.
 - **Carbon Copy Cloner (CCC)** is the fallback. It's a real Mac app that keeps its access and checks its own copy. Its flaw is writing one file at a time over SMB, which its own maker warns about. Its build is at the end of [mac-copy-apps.md](mac-copy-apps.md).
 
@@ -70,7 +70,7 @@ And from the start:
 
 ## Found along the way
 
-- **Time Machine's dataset is to be deleted.** `backups/timemachine` (3.62 TiB) has no snapshots and no offsite copy. Besides the dead backup, it holds an old machine's Time Machine backup from 2025, which the owner identified on 2026-12-22 and which can go. Its share on backup-01 was removed that day, and the owner deletes the dataset.
+- **Time Machine's dataset is gone.** `backups/timemachine` (3.62 TiB) held the dead backup and an old machine's Time Machine backup from 2025, which could go too. Its share on backup-01 was removed on 2026-12-22, and the owner had deleted the dataset by 2026-12-25.
 - **Nothing alerted when a pool stopped being scrubbed.** Since 2026-12-22 `zfs-scrub-stale` in `rules-backup.yaml` does, for every host.
 - **An unused Samba file,** `ansible/files/backup-01/smb.conf`, which still said nas-01 and 2TB, was deleted on 2026-12-22. Samba still runs on backup-01, with no share.
 - **Three traps in the `samba` role,** which keeps its Time Machine part. Shares are open to guests unless they say otherwise. It creates a Unix account only for the Time Machine user, though its README says it does for every share. And its Time Machine block sets `force users`, which isn't in Samba's manual; the setting there is `force user`.
