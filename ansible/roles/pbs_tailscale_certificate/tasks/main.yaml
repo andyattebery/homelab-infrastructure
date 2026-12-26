@@ -1,0 +1,41 @@
+---
+- name: Copy the script
+  ansible.builtin.copy:
+    src: pbs-tailscale-certificate.sh
+    dest: /usr/local/sbin/pbs-tailscale-certificate
+    owner: root
+    group: root
+    mode: "0755"
+
+# Not through the service, so that a run that fails shows the reason. It fails, too, if PBS doesn't serve the certificate after the reload.
+- name: Give PBS the certificate
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/pbs-tailscale-certificate
+      - "{{ pbs_tailscale_certificate_domain }}"
+      - "{{ pbs_tailscale_certificate_min_validity }}"
+  register: pbs_tailscale_certificate_result
+  changed_when: "'PBS has a new certificate' in pbs_tailscale_certificate_result.stdout"
+
+- name: Say so if PBS keeps its certificate for now
+  when: "'PBS keeps its certificate' in pbs_tailscale_certificate_result.stdout"
+  ansible.builtin.debug:
+    msg: "{{ pbs_tailscale_certificate_result.stdout_lines | last }}"
+
+- name: Write the service and its timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - pbs-tailscale-certificate.service
+    - pbs-tailscale-certificate.timer
+
+- name: Enable and start the timer
+  ansible.builtin.systemd_service:
+    name: pbs-tailscale-certificate.timer
+    enabled: true
+    state: started
+    daemon_reload: true

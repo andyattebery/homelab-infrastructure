@@ -177,8 +177,8 @@ scrape_configs:
     target_label: instance
   - target_label: __address__
     replacement: blackbox-exporter:9115
-# The certificate each Proxmox node and backup-01's PBS serves, for rules-pve.yaml. They renew their own, so nothing on this host notices
-# when one stops. Module, pace and timeout as for bmc-cert.
+# The certificate each Proxmox node and both PBS machines serve, for rules-pve.yaml. They renew their own, so nothing on this host notices
+# when one stops. offsite-nas answers only while it is on, a few hours a night. Module, pace and timeout as for bmc-cert.
 - job_name: proxmox-cert
   metrics_path: /probe
   scrape_interval: 4m
@@ -191,6 +191,7 @@ scrape_configs:
       - vm-host-02.{{ domain_name }}:8006
       - nas-host-01.{{ domain_name }}:8006
       - backup-01.{{ domain_name }}:8007
+      - offsite-nas.{{ tailscale_tailnet }}:8007
   relabel_configs:
   - source_labels: [__address__]
     target_label: __param_target

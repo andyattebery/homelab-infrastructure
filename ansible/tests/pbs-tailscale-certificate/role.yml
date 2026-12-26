@@ -1,0 +1,11 @@
+---
+# The role as a playbook has it. run.sh runs this, once with another machine's name.
+- name: Give PBS's stand-in the certificate
+  hosts: pbs_tailscale_certificate
+
+  tasks:
+    - name: Configure pbs_tailscale_certificate
+      ansible.builtin.import_role:
+        name: pbs_tailscale_certificate
+      vars:
+        pbs_tailscale_certificate_domain: "{{ domain | default('pbs-a.tail.test') }}"

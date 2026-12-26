@@ -1,0 +1,3 @@
+---
+# 30 days: a third of what Let's Encrypt's certificates last now, and when PBS renews the ones it orders itself.
+pbs_tailscale_certificate_min_validity: 720h

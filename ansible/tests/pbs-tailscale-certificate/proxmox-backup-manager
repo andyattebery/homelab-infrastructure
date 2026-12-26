@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for `proxmox-backup-manager task list`, which lists the tasks that are running. Here they are in /run/pbs-tasks. As 4.2.16 does, it
+# talks to PBS's web server and trusts only the certificate that is in proxy.pem, so it fails while PBS serves another one.
+set -eu
+[ "$1 $2" = "task list" ] || { echo "not in this stand-in: $*" >&2; exit 2; }
+fingerprint() { openssl x509 -noout -fingerprint -sha256 2>/dev/null; }
+served=$(openssl s_client -connect localhost:8007 </dev/null 2>/dev/null | fingerprint) || { echo "Error: error trying to connect" >&2; exit 255; }
+[ "$served" = "$(fingerprint </etc/proxmox-backup/proxy.pem)" ] || { echo "Error: Certificate fingerprint was not confirmed." >&2; exit 255; }
+cat /run/pbs-tasks 2>/dev/null || echo "[]"

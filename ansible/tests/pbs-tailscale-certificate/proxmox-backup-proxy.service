@@ -1,0 +1,13 @@
+# The lines of PBS's own unit (4.2.16) that matter here, with a stand-in for the program.
+[Unit]
+Description=Proxmox Backup API Proxy Server
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/proxy.py
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+User=backup
+Group=backup
+
+[Install]
+WantedBy=multi-user.target

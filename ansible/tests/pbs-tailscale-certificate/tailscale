@@ -1,0 +1,32 @@
+#!/bin/sh
+# Stands in for `tailscale cert`. As 1.106.6 does, it refuses a name that isn't the machine's, keeps a certificate, gets a new one first when less
+# than --min-validity is left, and writes a key that only root can read. While /run/no-internet exists it can't get one.
+# `tailscale order <days>` isn't Tailscale's. It is for run.sh, and gets a new one at once.
+set -eu
+keep=/var/lib/tailscale
+name=pbs-a.tail.test
+
+order() {
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days "$1" -subj "/CN=$name" \
+        -keyout "$keep/key" -out "$keep/crt" 2>/dev/null
+}
+
+[ "$1" != order ] || { order "$2"; exit; }
+[ "$1" = cert ] || { echo "not in this stand-in: $1" >&2; exit 2; }
+shift
+while [ $# -gt 1 ]; do
+    case $1 in
+        --min-validity) hours=${2%h} ;;
+        --cert-file) cert=$2 ;;
+        --key-file) key=$2 ;;
+        *) echo "not in this stand-in: $1" >&2; exit 2 ;;
+    esac
+    shift 2
+done
+[ "$1" = "$name" ] || { echo "invalid domain \"$1\"; must be one of [\"$name\"]" >&2; exit 1; }
+if ! openssl x509 -in "$keep/crt" -noout -checkend $((hours * 3600)) >/dev/null 2>&1; then
+    [ ! -e /run/no-internet ] || { echo "acme: no such host" >&2; exit 1; }
+    order 90
+fi
+install -m 0644 "$keep/crt" "$cert"
+install -m 0600 "$keep/key" "$key"

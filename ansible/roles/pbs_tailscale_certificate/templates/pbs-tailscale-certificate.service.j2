@@ -1,0 +1,11 @@
+# Written by Ansible (role pbs_tailscale_certificate).
+[Unit]
+Description=Have Proxmox Backup Server serve the current certificate from Tailscale
+Wants=network-online.target
+After=network-online.target tailscaled.service proxmox-backup-proxy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pbs-tailscale-certificate {{ pbs_tailscale_certificate_domain }} {{ pbs_tailscale_certificate_min_validity }}
+# A new certificate takes about a minute.
+TimeoutStartSec=10min

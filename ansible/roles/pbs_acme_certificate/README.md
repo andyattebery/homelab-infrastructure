@@ -3,6 +3,8 @@
 Gives a Proxmox Backup Server its Let's Encrypt certificate: the ACME account, the DNS plugin that answers Let's Encrypt's check
 through Cloudflare, the server's domain, and the first order. PBS renews the certificate by itself from then on.
 
+A server that only has a tailnet name gets its certificate from `pbs_tailscale_certificate`.
+
 ## Status: Production
 
 ## Inputs

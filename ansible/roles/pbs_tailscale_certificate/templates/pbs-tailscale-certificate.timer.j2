@@ -1,0 +1,13 @@
+# Written by Ansible (role pbs_tailscale_certificate).
+[Unit]
+Description=Start pbs-tailscale-certificate.service five minutes after a boot, and then every hour
+
+[Timer]
+# Counted from the boot, so that a machine that is only on for a few hours a night runs it every night. After five minutes Tailscale is up and the
+# clock is set.
+OnBootSec=5min
+# While PBS is busy, it keeps its certificate until a later run.
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

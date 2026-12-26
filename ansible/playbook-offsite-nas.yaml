@@ -92,3 +92,9 @@
         owner: root
         group: root
         mode: "0644"
+    # For PBS's web page and API, on port 8007. Last, so that a certificate that can't be had doesn't stop the rest.
+    - name: Configure pbs_tailscale_certificate
+      ansible.builtin.import_role:
+        name: pbs_tailscale_certificate
+      vars:
+        pbs_tailscale_certificate_domain: "offsite-nas.{{ tailscale_tailnet }}"
