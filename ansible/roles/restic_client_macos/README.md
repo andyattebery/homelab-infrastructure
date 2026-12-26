@@ -147,14 +147,15 @@ The login is in a file because resticprofile copies every `RESTIC_` variable of 
 
 ## When a run fails
 
-A file that can't be read makes the run fail, though everything else is stored, and so does every run after it. The error is
-in the log, and Healthchecks gets it with the ping. With Full Disk Access, macOS's privacy checks blocked nothing (dry run
-of the whole home folder, macOS 27.2).
+A file that can't be read makes the run fail, though everything else is stored. So does every run after it, until the file can
+be read, is gone or is left out. The error is in the log, and Healthchecks gets it with the ping. With Full Disk Access, macOS's
+privacy checks blocked nothing (dry run of the whole home folder, macOS 27.2).
 
 | The error | What it is | What to do |
 |---|---|---|
-| `operation not permitted` for a few of macOS's own files in `~/Library` | macOS seals some files while the screen is locked, whatever a program's access, and makes new ones at any time | add the file or its folder to `restic_client_macos_excludes` |
-| `operation not permitted` with the screen unlocked too | the signed copy has lost its Full Disk Access [I] | grant it again, as below |
+| `open <a file>: operation not permitted` | macOS keeps some files closed, whatever a program's access: some to everybody while the screen is locked, some to all but the program that made them. It makes new ones at any time (`research/mac-backup/mac-file-access.md`) | one of macOS's own: add the file, or the smallest folder that holds them, to `restic_client_macos_excludes`. One of an app's or your own isn't in the backup: export it from its app |
+| `openfile for readdirnames failed: open <a folder>: operation not permitted`, for folders such as `~/Library/Safari` | the signed copy has lost its Full Disk Access | grant it again, as below |
+| `no such file or directory`, in any form | the file was deleted or moved during the run | nothing, the next run is fine |
 | `permission denied` | the file belongs to root, such as `.viminfo` after a `sudo vim` | take ownership of it, or leave it out |
 | another one | for example a mounted view of something else | leave it out |
 

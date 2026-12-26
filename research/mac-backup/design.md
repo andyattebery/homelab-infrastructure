@@ -29,7 +29,7 @@ In this repo: `ansible/playbook-macbook-pro-01.yaml` runs on the Mac itself, as 
   - what already reaches backup-01 through nas-01: the Photos library, since everything in it is in Immich (the owner, 2026-12-22), and `~/Syncthing`. This Mac has no Nextcloud;
   - by the owner's choice on 2026-12-23: macOS's moving wallpapers (36 GB), which it downloads again, and the backup of a device made on this Mac (74 GB), which is nowhere else;
   - also by the owner's choice that day: 188 GB that comes back by itself or can be made again (below);
-  - what can't be read, or every run fails: six items that belong to root or that nobody may open, such as Adobe's licences, and macOS's own files that are sealed while the screen is locked ([mac-file-access.md](mac-file-access.md)).
+  - what can't be read, or every run fails: six items that belong to root or that nobody may open, such as Adobe's licences, and macOS's own files that restic can't open, some while the screen is locked and Siri's speech models at any time ([mac-file-access.md](mac-file-access.md)).
 - **Files that are only in iCloud:** skip them with `exclude-cloud-files`. Otherwise restic downloads them all ([restic.md](restic.md)). On 2026-12-23 it skipped 2,003 files and 20 folders, and downloaded nothing. They have no backup here.
 
 ### Left out because it comes back
@@ -140,6 +140,8 @@ The first was set off on purpose on 2026-12-24, with a limit of 0 hours. Its mes
 | The ZFS snapshots stop | the cleanup, which then fails | a week |
 | The nightly copy to offsite-nas fails, or doesn't come | its Healthchecks check, `syncoid - backup-01/restic -> offsite-nas/restic` | at once, or by noon |
 | backup-01 stops reporting the backups to Grafana | Grafana | a day |
+
+**Healthchecks alerts only when a check changes,** once when it goes down and once when it's up again. While a job's check is down, another failure of that job brings no message, unless its account settings have reminders by email switched on. If the access were lost meanwhile, Sunday's test restore would be the first to notice. So a failure that comes back every hour has to be fixed, even a harmless one.
 
 **When docker-01 itself is down,** Healthchecks and Grafana are gone with it. healthchecks.io, outside the house, then says so after 2 hours, and also when only one of them is dead (`ansible/roles/dead_mans_switch/README.md`).
 

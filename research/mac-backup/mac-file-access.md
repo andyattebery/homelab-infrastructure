@@ -2,7 +2,7 @@
 
 Researched 2026-12-21, for macOS 27.2 and 27.3. **[I]** marks inference. The signing test ran on macOS 27.2 the same day. The build signs every version of resticprofile, through a topgrade hook. The launcher app was never built: it's material for the owner's own Mac app, later.
 
-**Every third-party tool has the same ceiling: Full Disk Access.** With it, they can all read the same files in the home folder, except those macOS seals while the screen is locked (the last section). What differs is keeping it, and what the tool does when a file is blocked.
+**Every third-party tool has the same ceiling: Full Disk Access.** With it, they can all read the same files in the home folder, except those that macOS keeps closed even then (the last section). What differs is keeping it, and what the tool does when a file is blocked.
 
 | Tool | Keeping access | When macOS blocks a file |
 |---|---|---|
@@ -90,12 +90,22 @@ macOS 27 blocks other programs from the data folders of eight apps: Chrome, Brav
 
 Full Disk Access gets past it: on macOS 27.2 the backup read Firefox's folder (1,374 files) and Discord's (36,551). A bug report about Firefox's folder gives it as the workaround ([playwright #42768](https://github.com/microsoft/playwright/issues/42768)). One article guesses the opposite ([Mac Souverain](https://macsouverain.com/en/macos-27-application-support-protection/)).
 
-## What macOS seals while the screen is locked
+## What stays closed, even with Full Disk Access
 
-Some files can't be opened by any program while the screen is locked, whatever its access. Their data protection class has macOS throw the key away until you unlock ([Apple](https://support.apple.com/guide/security/secb010e978a/web)). The error is "operation not permitted", the same as for a privacy block.
+A backup program can't open some files, whatever its access. The error is "operation not permitted", the same as for a privacy block. Whether a file opens depends on its data protection class, a letter in Apple's guide and a number in macOS:
 
-**On macOS 27.2 they were all macOS's own data, in `~/Library`:** Spotlight's index, usage records, Maps, a location service, pictures of widgets, and two files of `duetexpertd`, which suggests apps. Ordinary files, the Messages database and Safari's history stay readable.
+| Class | Who can open the file | Seen on macOS 27.2 |
+|---|---|---|
+| A and B (1 and 2) | nobody while the screen is locked | Spotlight's index, usage records, Maps, a location service, pictures of widgets, and two files of `duetexpertd`, which suggests apps |
+| F (6) | only the program that made it, whether the screen is locked or not | two of Siri's compiled speech models |
+| C (3) | every program with the access | what is in the backup: Messages, Safari's history, and all 688,700 files of the newest backups that still existed on 2026-12-26 |
 
-- **How it showed:** the dry runs, with the screen unlocked, read everything. During the first backup the screen was locked for 35 minutes, and 153 files failed.
-- **Finding them:** `getattrlist` with `ATTR_CMN_DATA_PROTECT_FLAGS` reads a file's class without opening it. 1 and 2 are sealed, 3 isn't. Of 1.37 million files, 151 were sealed, in six places.
-- **New ones turn up.** Fifteen minutes after that count, macOS made two more in a folder that had none, and the next run failed on them. The build leaves out all that were found. If another turns up, a run on a locked Mac fails, with everything else stored, until it's on the list too.
+**Those of class A, B and F were all macOS's own data, in `~/Library`.**
+
+- **A and B close with the screen here.** During the first backup, on 2026-12-23, the screen was locked for 35 minutes and 153 files failed. The dry runs before it, with the screen unlocked, had no such error. [Apple's guide](https://support.apple.com/guide/security/secb010e978a/web) describes that for the iPhone and iPad. For a Mac it says that the key goes when the last user logs out.
+- **F isn't in Apple's guide.** The letter and the number are in Apple's code ([xnu](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/content_protection.h)). For the older HFS it's for swap files, which nobody can open again once they're closed ([hfs](https://github.com/apple-oss-distributions/hfs/blob/main/core/hfs_cprotect.c)). On 27.2 the program that made such a file can. Tried on 2026-12-26 with files made for it, on an unlocked screen: `cat`, `cp`, restic and even a rebuilt version of the same program were refused. The program itself could open its file, also when it was started again. So an app could keep real data that way, and no backup program could read it [I].
+- **Siri's come back at every login.** Every run failed on them from the login of 2026-12-26 until they were left out, on an unlocked screen too. They broke other people's backups on macOS 15 ([Jeff Johnson](https://lapcatsoftware.com/articles/2025/2/4.html)): Siri makes the folder again at every login, even when it's switched off ([his second article](https://lapcatsoftware.com/articles/2025/4/3.html)). So deleting it doesn't help.
+- **restic opens only files that are new or changed** ([code](https://github.com/restic/restic/blob/v0.20.0/internal/archiver/archiver.go)). So one of class A or B fails until a run on an unlocked screen has read it, and again after a change [I]. One of class F fails every run.
+- **Lost access looks different.** Then restic can't list whole folders, and says `openfile for readdirnames failed: open <folder>: operation not permitted`. For a closed file it says `open <file>: operation not permitted`.
+- **Finding them:** `getattrlist` with `ATTR_CMN_DATA_PROTECT_FLAGS` reads a file's class without opening it, and needs no access if you know the path. Of 1.37 million files on 2026-12-23, 151 were of class A or B, in six places.
+- **New ones turn up.** Fifteen minutes after that count, macOS made two in a folder that had none, and three days later came Siri's. A scan foresees only some: a new file takes its folder's class, and on 2026-12-26 only Screen Time's `com.apple.ScreenTimeAppIntentsExtension` had folders of class A. But a program can also choose the class itself. The build leaves out all that were found. If one turns up elsewhere, runs fail on it, with everything else stored, until it's on the list too.

@@ -53,7 +53,7 @@
           # Empty markers of macOS's file syncing that nobody may open, and Xcode's mounted view of connected devices.
           - Library/Application Support/FileProvider/*/wharf/tombstone
           - Library/Developer/CoreDevice/DeviceFS
-          # macOS's own files that nobody can open while the screen is locked, so every run on a locked Mac would fail (first
+          # macOS's own files that nobody can open while the screen is locked, so runs on a locked Mac fail on them (first
           # backup, 2026-12-23): Spotlight's index, Maps, a location service and pictures of widgets. Biome and
           # DuetExpertCenter, in the last group below, have such files too.
           - Library/Metadata/CoreSpotlight
@@ -61,6 +61,10 @@
           - Library/Containers/com.apple.Maps/Data/Library/Maps/ReportAProblem
           - Library/Daemon Containers/*/Data/com.apple.milod
           - Library/Containers/*/Data/SystemData/com.apple.chrono
+          # Siri's compiled speech models, which it makes again at every login. macOS lets no other program open them, whether
+          # the screen is locked or not, so every run since the login of 2026-12-26 failed. Only Siri's folder, so that such a
+          # file of another app's still makes a run fail.
+          - Library/Group Containers/group.com.apple.CoreSpeech/Caches/*
           # Left out by choice (2026-12-23): all of it comes back by itself or can be made again, and settings and own files
           # are in other folders, which stay. The reasons are in research/mac-backup/design.md.
           # Outside Library: a map project's output, which its scripts make again in about 2 hours, LM Studio's models and
