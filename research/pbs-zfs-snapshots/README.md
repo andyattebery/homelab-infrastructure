@@ -56,10 +56,8 @@ Related docs:
   - What it gives: retention of its own without snapshot overhead, backups kept even after they are
     deleted on backup-01, PBS checks of the offsite chunks, restores straight from offsite, and no
     nightly rewrite.
-  - What it costs: PBS installs on Debian. offsite-nas runs Ubuntu 22.04, so the OS has to be
-    reinstalled remotely.
-  - Ubuntu 22.04's standard support ends in May 2027, so that reinstall is coming anyway. Make it
-    Debian 13 with PBS then.
+  - What it cost: PBS installs on Debian, and offsite-nas ran Ubuntu 22.04. Since 2026-12-24 it runs PBS on
+    Debian 13, on a new board, with no datastore yet.
   - The replica already on offsite-nas can become the offsite datastore in place, with nothing
     sent again.
 
@@ -155,17 +153,18 @@ PBS way?
     back. Whether the PVE nodes can reach offsite-nas wasn't checked.
   - Only new chunks cross the link. No ZFS stream means no nightly rewrite.
 - **Against:**
-  - offsite-nas has to move from Ubuntu 22.04 to Debian 13, remotely, through offsite-pikvm.
+  - offsite-nas had to move from Ubuntu 22.04 to Debian 13. That is done (2026-12-24).
   - It falls short of PBS's disk guidance: HDDs with no metadata device. Its RAM, 16 GB, is the
     board's maximum (pbs-on-offsite-nas.md).
   - New work: the datastore, remote, sync, prune, GC and verify on offsite-nas, the shutdown_tracker
     signal, monitoring, and a narrower ZFS delegation for the syncoid user. It is a project, not a fix.
   - It frees no more space than Option 1.
 
-**Recommendation: Option 1 now; Option 2 when offsite-nas's OS is replaced.**
+**Recommendation (2026-12-20): Option 1 now; Option 2 when offsite-nas's OS is replaced.**
 - The pool is at 90%, and Option 1 fixes that within a day.
 - Option 2's biggest cost, replacing the OS remotely, has to be paid before May 2027 anyway. Paying it
-  for Debian 13 and PBS, rather than a newer Ubuntu, leaves the PBS setup as the only extra work.
+  for Debian 13 and PBS, rather than a newer Ubuntu, leaves the PBS setup as the only extra work. Since
+  2026-12-24 that cost is paid.
 - Option 1 is a step towards Option 2. Under Option 2 the replica becomes the datastore in place,
   and its snapshots go away.
 
@@ -202,18 +201,20 @@ PBS way?
 ## Open questions
 
 All for Option 2, in pbs-on-offsite-nas.md:
-- what PBS does about jobs missed while it was powered off, which the docs don't say;
-- whether `proxmox-backup-manager pull` waits for its task to end;
-- whether a pull checks chunk digests as they arrive, which the docs don't say;
-- how long a night's pull takes over the offsite link.
+- how long a night's pull takes over the offsite link;
+- how long offsite-nas keeps its backups;
+- how the 60-day rule covers sets that were deleted on backup-01.
+
+The first three questions of 2026-12-20 are answered there: what PBS does about missed jobs, whether a sync job waits for its
+task, and whether a pull checks the chunks.
 
 ## Next
 
 - **Option 1 and Decision 1 are deployed** (2026-12-20, with full runs of both playbooks). backup-01 and
   offsite-nas keep two dailies of `backups/pbs` and no monthlies
-  (`ansible/playbook-backup-01.yaml:103-117`, `ansible/files/offsite-nas/sanoid.conf:8-15`).
-- **Option 2** gets its own plan when the offsite-nas reinstall is scheduled, starting from
-  pbs-on-offsite-nas.md.
+  (the `backups/pbs` blocks in `ansible/playbook-backup-01.yaml` and `ansible/files/offsite-nas/sanoid.conf`).
+- **Option 2** still needs its own plan, starting from pbs-on-offsite-nas.md. The reinstall it waited for is
+  done (2026-12-24).
 
 ## Files
 

@@ -1,0 +1,9 @@
+auto lo
+iface lo inet loopback
+
+auto nic0
+iface nic0 inet dhcp
+
+iface nic1 inet manual
+
+source /etc/network/interfaces.d/*

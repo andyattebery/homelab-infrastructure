@@ -1,11 +1,11 @@
 # SSD inventory
 
-Cross-host snapshot of every SSD in the Proxmox cluster, the nas-01 VM, htpc-01 and the Turing Pi 2. See [nas-host-01.md](nas-host-01.md) for the full nas-host-01 build including chassis, motherboard, and HDDs.
+Cross-host snapshot of every SSD in the Proxmox cluster, the nas-01 VM, htpc-01, the Turing Pi 2 and offsite-nas. See [nas-host-01.md](nas-host-01.md) for the full nas-host-01 build including chassis, motherboard, and HDDs.
 
 Refresh source: `lsblk`, `zpool status`, `pvesm status`, `/etc/pve/qemu-server/*.conf`, `lspci`, `smartctl` on each host.
 
 Last verified: nas-host-01 and nas-01 2026-09-06; vm-host-01 2026-09-09; vm-host-02 2026-09-07;
-htpc-01 2026-10-23; Turing Pi 2 2026-10-03.
+htpc-01 2026-10-23; Turing Pi 2 2026-10-03; offsite-nas 2026-12-24.
 
 ## nas-host-01 (Proxmox bare-metal)
 
@@ -124,12 +124,19 @@ boot from their eMMC and the Jetson from its microSD card.
 | `turingpi-cm4-01` | Samsung 850 EVO 500GB (`S2RANXAH130042A`; pulled from htpc-01, 2026-10-23) | 500 GB | Consumer SATA TLC | Slot 3 SATA; the data disk for `data_disk_offload` (write-heavy paths) |
 | `turingpi-jetson-01` | HP EX950 1 TB | 1 TB | Consumer NVMe TLC (SMI controller) | M.2 T4; the data disk for `data_disk_offload` (write-heavy paths and swap) |
 
+## offsite-nas (Proxmox Backup Server — IOVSTECH ITX-N59)
+
+| Device | Model | Cap | Class | Use |
+|---|---|---|---|---|
+| sda | Intel DC S3520 150 GB M.2 (`SSDSCKJB150G7`) `PHDW7420007J150A`, vm-host-01's old boot drive | 150 GB | Enterprise SATA M.2 | Boot (ext4) |
+
+Its four hard drives hold the `backups` pool.
+
 ## Unused / shelved
 
 | Item | Class | Plausible role |
 |---|---|---|
 | **3× Intel DC S3610 1.6 TB** (of five; the other two are the cluster's osd.0 and osd.1) | Enterprise SATA MLC, PLP, 3 DWPD (10.7 PBW) | Unassigned. At least one is the cluster's only cold spare — a failed OSD cannot heal without it. Per-drive detail below. |
-| Intel DC S3520 150 GB M.2 (`SSDSCKJB150G7`; pulled from vm-host-01, 2026-09-09) | Enterprise SATA M.2 | vm-host-01's old boot drive; spare |
 | Intel DC S3520 150 GB M.2 (`SSDSCKJB150G7`; pulled from vm-host-02, 2026-09-07) | Enterprise SATA M.2 | vm-host-02's old boot drive; spare |
 | 4× Intel Optane Memory M10 16 GB | Optane "cache" SKU, small, M.2 single-namespace | None. Too small for a special vdev, and a SLOG is the only other role — no pool has one and no P1600X is spare to build one with |
 

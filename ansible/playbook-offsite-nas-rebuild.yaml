@@ -1,0 +1,244 @@
+---
+# One-time: moves offsite-nas to its new machine (N5095 board, Proxmox Backup Server), one phase per tag.
+# What is permanent on it is playbook-offsite-nas.yaml's, which runs in full in between.
+#
+# At home, with -e new_host=<address>: bootstrap (--ask-pass), identity, update, network
+# At the site: retire (old machine), take_over (new machine)
+
+- name: Address the new machine next to the old one
+  hosts: localhost
+  gather_facts: false
+  tags: [bootstrap, identity, update, network]
+  tasks:
+    - name: Add the new machine
+      ansible.builtin.add_host:
+        name: offsite-nas-new
+        groups: [offsite]
+        ansible_host: "{{ new_host }}"
+        # It carries the old machine's host keys from the identity phase on.
+        ansible_ssh_common_args: "-o HostKeyAlias=offsite-nas.{{ tailscale_tailnet }}"
+
+- name: Create the playbook account as root
+  hosts: offsite-nas-new
+  gather_facts: false
+  tags: [bootstrap]
+  vars:
+    ansible_user: root
+    # The installer's host keys are replaced by the identity phase, so they are not recorded.
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+  tasks:
+    - name: Install sudo, the account, its key and passwordless sudo
+      ansible.builtin.include_role:
+        name: pve_node_rebuild
+        tasks_from: bootstrap_node
+
+- name: Read the old machine's ssh host keys
+  hosts: offsite-nas
+  become: true
+  tags: [identity]
+  tasks:
+    - name: This is the old machine
+      ansible.builtin.assert:
+        that: ansible_facts['distribution'] == 'Ubuntu'
+        quiet: true
+    - name: Read the keys
+      ansible.builtin.slurp:
+        src: "/etc/ssh/ssh_host_{{ item }}"
+      loop: [ecdsa_key, ecdsa_key.pub, ed25519_key, ed25519_key.pub, rsa_key, rsa_key.pub]
+      register: old_host_keys
+      no_log: true
+
+- name: Give them to the new machine
+  hosts: offsite-nas-new
+  become: true
+  tags: [identity]
+  vars:
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+  handlers:
+    - name: Restart ssh
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: restarted
+  tasks:
+    - name: Install the keys
+      ansible.builtin.copy:
+        content: "{{ item.content | b64decode }}"
+        dest: "{{ item.source }}"
+        owner: root
+        group: root
+        mode: "{{ '0644' if item.source.endswith('.pub') else '0600' }}"
+      loop: "{{ hostvars['offsite-nas'].old_host_keys.results }}"
+      no_log: true
+      notify: Restart ssh
+
+- name: Bring the new machine up to date
+  hosts: offsite-nas-new
+  become: true
+  tags: [update]
+  tasks:
+    - name: Configure the Proxmox Backup Server repository
+      ansible.builtin.include_role:
+        name: pbs_config
+    - name: Upgrade everything
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: dist
+    - name: Reboot into the new kernel
+      ansible.builtin.reboot:
+        reboot_timeout: 600
+    # The JMB582/585 can silently corrupt data unless the kernel does this (105c42566a55, in 7.0).
+    - name: Every JMicron chip is held to 32-bit DMA
+      ansible.builtin.shell: |
+        chips=$(lspci -n | grep -cE ' 197b:058[25]')
+        capped=$(journalctl -k -b | grep -c 'forcing 32bit')
+        echo "$chips JMicron chips, $capped held to 32-bit DMA"
+        [ "$chips" = "$capped" ]
+      register: jmicron
+      changed_when: false
+    - name: Show what it found
+      ansible.builtin.debug:
+        var: jmicron.stdout
+
+# Takes effect at the next boot, so the installer's address holds until then.
+- name: Set the network up for the site
+  hosts: offsite-nas-new
+  become: true
+  tags: [network]
+  tasks:
+    - name: The port in use is the one the file configures
+      ansible.builtin.assert:
+        that: lookup('file', 'files/offsite-nas/interfaces') is search('iface ' ~ ansible_facts['default_ipv4']['interface'] ~ ' inet dhcp')
+        fail_msg: "The cable is in {{ ansible_facts['default_ipv4']['interface'] }}. Change files/offsite-nas/interfaces to match."
+        quiet: true
+    # ifupdown2 runs dhclient for "inet dhcp". PBS ships dhcpcd instead.
+    - name: Install the DHCP client
+      ansible.builtin.package:
+        name: isc-dhcp-client
+        state: present
+    - name: Configure network interfaces
+      ansible.builtin.copy:
+        src: files/offsite-nas/interfaces
+        dest: /etc/network/interfaces
+        owner: root
+        group: root
+        mode: "0644"
+    # The installer wrote the address it got at home. PBS only prints this on the console's login screen.
+    - name: Put the address at the site in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '\soffsite-nas$'
+        line: "192.168.0.102 offsite-nas.{{ tailscale_tailnet }} offsite-nas"
+
+- name: The old machine lets go of the pool
+  hosts: offsite-nas
+  become: true
+  tags: [retire]
+  tasks:
+    - name: This is the machine to retire
+      ansible.builtin.assert:
+        that: ansible_facts['distribution'] == 'Ubuntu'
+        quiet: true
+    - name: Nothing is being received
+      ansible.builtin.command: pgrep -fa 'zfs [r]eceive'
+      register: receiving
+      changed_when: false
+      failed_when: receiving.rc != 1
+    - name: Hold off the automatic poweroff
+      ansible.builtin.file:
+        path: /run/shutdown_tracker/pause
+        state: touch
+        mode: "0644"
+    - name: Stop what uses the pool
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: [sanoid.timer, smbd.service]
+    - name: Export it
+      ansible.builtin.command: zpool export backups
+      changed_when: true
+    - name: Power off
+      community.general.shutdown:
+
+- name: The new machine holds the pool
+  hosts: offsite-nas
+  become: true
+  tags: [take_over]
+  vars:
+    pool_mirrors:
+      - [7SGLHMRC, 7SGJR2YC]
+      - [7SH0TK8C, 7SGG0B3C]
+  tasks:
+    - name: This is the new machine
+      ansible.builtin.assert:
+        that: ansible_facts['distribution'] == 'Debian'
+        quiet: true
+    - name: Find each disk and its SATA controller
+      ansible.builtin.shell: |
+        set -eo pipefail
+        disk=$(readlink -f /dev/disk/by-id/ata-*_{{ item }})
+        readlink -f "/sys/block/${disk##*/}" | grep -oE '[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]' | tail -1
+      args:
+        executable: /bin/bash
+      loop: "{{ pool_mirrors | flatten }}"
+      register: controllers
+      changed_when: false
+    - name: Each mirror is on two controllers
+      vars:
+        controller_of: "{{ dict(controllers.results | map(attribute='item') | zip(controllers.results | map(attribute='stdout'))) }}"
+      ansible.builtin.assert:
+        that: item | map('extract', controller_of) | unique | length == 2
+        fail_msg: "{{ item | join(' and ') }} are both on {{ controller_of[item[0]] }}. Move one of them."
+        success_msg: "{{ item | map('extract', controller_of) | join(' and ') }}"
+      loop: "{{ pool_mirrors }}"
+    - name: Look for the pool
+      ansible.builtin.command: zpool list -H -o health backups
+      register: found
+      changed_when: false
+      failed_when: false
+    # import_force is only for a pool the old machine did not export, with that machine off.
+    - name: Import it
+      when: found.rc != 0
+      ansible.builtin.command: "zpool import -d /dev/disk/by-id -o cachefile=none {{ '-f' if import_force | default(false) | bool else '' }} backups"
+      changed_when: true
+    # Without this the pool is gone after the first nightly poweroff: the import above leaves no /etc/zfs/zpool.cache, and
+    # zfs-import-scan.service is off on this machine. The unit comes with Proxmox's ZFS package and imports the same way.
+    - name: Import it at every boot
+      ansible.builtin.systemd_service:
+        name: zfs-import@backups.service
+        enabled: true
+    - name: The pool is healthy
+      ansible.builtin.command: zpool status backups
+      register: pool_status
+      changed_when: false
+      failed_when: "'state: ONLINE' not in pool_status.stdout or 'No known data errors' not in pool_status.stdout"
+    - name: Every dataset is mounted
+      ansible.builtin.shell: zfs list -H -t filesystem -o canmount,mounted,name -r backups | awk '$1 == "on" && $2 != "yes"'
+      register: unmounted
+      changed_when: false
+      failed_when: unmounted.stdout | length > 0
+    - name: Read the owners on the pool
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: [/mnt/backups, /mnt/backups/offsite-homeassistant/backups]
+      register: owners
+    - name: They are this machine's accounts
+      ansible.builtin.assert:
+        that:
+          - owners.results[0].stat.gr_name == offsite_nas_syncoid_username
+          - owners.results[1].stat.pw_name == ansible_user
+        fail_msg: The account numbers differ from the old machine's (services 1000, the syncoid user 1001).
+        quiet: true
+    # In the background. The pause file keeps the machine on until the scrub ends, as in scrub_then_poweroff.
+    - name: Scrub the whole pool now
+      when: start_scrub | default(false) | bool
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --collect
+          - --unit=scrub-now
+          - /bin/sh
+          - -c
+          - >-
+            rm -f /run/shutdown_tracker/completed/*; touch /run/shutdown_tracker/pause;
+            zpool scrub backups; zpool wait -t scrub backups; rm -f /run/shutdown_tracker/pause
+      changed_when: true

@@ -13,6 +13,9 @@
     syncoid_destination_username: "{{ offsite_nas_syncoid_username }}"
 
   pre_tasks:
+    - name: Configure the Proxmox Backup Server repository
+      ansible.builtin.include_role:
+        name: pbs_config
     - name: Install jq
       ansible.builtin.package:
         name: jq
@@ -75,3 +78,17 @@
         samba_shares:
           - name: offsite-homeassistant_backups
             path: /mnt/backups/offsite-homeassistant/backups
+
+  tasks:
+    # ifupdown2 runs dhclient for "inet dhcp". PBS ships dhcpcd instead.
+    - name: Install the DHCP client
+      ansible.builtin.package:
+        name: isc-dhcp-client
+        state: present
+    - name: Configure network interfaces
+      ansible.builtin.copy:
+        src: files/offsite-nas/interfaces
+        dest: /etc/network/interfaces
+        owner: root
+        group: root
+        mode: "0644"
