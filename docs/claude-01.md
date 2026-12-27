@@ -88,7 +88,8 @@ too, while vm-host-02 is in maintenance. With vm-host-02 down, it can't run at a
     before that manager first starts.
 - **`claude-desktop`** is the account the Claude desktop app runs as. It has no password, no sudo, no Docker and none of Claude's keys,
   because the app's browser opens whatever page a chat asks for. It is in the group `tss`, which may use the TPM. The keys that log in
-  to `claude` log in to it, too. So does the key of Screens on your phone (Home Lab › "SSH Key - Screens"), which is on no other account.
+  to `claude` log in to it, too. So does the key that Screens and ServerBox on your phone use (Home Lab › "SSH Key - Screens"),
+  which is on no other account.
 
 ## Remote Control
 
@@ -363,8 +364,16 @@ app's own unit holds only part of it: `systemctl --user show app.slice -p Memory
 
 **To see its screen:** wayvnc shows it on claude-01's `127.0.0.1:5900`. It asks for no password, and a firewall rule lets only `claude-desktop` open that port, so the
 way in is an ssh login as `claude-desktop` (`ansible/roles/wayvnc/README.md`).
-- **From the phone, with Screens 4:** ssh to claude-01 as `claude-desktop` with the Screens key, then `127.0.0.1`, port 5900, no VNC password. Away from home,
-  the phone reaches claude-01 through Tailscale.
+- **From the phone, with ServerBox:**
+  1. Once: add claude-01 as an SSH server, by its address, as `claude-desktop` with the Screens key. Not through ServerBox's own Tailscale, which times out while
+     the Tailscale app uses an exit node.
+  2. Once: under Remote desktop, add a VNC profile for it. `127.0.0.1`, port 5900 is filled in, and the password stays empty.
+  3. Each time: connect, and tap the mouse icon in the toolbar, "Use direct pointer". ServerBox doesn't save it, and without it taps didn't click.
+
+  Version 1.0.2205 draws the screen piece by piece, and Enter and Backspace on the phone's keyboard do nothing: tap the form's button instead. ServerBox's source has
+  both fixed since 2026-12-25, so the first version after 1.0.2209 should, too.
+- **From the phone, with Screens 4,** which gets no updates anymore: ssh to claude-01 as `claude-desktop` with the Screens key, then `127.0.0.1`, port 5900, no VNC password.
+- **Away from home,** the phone reaches claude-01 through Tailscale.
 - **From the Mac.** The first line stays open:
 
       ssh -N -L 5901:127.0.0.1:5900 claude-desktop@claude-01
