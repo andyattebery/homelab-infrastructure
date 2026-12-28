@@ -35,3 +35,10 @@ restic_client_macos_healthchecks_ping_url: ""
 # Folders with a backup of their own, on a schedule of their own. The main backup leaves them out. Each has a name, a path
 # in the home folder, a schedule, and a healthchecks_ping_url if it has a check.
 restic_client_macos_separate: []
+# Whether launchd runs the backups. False takes the role's jobs away, if there are any, and leaves everything else in place:
+# the settings, the signed copy and its signing hook. A backup then runs only when someone starts it by hand.
+restic_client_macos_scheduled: true
+# Where resticprofile puts its job files, and where the role finds launchctl and pgrep. The variables are here so that the
+# role's test can look somewhere else.
+restic_client_macos_launch_agents_dir: "{{ ansible_facts['user_dir'] }}/Library/LaunchAgents"
+restic_client_macos_path: /usr/bin:/bin:/usr/sbin:/sbin

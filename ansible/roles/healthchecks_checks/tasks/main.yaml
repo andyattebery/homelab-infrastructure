@@ -48,6 +48,40 @@
         label: "{{ item.name }}"
       register: healthchecks_checks_result
 
+    - name: Pause the checks that are declared as paused
+      # Only a check that isn't paused yet: the module reports a change for every call. Nothing here resumes a check:
+      # Healthchecks does that itself at the check's next ping. Each item is a check's name, UUID, state and declaration.
+      # It never fails here, and the next task judges it: a failed item would be printed whole, with the UUID, which is all
+      # it takes to ping the check.
+      when:
+        - item.3 | bool
+        - item.2 != 'paused'
+      community.healthchecksio.checks:
+        management_api_base_url: "{{ healthchecks_checks_url }}/api/v3"
+        management_api_token: "{{ healthchecks_checks_api_key }}"
+        state: pause
+        uuid: "{{ item.1 }}"
+      loop: >-
+        {{ healthchecks_checks | map(attribute='name')
+           | zip(healthchecks_checks_result.results | map(attribute='uuid'),
+                 healthchecks_checks_result.results | map(attribute='data.status', default=''),
+                 healthchecks_checks | map(attribute='paused', default=false)) }}
+      loop_control:
+        label: "{{ item.0 }}"
+      register: healthchecks_checks_paused
+      failed_when: false
+
+    - name: Stop if Healthchecks didn't pause one
+      vars:
+        refused: "{{ healthchecks_checks_paused.results | rejectattr('skipped', 'defined') | rejectattr('changed') | list }}"
+      ansible.builtin.assert:
+        that: refused | length == 0
+        fail_msg: >-
+          Healthchecks didn't pause {{ refused | map(attribute='item.0') | join(', ') }}:
+          {{ refused | map(attribute='msg', default='') | map('regex_search', 'HTTP [0-9]+|not found|Failed to login')
+             | map('default', 'no answer', true) | join(', ') }}.
+        quiet: true
+
 - name: Keep the checks' UUIDs for the jobs that ping them
   ansible.builtin.set_fact:
     healthchecks_checks_uuids: >-

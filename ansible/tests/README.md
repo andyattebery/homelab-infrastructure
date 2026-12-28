@@ -142,6 +142,15 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/resticbar/tests/inventory \
   roles/resticbar/tests/test.yml
+# restic_client_macos: the part that makes resticprofile's launchd jobs and takes them away, against stand-ins for launchctl,
+# pgrep and the signed copy. About 80 seconds: one case waits for a job that launchd doesn't let go of
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/restic_client_macos/tests/inventory \
+  roles/restic_client_macos/tests/test.yml
+# healthchecks_checks: against a stand-in for Healthchecks' API on 127.0.0.1, which the test starts and ends
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/healthchecks_checks/tests/inventory \
+  roles/healthchecks_checks/tests/test.yml
 
 # these nine fixture tests need the `docker` CLI -- the only ones with an external
 # dependency. None needs a daemon: `docker compose config` renders and exits,

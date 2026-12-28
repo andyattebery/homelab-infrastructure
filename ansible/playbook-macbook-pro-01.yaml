@@ -137,33 +137,47 @@
       # ResticBar's own state files. During a backup it rewrites one of them twice a second, each time through a file beside it
       # that is renamed, and a file that vanishes while restic lists the folder fails the run. The app makes the folder again.
       - Library/Application Support/ResticBar/state
+    # What resticprofile's role is given, in each of its three entries below. backup-01 and Healthchecks by their tailnet
+    # names: macOS takes Local Network access from the signed resticprofile at every new version, and tailnet addresses
+    # don't need it.
+    restic_client_macos_scheduled: "{{ mac_backup_scheduler == 'resticprofile' }}"
+    restic_client_macos_repository: "{{ mac_backup_repository }}"
+    restic_client_macos_healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-backup'] }}"
+    restic_client_macos_schedule: hourly
+    # ~/Library/Containers by itself, once a day. macOS keeps 443 MB of app icons in the attributes of its folders, and
+    # restic stores all of them again in every backup with a change in there (roles/restic_client_macos/README.md).
+    restic_client_macos_separate:
+      - name: containers
+        path: Library/Containers
+        schedule: "12:30"
+        healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-containers'] }}"
+    restic_client_macos_excludes: "{{ mac_backup_excludes }}"
 
   tasks:
+    # First, because the roles below are for a Mac only, and ansible_connection=local runs on whichever machine runs Ansible.
+    - name: Check that this is a Mac, and which program has the backups' start times
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['system'] == 'Darwin'
+          - mac_backup_scheduler in ['resticbar', 'resticprofile']
+        fail_msg: "This play is for the Mac, and mac_backup_scheduler (host_vars) is resticbar or resticprofile."
+
     - name: Configure healthchecks_checks
       ansible.builtin.import_role:
         name: healthchecks_checks
       tags: healthchecks
 
-    - name: Configure restic_client_macos
+    # resticprofile (roles/restic_client_macos), in three parts. This one always: the program, its signed copy, its signing
+    # hook and its settings. Its two launchd jobs are the other two parts, one before ResticBar's entry and one after it:
+    # whichever program gives up the backups' start times comes before the one that gets them, so the two are never both
+    # scheduled.
+    - name: Configure restic_client_macos, all but its jobs
       ansible.builtin.import_role:
         name: restic_client_macos
-      vars:
-        # backup-01 and Healthchecks by their tailnet names. macOS takes Local Network access from the signed resticprofile
-        # at every new version, and tailnet addresses don't need it.
-        restic_client_macos_repository: "{{ mac_backup_repository }}"
-        restic_client_macos_healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-backup'] }}"
-        restic_client_macos_schedule: hourly
-        # ~/Library/Containers by itself, once a day. macOS keeps 443 MB of app icons in the attributes of its folders, and
-        # restic stores all of them again in every backup with a change in there (roles/restic_client_macos/README.md).
-        restic_client_macos_separate:
-          - name: containers
-            path: Library/Containers
-            schedule: "12:30"
-            healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-containers'] }}"
-        restic_client_macos_excludes: "{{ mac_backup_excludes }}"
+        tasks_from: setup
 
     # The ssh config for the homelab's hosts, the same file as on claude-01 (playbook-claude-01.yaml). ~/.ssh/config, from the dotfiles,
-    # includes conf.d/*. It comes after restic_client_macos, whose first task stops the play on a machine that isn't a Mac.
+    # includes conf.d/*.
     - name: Configure ssh_config
       ansible.builtin.import_role:
         name: ssh_config
@@ -171,15 +185,23 @@
         ssh_config_src: files/ssh/homelab_config.j2
         ssh_config_path: ~/.ssh/conf.d/homelab_config
 
-    # ResticBar, the Mac's backup app (roles/resticbar/README.md). It is installed beside resticprofile, whose two jobs above
-    # still make the backups: resticbar_scheduled is false, so the app's jobs have no schedule and no clock starts them.
-    # Never true while resticprofile's jobs are scheduled. Last, so that a build that fails holds nothing else back.
+    # While ResticBar has the start times: resticprofile's two jobs are taken away, before ResticBar's get theirs.
+    - name: Take resticprofile's jobs away
+      when: mac_backup_scheduler == 'resticbar'
+      ansible.builtin.import_role:
+        name: restic_client_macos
+        tasks_from: jobs
+
+    # ResticBar, the Mac's backup app (roles/resticbar/README.md). Its two backups have their start times while
+    # mac_backup_scheduler is resticbar, and none otherwise. Between resticprofile's two parts for its jobs, for the order
+    # of the hand-over. So while a hand-over is under way, this entry runs with nothing scheduled, from its first task
+    # until its jobs are loaded, in either direction: never change resticbar_version and mac_backup_scheduler in one run.
     - name: Configure resticbar
       ansible.builtin.import_role:
         name: resticbar
       vars:
         resticbar_version: 4d50184c63592b0a5f1be0c96fb52c1555f0bb8d
-        resticbar_scheduled: false
+        resticbar_scheduled: "{{ mac_backup_scheduler == 'resticbar' }}"
         resticbar_repository: "{{ mac_backup_repository }}"
         resticbar_password: "{{ restic_client_macos_password }}"
         resticbar_exclude_files:
@@ -219,3 +241,10 @@
             isRegex: false
             isEqual: true
         resticbar_pushover_user_key: "{{ pushover_user_key }}"
+
+    # While resticprofile has the start times: its two jobs are made, after ResticBar's have lost theirs.
+    - name: Make resticprofile's jobs
+      when: mac_backup_scheduler == 'resticprofile'
+      ansible.builtin.import_role:
+        name: restic_client_macos
+        tasks_from: jobs

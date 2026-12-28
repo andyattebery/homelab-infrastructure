@@ -1,0 +1,412 @@
+---
+# The part of the role restic_client_macos that makes the launchd jobs and takes them away (tasks/jobs.yaml), against a
+# scratch folder and stand-ins for launchctl, pgrep and the signed resticprofile. Runs on localhost. Outside that folder only
+# Ansible's own temporary files change, in ~/.ansible/tmp unless ANSIBLE_REMOTE_TMP and ANSIBLE_LOCAL_TEMP say otherwise.
+# Not here: tasks/setup.yaml, and everything real about launchd and resticprofile. Case 9 waits about 40 seconds. The two
+# backups have names of the test's own, so that a call which got past the stand-ins would find no job of that name.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/restic_client_macos/tests/inventory roles/restic_client_macos/tests/test.yml
+- name: Test restic_client_macos's jobs
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    t: "{{ _tmp.path }}"
+    label: local.resticprofile
+    calls: "{{ lookup('ansible.builtin.file', t ~ '/calls.log').splitlines() }}"
+    restic_client_macos_resticprofile_path: "{{ t }}/signed/resticprofile"
+    restic_client_macos_config_dir: "{{ t }}/config"
+    restic_client_macos_launch_agents_dir: "{{ t }}/LaunchAgents"
+    restic_client_macos_path: "{{ t }}/bin"
+    restic_client_macos_profile: test-home
+    restic_client_macos_schedule: hourly
+    restic_client_macos_separate:
+      - {name: test-containers, path: Library/Containers, schedule: "12:30"}
+    restic_client_macos_settings: {changed: false}
+
+  tasks:
+    - name: Create a scratch folder
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: restic-client-macos-test
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        - name: Make the folders
+          ansible.builtin.file:
+            path: "{{ t }}/{{ item }}"
+            state: directory
+            mode: "0755"
+          loop: [bin, signed, config, loaded, LaunchAgents]
+
+        - name: Write the stand-in for launchctl and pgrep
+          ansible.builtin.copy:
+            dest: "{{ t }}/bin/stand-in"
+            mode: "0755"
+            content: |
+              #!/bin/bash
+              # One stand-in, called as launchctl and as pgrep. Every call is a line in calls.log.
+              PATH=/usr/bin:/bin
+              T="{{ t }}"
+              me=$(basename "$0")
+              echo "$me $*" >> "$T/calls.log"
+              case $me in
+                launchctl)
+                  last=${!#}
+                  case $1 in
+                    print) [ -e "$T/loaded/${last##*/}" ] || exit 113 ;;
+                    bootout)
+                      # Says whether the job file was still there: the file has to go after the job.
+                      if [ -e "$T/LaunchAgents/${last##*/}.agent.plist" ]; then echo "at the bootout the job file was there" >> "$T/calls.log"; fi
+                      [ -e "$T/stuck" ] || rm -f "$T/loaded/${last##*/}" ;;
+                  esac ;;
+                # A number no process of macOS can have.
+                pgrep) if [ -e "$T/backup-running" ]; then echo 100000; else exit 1; fi ;;
+              esac
+
+        - name: Give the stand-in both names
+          ansible.builtin.file:
+            src: "{{ t }}/bin/stand-in"
+            dest: "{{ t }}/bin/{{ item }}"
+            state: link
+          loop: [launchctl, pgrep]
+
+        - name: Write the stand-in for the signed resticprofile
+          ansible.builtin.copy:
+            dest: "{{ t }}/signed/resticprofile"
+            mode: "0755"
+            content: |
+              #!/bin/bash
+              PATH=/usr/bin:/bin
+              T="{{ t }}"
+              echo "resticprofile $*" >> "$T/calls.log"
+              name=""; verb=""
+              while [ $# -gt 0 ]; do case $1 in --name) name=$2; shift ;; schedule) verb=schedule ;; esac; shift; done
+              if [ "$verb" = schedule ]; then touch "$T/loaded/{{ label }}.$name.backup" "$T/LaunchAgents/{{ label }}.$name.backup.agent.plist"; fi
+
+        - name: Write settings for the jobs to be older or newer than
+          ansible.builtin.copy:
+            dest: "{{ t }}/config/profiles.yaml"
+            mode: "0600"
+            content: "made up\n"
+
+        # ---------- 1. the jobs are made ----------
+        - name: "1: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: made
+            restic_client_macos_scheduled: true
+
+        - name: "1: look for loaded jobs and job files"
+          ansible.builtin.find:
+            paths: ["{{ t }}/loaded", "{{ t }}/LaunchAgents"]
+            patterns: "{{ label }}.*"
+          register: _left
+
+        - name: "1: check"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^resticprofile .* --name test-home schedule$') | list | length == 1
+              - calls | select('match', '^resticprofile .* --name test-containers schedule$') | list | length == 1
+              - calls | select('match', '^(launchctl bootout|pgrep) ') | list | length == 0
+              - _left.files | length == 4
+            success_msg: "made: {{ calls | select('match', '^resticprofile ') | list | length }} jobs, {{ _left.files | length }} files and loaded jobs"
+
+        # ---------- 2. again: nothing is made anew ----------
+        - name: "2: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "2: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: again
+            restic_client_macos_scheduled: true
+
+        - name: "2: check"
+          ansible.builtin.assert:
+            that:
+              - calls | length == 2
+              - calls | select('match', '^launchctl print ') | list | length == 2
+            success_msg: "again: {{ calls | map('regex_replace', ' gui/.*/', ' ') | list }}"
+
+        # ---------- 3. the settings changed: the jobs are made anew ----------
+        - name: "3: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "3: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: changed settings
+            restic_client_macos_scheduled: true
+            restic_client_macos_settings: {changed: true}
+
+        - name: "3: check"
+          ansible.builtin.assert:
+            that: calls | select('match', '^resticprofile .* schedule$') | list | length == 2
+            success_msg: "changed settings: {{ calls | select('match', '^resticprofile ') | list | length }} jobs made anew"
+
+        # ---------- 4. the jobs are taken away ----------
+        - name: "4: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "4: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: taken away
+            restic_client_macos_scheduled: false
+
+        - name: "4: look for loaded jobs and job files"
+          ansible.builtin.find:
+            paths: ["{{ t }}/loaded", "{{ t }}/LaunchAgents"]
+            patterns: "{{ label }}.*"
+          register: _left
+
+        - name: "4: check"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^resticprofile ') | list | length == 0
+              - calls | select('match', '^pgrep ') | list | length == 1
+              - calls | select('match', '^launchctl bootout ') | list | length == 2
+              - calls | select('match', '^at the bootout the job file was there') | list | length == 2
+              - _left.files | length == 0
+            success_msg: "taken away: {{ calls | select('match', '^launchctl bootout ') | list | length }} jobs, {{ _left.files | length }} left"
+
+        # ---------- 5. again, with the settings changed: nothing is made and nothing is looked for ----------
+        - name: "5: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "5: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: taken away, again
+            restic_client_macos_scheduled: false
+            restic_client_macos_settings: {changed: true}
+
+        - name: "5: look for loaded jobs and job files"
+          ansible.builtin.find:
+            paths: ["{{ t }}/loaded", "{{ t }}/LaunchAgents"]
+            patterns: "{{ label }}.*"
+          register: _left
+
+        - name: "5: check"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^(resticprofile|pgrep|launchctl bootout) ') | list | length == 0
+              - _left.files | length == 0
+            success_msg: "taken away, again: {{ calls | map('regex_replace', ' gui/.*/', ' ') | list }}"
+
+        # ---------- 6. back: the jobs are made again ----------
+        - name: "6: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "6: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: back
+            restic_client_macos_scheduled: true
+
+        - name: "6: look for loaded jobs and job files"
+          ansible.builtin.find:
+            paths: ["{{ t }}/loaded", "{{ t }}/LaunchAgents"]
+            patterns: "{{ label }}.*"
+          register: _left
+
+        - name: "6: check"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^resticprofile .* schedule$') | list | length == 2
+              - _left.files | length == 4
+            success_msg: "back: {{ calls | select('match', '^resticprofile ') | list | length }} jobs made, {{ _left.files | length }} files and loaded jobs"
+
+        # ---------- 7. a backup is running: nothing is taken away ----------
+        - name: "7: forget the calls, and have a backup run"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/backup-running"
+          changed_when: true
+
+        - name: "7: run the role, which has to fail"
+          block:
+            - name: "7: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: a backup in progress
+                restic_client_macos_scheduled: false
+
+            - name: "7: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role took the jobs away while a backup was running."
+          rescue:
+            - name: "7: look for loaded jobs and job files"
+              ansible.builtin.find:
+                paths: ["{{ t }}/loaded", "{{ t }}/LaunchAgents"]
+                patterns: "{{ label }}.*"
+              register: _left
+
+            - name: "7: check"
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name is search('Stop while a backup is in progress')
+                  - calls | select('match', '^launchctl bootout ') | list | length == 0
+                  - _left.files | length == 4
+                success_msg: "stopped at: {{ ansible_failed_task.name }}, with {{ _left.files | length }} files and loaded jobs left"
+
+        # ---------- 8. a job file without a loaded job: the file goes too ----------
+        - name: "8: forget the calls, end the backup, and unload one job behind the role's back"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" "{{ t }}/backup-running" "{{ t }}/loaded/{{ label }}.test-home.backup"
+          changed_when: true
+
+        - name: "8: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: a job file without a loaded job
+            restic_client_macos_scheduled: false
+
+        - name: "8: look for loaded jobs and job files"
+          ansible.builtin.find:
+            paths: ["{{ t }}/loaded", "{{ t }}/LaunchAgents"]
+            patterns: "{{ label }}.*"
+          register: _left
+
+        - name: "8: check"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^launchctl bootout ') | list | length == 1
+              - calls | select('match', '^launchctl bootout .*[.]test-containers[.]backup$') | list | length == 1
+              - _left.files | length == 0
+            success_msg: "a file without a job: {{ calls | select('match', '^launchctl bootout ') | list | length }} unloaded, {{ _left.files | length }} left"
+
+        # ---------- 9. launchd doesn't let go: the job files stay ----------
+        - name: "9: make the jobs again"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: made again
+            restic_client_macos_scheduled: true
+
+        - name: "9: forget the calls, and have launchd hold on to its jobs"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/stuck"
+          changed_when: true
+
+        - name: "9: run the role, which has to fail"
+          block:
+            - name: "9: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: launchd doesn't let go
+                restic_client_macos_scheduled: false
+
+            - name: "9: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on though launchd still had the jobs."
+          rescue:
+            - name: "9: look for job files"
+              ansible.builtin.find:
+                paths: "{{ t }}/LaunchAgents"
+                patterns: "{{ label }}.*"
+              register: _left
+
+            - name: "9: check"
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name is search('Wait until launchd has let go of them')
+                  - _left.files | length == 2
+                success_msg: "stopped at: {{ ansible_failed_task.name }}, with {{ _left.files | length }} job files left"
+
+        # ---------- 10. job files older than the settings: the jobs are made anew ----------
+        - name: "10: forget the calls, have launchd let go, and make the job files old"
+          ansible.builtin.shell: |
+            rm -f "{{ t }}/calls.log" "{{ t }}/stuck"
+            touch -t 202001010000 "{{ t }}"/LaunchAgents/{{ label }}.*.plist
+          changed_when: true
+
+        - name: "10: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: job files older than the settings
+            restic_client_macos_scheduled: true
+
+        - name: "10: check"
+          ansible.builtin.assert:
+            that: calls | select('match', '^resticprofile .* schedule$') | list | length == 2
+            success_msg: "older than the settings: {{ calls | select('match', '^resticprofile ') | list | length }} jobs made anew"
+
+        # ---------- 11. skipped as a playbook skips it: nothing is called ----------
+        - name: "11: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "11: the part for the jobs, with a condition that doesn't hold"
+          when: restic_client_macos_path == 'never'
+          ansible.builtin.import_role:
+            name: restic_client_macos
+            tasks_from: jobs
+          vars:
+            restic_client_macos_scheduled: true
+
+        - name: "11: the same, for taking the jobs away"
+          when: restic_client_macos_path == 'never'
+          ansible.builtin.import_role:
+            name: restic_client_macos
+            tasks_from: jobs
+          vars:
+            restic_client_macos_scheduled: false
+
+        - name: "11: look for calls"
+          ansible.builtin.stat:
+            path: "{{ t }}/calls.log"
+          register: _calls
+
+        - name: "11: check"
+          ansible.builtin.assert:
+            that: not _calls.stat.exists
+            success_msg: "skipped whole: no call"
+
+        # ---------- 12. a job that launchd doesn't know, though its file is there and new: made anew ----------
+        - name: "12: forget the calls, and unload both jobs behind the role's back"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" "{{ t }}"/loaded/{{ label }}.*
+          changed_when: true
+
+        - name: "12: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: not loaded
+            restic_client_macos_scheduled: true
+
+        - name: "12: check"
+          ansible.builtin.assert:
+            that: calls | select('match', '^resticprofile .* schedule$') | list | length == 2
+            success_msg: "not loaded: {{ calls | select('match', '^resticprofile ') | list | length }} jobs made anew"
+
+        # ---------- 13. a loaded job whose file is gone: made anew ----------
+        - name: "13: forget the calls, and delete both job files behind the role's back"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" "{{ t }}"/LaunchAgents/{{ label }}.*
+          changed_when: true
+
+        - name: "13: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: no job file
+            restic_client_macos_scheduled: true
+
+        - name: "13: check"
+          ansible.builtin.assert:
+            that: calls | select('match', '^resticprofile .* schedule$') | list | length == 2
+            success_msg: "no job file: {{ calls | select('match', '^resticprofile ') | list | length }} jobs made anew"
+
+      always:
+        - name: Remove the scratch folder
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

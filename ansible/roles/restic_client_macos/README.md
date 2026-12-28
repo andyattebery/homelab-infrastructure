@@ -6,7 +6,8 @@ each new version. Design: `research/mac-backup/design.md`.
 
 ## Status: Production
 
-Backs up the Mac's home folder every hour, and `~/Library/Containers` by itself once a day.
+While `restic_client_macos_scheduled` is true, it backs up the Mac's home folder every hour, and `~/Library/Containers` by
+itself once a day.
 
 ## The certificate
 
@@ -61,6 +62,14 @@ Optional:
   - `healthchecks_ping_url`, if it has a check. Without one, nobody hears that a run failed.
 - `restic_client_macos_schedule`, default `""`. When the backup runs, in resticprofile's form, such as `hourly`. Empty,
   the role makes no job, and leaves one that's there alone.
+- `restic_client_macos_scheduled`, default `true`. False takes away the launchd job of every backup that has a schedule in
+  the inputs, and keeps everything else
+  (below, "Taking the jobs away"). False on a Mac where nothing else is scheduled for these folders means no backups, and
+  nothing says so but an alert on the repository's side.
+- `restic_client_macos_launch_agents_dir`, default `{{ ansible_facts['user_dir'] }}/Library/LaunchAgents`, and
+  `restic_client_macos_path`, default `/usr/bin:/bin:/usr/sbin:/sbin`: where resticprofile puts its job files, and where the
+  role finds `launchctl` and `pgrep`. Both exist for the role's test. Another value on a real Mac makes the role look for
+  jobs where there are none.
 - `restic_client_macos_lock_wait`, default `6h`. How long a run waits for a repository that `forget`, `prune` or `check`
   has locked, before it fails.
 - `restic_client_macos_log_path`, default `{{ ansible_facts['user_dir'] }}/Library/Logs/restic-backup.log`. Every run is
@@ -71,28 +80,44 @@ Optional:
 
 ## Example
 
-From `playbook-macbook-pro-01.yaml`:
+From the Mac's playbook, among the play's variables:
 
 ```yaml
-- name: Configure restic_client_macos
+restic_client_macos_scheduled: "{{ mac_backup_scheduler == 'resticprofile' }}"
+restic_client_macos_repository: "{{ mac_backup_repository }}"
+restic_client_macos_healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-backup'] }}"
+restic_client_macos_schedule: hourly
+restic_client_macos_separate:
+  - name: containers
+    path: Library/Containers
+    schedule: "12:30"
+    healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-containers'] }}"
+restic_client_macos_excludes: "{{ mac_backup_excludes }}"
+```
+
+and among its tasks, the role in three parts, with another program's role between the last two:
+
+```yaml
+- name: Configure restic_client_macos, all but its jobs
   ansible.builtin.import_role:
     name: restic_client_macos
-  vars:
-    restic_client_macos_repository: "rest:http://{{ inventory_hostname }}:{{ restic_rest_server_password }}@backup-01.{{ tailscale_tailnet }}:8000/{{ inventory_hostname }}/"
-    restic_client_macos_healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-backup'] }}"
-    restic_client_macos_schedule: hourly
-    restic_client_macos_excludes:
-      - Library/Caches
-      - Library/CloudStorage
-      # OrbStack's disk, a file that claims to be 8 TB, and its view of the same data, a network mount.
-      - Library/Group Containers/HUAQ24HBR6.dev.orbstack/data
-      - OrbStack
-    restic_client_macos_separate:
-      - name: containers
-        path: Library/Containers
-        schedule: "12:30"
-        healthchecks_ping_url: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-containers'] }}"
+    tasks_from: setup
+
+- name: Take resticprofile's jobs away
+  when: mac_backup_scheduler == 'resticbar'
+  ansible.builtin.import_role:
+    name: restic_client_macos
+    tasks_from: jobs
+
+- name: Make resticprofile's jobs
+  when: mac_backup_scheduler == 'resticprofile'
+  ansible.builtin.import_role:
+    name: restic_client_macos
+    tasks_from: jobs
 ```
+
+`mac_backup_scheduler` is a variable of that Mac: which program has the backups' start times. A playbook with this role alone
+names it whole, as `name: restic_client_macos`, and gets both parts in order.
 
 ## The jobs
 
@@ -114,7 +139,37 @@ launchctl bootout "gui/$(id -u)/local.resticprofile.home.backup"
 launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.resticprofile.home.backup.agent.plist
 ```
 
-Take a job away with `resticprofile --name home unschedule`, before its name goes from the settings.
+Take a job away with `resticprofile --name home unschedule`, before its name goes from the settings. If the job wasn't
+loaded, that command leaves its file in `~/Library/LaunchAgents`: delete it too.
+
+## Taking the jobs away
+
+With `restic_client_macos_scheduled: false` the role takes its launchd jobs away and keeps the rest. In order:
+
+1. It looks for a backup in progress, by the signed copy's own path, and stops if there is one: taking a job away stops its
+   run. Nothing is changed then. Run again once the backup has ended.
+2. It unloads each job that launchd knows (`launchctl bootout`), and waits until launchd has let go of it.
+3. It deletes each job file. A job file that stays is loaded again at the next login.
+
+What stays: resticprofile, its settings, the signed copy with its Full Disk Access, and topgrade's hook. So resticprofile's
+commands still work in a terminal: listing, finding, restoring. A backup started that way still pings its Healthchecks check,
+which starts that check again if it was paused.
+
+With `true` again, the role has the signed copy make both jobs anew (`schedule`), as on a first run.
+
+The role makes a job anew when the settings changed in this run, when launchd doesn't know the job, when its file is gone,
+or when its file is older than `profiles.yaml`. The last is for a run that changed the settings and stopped before it got to
+the jobs: the next run finds the settings unchanged, and the file's date still says that the job is the old one.
+
+Not with `resticprofile unschedule`: resticprofile 0.35.0 runs `launchctl bootout` first and returns at its error before it
+deletes the job file (`schedule/handler_darwin.go`, `RemoveJob`). For a job that isn't loaded, because it was switched off in
+System Settings say, the file would stay and come back at the next login.
+
+**The role in parts.** `tasks/main.yaml` is two files: `setup.yaml`, everything but the jobs, and `jobs.yaml`, which makes the
+jobs or takes them away. A playbook can run them apart (`tasks_from: setup`, `tasks_from: jobs`), `setup` first. That is for
+handing the schedule over to another program, or back: whichever gives the start times up comes first, so the two are never
+both scheduled. The cost: between the two parts nothing is scheduled, for as long as the other program's role takes. If that
+role stops there, nothing is scheduled until a run gets through.
 
 ## A folder with a backup of its own
 
@@ -213,3 +268,20 @@ for example on claude-01.
   app. The backup would then fail loudly. After the Mac's update to 27.3 the access is removed and granted again
   to find out. If that fails, a Mac app built as an Xcode project replaces this
   (`research/mac-backup/mac-file-access.md`).
+
+## The test
+
+`tests/test.yml` runs `tasks/jobs.yaml` of the real role against a scratch folder, with stand-ins for `launchctl`, `pgrep` and
+the signed copy. It covers when the jobs are made and made anew, that nothing is made anew without a reason, that taking them
+away unloads each loaded job before its file goes, that a backup in progress stops the run before anything is changed, that a job file
+without a loaded job goes too, that the files stay when launchd doesn't let go, and that the part does nothing when a
+playbook's condition skips it. `tests/case.yml` refuses to run with a path outside the scratch folder, and the test's two
+backups have names of their own, so that a call which got past the stand-ins would find no job of that name.
+
+Not in it: `tasks/setup.yaml`, and everything real about launchd and resticprofile. Its last case waits about 40 seconds.
+
+```
+cd ansible
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/restic_client_macos/tests/inventory roles/restic_client_macos/tests/test.yml
+```

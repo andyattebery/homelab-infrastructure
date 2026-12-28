@@ -10,14 +10,22 @@ restic_rest_server_password: "{{ vault_restic_rest_server_password }}"
 # A personal folder the backup leaves out. This repo is public, so its name is in the vault.
 restic_excluded_folder: "{{ vault_restic_excluded_folder }}"
 
+# Which program starts the Mac's scheduled backups: resticbar (roles/resticbar) or resticprofile (roles/restic_client_macos).
+# The Mac's playbook takes the start times from the other one first, then gives them to this one, so the two are never both
+# scheduled. Going back is this one word and a run of that playbook.
+mac_backup_scheduler: resticbar
+
 # This machine's checks in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
+# resticprofile pings both. While ResticBar has the schedule nothing does, so they are paused. A ping starts one again.
 healthchecks_checks:
   - name: "macbook-pro-01-backup"
     schedule: "0 * * * *"
     grace_hours: 48
+    paused: "{{ mac_backup_scheduler == 'resticbar' }}"
   - name: "macbook-pro-01-containers"
     schedule: "30 12 * * *"
     grace_hours: 48
+    paused: "{{ mac_backup_scheduler == 'resticbar' }}"
 
 # The keys of ResticBar, the Mac's backup app (github.com/andyattebery/resticbar), which roles/resticbar writes into its files.
 # roles/grafana_service_account makes Grafana's token, from the playbook of the machine that runs Grafana: it is for silencing

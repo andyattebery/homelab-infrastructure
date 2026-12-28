@@ -1,0 +1,19 @@
+---
+# Run by test.yml, case 6, with -e port=<the stand-in's port>. Never by hand. The stand-in refuses the pause there.
+- name: The role against a Healthchecks that refuses a pause
+  hosts: localhost
+  gather_facts: false
+  vars:
+    healthchecks_checks_url: "http://127.0.0.1:{{ port }}"
+    healthchecks_checks_api_key: made-up-key
+    healthchecks_checks:
+      - {name: two, schedule: "30 12 * * *", grace_hours: 48, paused: true}
+  tasks:
+    - name: Stop unless the address is the stand-in's
+      ansible.builtin.assert:
+        that: healthchecks_checks_url is match('^http://127[.]0[.]0[.]1:[0-9]+$')
+        quiet: true
+
+    - name: Run the role
+      ansible.builtin.include_role:
+        name: healthchecks_checks

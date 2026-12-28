@@ -92,8 +92,8 @@ From the Mac's playbook:
   ansible.builtin.import_role:
     name: resticbar
   vars:
-    resticbar_version: b91f80aa2a2e0b591d3e4bd458dc8626ca4b085b
-    resticbar_scheduled: false
+    resticbar_version: 4d50184c63592b0a5f1be0c96fb52c1555f0bb8d
+    resticbar_scheduled: "{{ mac_backup_scheduler == 'resticbar' }}"
     resticbar_repository: "{{ mac_backup_repository }}"
     resticbar_password: "{{ restic_client_macos_password }}"
     resticbar_exclude_files:
@@ -131,7 +131,8 @@ From the Mac's playbook:
     resticbar_pushover_user_key: "{{ pushover_user_key }}"
 ```
 
-`resticbar_grafana_token` and `resticbar_pushover_token` come from the host's variables.
+`resticbar_grafana_token` and `resticbar_pushover_token` come from the host's variables, and so does `mac_backup_scheduler`,
+which says whether this app or another program has the backups' start times.
 
 ## What a run does
 

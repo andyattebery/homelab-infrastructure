@@ -1,0 +1,203 @@
+---
+# The role healthchecks_checks against a stand-in for Healthchecks' API, fake-healthchecks.py, on 127.0.0.1. Runs on localhost
+# and writes into a scratch folder. Outside that folder only Ansible's own temporary files change, in ~/.ansible/tmp unless
+# ANSIBLE_REMOTE_TMP and ANSIBLE_LOCAL_TEMP say otherwise. Not here: anything a real Healthchecks does with a check.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/healthchecks_checks/tests/inventory roles/healthchecks_checks/tests/test.yml
+- name: Test healthchecks_checks
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    t: "{{ _tmp.path }}"
+    healthchecks_checks_url: "http://127.0.0.1:{{ lookup('ansible.builtin.file', t ~ '/port') }}"
+    healthchecks_checks_api_key: made-up-key
+    stored: "{{ lookup('ansible.builtin.file', t ~ '/checks.json') | from_json }}"
+    status: "{{ dict(stored | map(attribute='name') | zip(stored | map(attribute='status'))) }}"
+    posts: "{{ lookup('ansible.builtin.file', t ~ '/calls.log', errors='ignore') | default('', true) | split('\n') | select('match', '^POST ') | list }}"
+    one: {name: one, schedule: "0 * * * *", grace_hours: 1}
+    two: {name: two, schedule: "30 12 * * *", grace_hours: 48}
+
+  tasks:
+    - name: Create a scratch folder
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: healthchecks-checks-test
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        - name: Start the stand-in for Healthchecks
+          ansible.builtin.shell: |
+            nohup "{{ ansible_playbook_python }}" "{{ playbook_dir }}/fake-healthchecks.py" "{{ t }}" > "{{ t }}/server.log" 2>&1 &
+            echo $!
+          register: _server
+          changed_when: true
+
+        - name: Wait until it listens
+          ansible.builtin.wait_for:
+            path: "{{ t }}/port"
+            timeout: 10
+
+        - name: Stop unless the address is the stand-in's
+          ansible.builtin.assert:
+            that: healthchecks_checks_url is match('^http://127[.]0[.]0[.]1:[0-9]+$')
+            quiet: true
+
+        # ---------- 1. new checks, one of them declared as paused ----------
+        - name: "1: run the role"
+          ansible.builtin.include_role:
+            name: healthchecks_checks
+          vars:
+            healthchecks_checks:
+              - "{{ one | combine({'paused': true}) }}"
+              - "{{ two }}"
+
+        - name: "1: check"
+          ansible.builtin.assert:
+            that:
+              - "status == {'one': 'paused', 'two': 'new'}"
+              - posts | select('search', '/pause$') | list | length == 1
+              - healthchecks_checks_uuids.keys() | sort == ['one', 'two']
+            success_msg: "new checks: {{ status }}"
+
+        # ---------- 2. again: nothing is sent ----------
+        - name: "2: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "2: run the role"
+          ansible.builtin.include_role:
+            name: healthchecks_checks
+          vars:
+            healthchecks_checks:
+              - "{{ one | combine({'paused': true}) }}"
+              - "{{ two }}"
+
+        - name: "2: check"
+          ansible.builtin.assert:
+            that:
+              - posts | length == 0
+              - "status == {'one': 'paused', 'two': 'new'}"
+            success_msg: "again: {{ posts | length }} changes sent"
+
+        # ---------- 3. no longer declared as paused: the role resumes nothing ----------
+        - name: "3: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "3: run the role"
+          ansible.builtin.include_role:
+            name: healthchecks_checks
+          vars:
+            healthchecks_checks:
+              - "{{ one }}"
+              - "{{ two }}"
+
+        - name: "3: check"
+          ansible.builtin.assert:
+            that:
+              - posts | length == 0
+              - status.one == 'paused'
+            success_msg: "no longer declared as paused: {{ posts | length }} changes sent, one is {{ status.one }}"
+
+        # ---------- 4. a ping came, and the check is declared as paused: it is paused again ----------
+        - name: "4: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "4: have a ping start the check again"
+          ansible.builtin.copy:
+            dest: "{{ t }}/checks.json"
+            mode: "0644"
+            content: "{{ stored | map('combine', {'status': 'up'}) | list | to_json }}"
+
+        - name: "4: run the role"
+          ansible.builtin.include_role:
+            name: healthchecks_checks
+          vars:
+            healthchecks_checks:
+              - "{{ one | combine({'paused': 'True'}) }}"
+              - "{{ two }}"
+
+        - name: "4: check"
+          ansible.builtin.assert:
+            that:
+              - posts | select('search', '/pause$') | list | length == 1
+              - "status == {'one': 'paused', 'two': 'up'}"
+            success_msg: "after a ping: {{ status }}"
+
+        # ---------- 5. a paused check's grace changes: it is updated, and not paused a second time ----------
+        - name: "5: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "5: run the role"
+          ansible.builtin.include_role:
+            name: healthchecks_checks
+          vars:
+            healthchecks_checks:
+              - "{{ one | combine({'paused': true, 'grace_hours': 2}) }}"
+              - "{{ two }}"
+
+        - name: "5: check"
+          ansible.builtin.assert:
+            that:
+              - posts | select('match', '^POST /api/v3/checks/$') | list | length == 1
+              - posts | select('search', '/pause$') | list | length == 0
+              - status.one == 'paused'
+              - (stored | selectattr('name', 'equalto', 'one') | first).grace == 7200
+            success_msg: "a changed grace: {{ posts | length }} change sent, one is {{ status.one }}"
+
+        # ---------- 6. Healthchecks refuses a pause: the run stops, and its output has the check's name and not its UUID ----------
+        - name: "6: forget the calls, and have the stand-in refuse"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/refuse-pause"
+          changed_when: true
+
+        - name: "6: run the role in a command of its own, to read what it prints"
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+              - -i
+              - "{{ playbook_dir }}/inventory"
+              - -e
+              - "port={{ lookup('ansible.builtin.file', t ~ '/port') }}"
+              - "{{ playbook_dir }}/refused-play.yml"
+          environment:
+            ANSIBLE_VAULT_PASSWORD_FILE: "{{ playbook_dir }}/../../../tests/apt-sources/no-vault.sh"
+          register: _refused
+          changed_when: false
+          failed_when: false
+
+        - name: "6: check"
+          vars:
+            uuid: "{{ (stored | selectattr('name', 'equalto', 'two') | first).uuid }}"
+          ansible.builtin.assert:
+            that:
+              - _refused.rc != 0
+              - _refused.stdout is search('Healthchecks didn.t pause two. HTTP 500')
+              - uuid is match('^[0-9a-f-]{36}$')
+              - _refused.stdout is not search(uuid)
+              - _refused.stdout is not search('/ping/')
+              - posts | select('search', '/pause$') | list | length == 1
+              - status.two == 'up'
+            success_msg: "refused: the run stopped with exit code {{ _refused.rc }}, saying Healthchecks didn't pause two: HTTP 500, and its {{ _refused.stdout | length }} characters of output have no UUID"
+
+      always:
+        - name: End the stand-in
+          when: _server.stdout | default('') is match('^[0-9]+$')
+          ansible.builtin.command:
+            argv: [kill, "{{ _server.stdout }}"]
+          changed_when: true
+          failed_when: false
+
+        - name: Remove the scratch folder
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

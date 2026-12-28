@@ -1,0 +1,112 @@
+---
+# The launchd jobs. While restic_client_macos_scheduled is true they are made. While it is false they are taken away, and
+# everything else the role installed stays. A playbook can run this file by itself (tasks_from: jobs), after setup.yaml.
+- name: Look for the backups' jobs
+  # launchctl exits with 113 for a job it doesn't know. Apple says not to rely on anything it prints, so only that counts.
+  ansible.builtin.command:
+    argv:
+      - launchctl
+      - print
+      - "gui/{{ ansible_facts['user_uid'] }}/local.resticprofile.{{ item }}.backup"
+  environment:
+    PATH: "{{ restic_client_macos_path }}"
+  loop: "{{ _restic_client_macos_jobs | selectattr('schedule') | map(attribute='name') }}"
+  register: restic_client_macos_job
+  changed_when: false
+  failed_when: restic_client_macos_job.rc not in [0, 113]
+
+- name: Look at the settings
+  when: restic_client_macos_scheduled | bool
+  ansible.builtin.stat:
+    path: "{{ restic_client_macos_config_dir }}/profiles.yaml"
+  register: restic_client_macos_settings_file
+
+- name: Look at the job files
+  when: restic_client_macos_scheduled | bool
+  ansible.builtin.stat:
+    path: "{{ restic_client_macos_launch_agents_dir }}/local.resticprofile.{{ item }}.backup.agent.plist"
+  loop: "{{ _restic_client_macos_jobs | selectattr('schedule') | map(attribute='name') }}"
+  register: restic_client_macos_job_files
+
+- name: Have launchd run the backups
+  # resticprofile always makes a new job, which stops a run in progress. So only when the settings changed, when launchd
+  # doesn't know the job, or when the job's file is older than the settings: a run that changed the settings and stopped
+  # before it got here leaves that behind, and the next run finds the settings unchanged. The job starts whatever program
+  # runs this, so it has to be the signed copy. Each item is launchd's answer for a job and its file.
+  when:
+    - restic_client_macos_scheduled | bool
+    - >-
+      restic_client_macos_settings is changed or item.0.rc != 0 or not item.1.stat.exists
+      or item.1.stat.mtime < restic_client_macos_settings_file.stat.mtime | default(0)
+  ansible.builtin.command:
+    argv:
+      - "{{ restic_client_macos_resticprofile_path }}"
+      - --config
+      - "{{ restic_client_macos_config_dir }}/profiles.yaml"
+      - --name
+      - "{{ item.0.item }}"
+      - schedule
+    chdir: "{{ restic_client_macos_config_dir }}"
+  loop: "{{ restic_client_macos_job.results | zip(restic_client_macos_job_files.results) }}"
+  loop_control:
+    label: "{{ item.0.item }}"
+  environment:
+    # The job keeps this PATH, instead of that of whoever ran the playbook.
+    PATH: /usr/bin:/bin:/usr/sbin:/sbin
+  changed_when: true
+
+- name: Take the backups' jobs away
+  when: not (restic_client_macos_scheduled | bool)
+  environment:
+    PATH: "{{ restic_client_macos_path }}"
+  block:
+    - name: Look for a backup in progress
+      # By the signed copy's own path: a job starts that program, and nothing else does. Taking a job away stops its run.
+      when: restic_client_macos_job.results | selectattr('rc', 'equalto', 0) | list | length > 0
+      ansible.builtin.command:
+        argv: [pgrep, -f, "^{{ restic_client_macos_resticprofile_path | replace('.', '[.]') }}( |$)"]
+      register: restic_client_macos_running
+      changed_when: false
+      failed_when: restic_client_macos_running.rc not in [0, 1]
+
+    - name: Stop while a backup is in progress
+      ansible.builtin.assert:
+        that: restic_client_macos_running.rc | default(1) == 1
+        fail_msg: >-
+          A backup by resticprofile is running. Taking its job away now would stop that run. Nothing was changed: run this
+          again once it has ended.
+        quiet: true
+
+    - name: Unload the backups' jobs
+      # Whether it worked is the next task's to say.
+      ansible.builtin.command:
+        argv: [launchctl, bootout, "gui/{{ ansible_facts['user_uid'] }}/local.resticprofile.{{ item.item }}.backup"]
+      loop: "{{ restic_client_macos_job.results | selectattr('rc', 'equalto', 0) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+      failed_when: false
+
+    - name: Wait until launchd has let go of them
+      # Up to 20 seconds for each: no backup is running, so launchd has nothing to wait for.
+      ansible.builtin.command:
+        argv: [launchctl, print, "gui/{{ ansible_facts['user_uid'] }}/local.resticprofile.{{ item.item }}.backup"]
+      loop: "{{ restic_client_macos_job.results | selectattr('rc', 'equalto', 0) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: restic_client_macos_job_gone
+      vars:
+        _ok: >-
+          {{ restic_client_macos_job_gone.rc | default(0) == 113 }}
+      until: _ok | bool
+      failed_when: not (_ok | bool)
+      retries: 20
+      delay: 1
+      changed_when: false
+
+    - name: Remove the job files
+      # A job file that stays is loaded again at the next login.
+      ansible.builtin.file:
+        path: "{{ restic_client_macos_launch_agents_dir }}/local.resticprofile.{{ item }}.backup.agent.plist"
+        state: absent
+      loop: "{{ _restic_client_macos_jobs | selectattr('schedule') | map(attribute='name') }}"
