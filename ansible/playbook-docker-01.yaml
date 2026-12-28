@@ -106,6 +106,8 @@
           INFLUXDB_INIT_BUCKET: "{{ influxdb_init_bucket }}"
           GRAFANA_PUSHOVER_APP_TOKEN: "{{ grafana_pushover_token }}"
           GRAFANA_PUSHOVER_USER_KEY: "{{ pushover_user_key }}"
+          GRAFANA_ADMIN_USERNAME: "{{ grafana_admin_username }}"
+          GRAFANA_ADMIN_PASSWORD: "{{ grafana_admin_password }}"
           INFLUXDB_HEALTHCHECKS_TOKEN: "{{ influxdb_healthchecks_read_token }}"
           INFLUXDB_PROXMOX_READ_TOKEN: "{{ influxdb_proxmox_read_token }}"
           PVE_MONITORING_TOKEN_NAME: "{{ proxmox_api_token_id_monitoring | regex_replace('^.*!', '') }}"

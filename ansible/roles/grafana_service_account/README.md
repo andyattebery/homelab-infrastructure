@@ -102,8 +102,10 @@ only once, in the answer that makes it. The role gives it to the store command a
 ## In this repo
 
 - The admin login is `grafana_admin_username` and `grafana_admin_password`, from 1Password's `Home Lab` item `Grafana`.
-  Nothing sets that login in Grafana: a new, empty Grafana starts with the image's own, and the role then stops at its first
-  request.
+  The compose file of the machine that runs Grafana gives Grafana that login at its very first start, so a Grafana that
+  starts on an empty data folder has it. A running Grafana keeps the login it has: after a change of its admin password,
+  the `Home Lab` item needs the new one, then a fill of the vaults (`scripts/vault-populate-from-op.sh`), or the role gets
+  401.
 - `scripts/op-store-field.sh` stores the token in the same item. It needs a 1Password that can write to `Home Lab` on the
   machine that runs Ansible.
 - **A run that makes a token needs somebody at that machine at its end.** 1Password asks for approval when the store command

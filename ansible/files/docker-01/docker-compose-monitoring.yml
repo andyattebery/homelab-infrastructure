@@ -35,6 +35,11 @@ services:
     user: 472:${PGID} # 472:1000  # https://github.com/grafana/grafana/issues/41217
     environment:
      - GF_SERVER_ROOT_URL=https://grafana.$DOMAIN_NAME
+     # Grafana's own admin login, from the vault. Grafana reads it only at its very first start, when it makes its
+     # database ("Set once on first-run"): a Grafana that starts on an empty data folder then has the login that
+     # roles/grafana_service_account logs in with. One that has its database already keeps its login.
+     - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USERNAME}
+     - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
      # Read by the file-provisioned Pushover contact point via $ENV substitution.
      - GRAFANA_PUSHOVER_APP_TOKEN=${GRAFANA_PUSHOVER_APP_TOKEN}
      - GRAFANA_PUSHOVER_USER_KEY=${GRAFANA_PUSHOVER_USER_KEY}
