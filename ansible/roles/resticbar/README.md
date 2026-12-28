@@ -182,6 +182,11 @@ The owner grants it to the app by hand, once, in System Settings, Privacy & Secu
 to grant it from a script. It belongs to the app's identifier and certificate, so it lasts through a new build and a new
 restic. `tccutil reset SystemPolicyAllFiles <identifier>` takes it away.
 
+Three places in System Settings hold rows of the installed app, and all of them stay switched on: `ResticBar` under Full
+Disk Access, `ResticBar` under Notifications, and in the Background App Activity list `ResticBar` and one
+`resticbar-helper` for each backup. A `resticbar-helper` that is switched off there takes its backup's job away from
+launchd, and no clock or click starts it until it is switched on again.
+
 ## The settings and the keys
 
 In the app's folder, `~/Library/Application Support/ResticBar`, readable only by the user:

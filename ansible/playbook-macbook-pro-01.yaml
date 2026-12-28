@@ -130,6 +130,10 @@
       - Library/Photos/Libraries/Syndication.photoslibrary
       - Library/Suggestions
       - Library/Trial
+      # Folders that programs fill and empty while they work: a file that vanishes while restic lists its folder fails the run.
+      # Ansible's own temporary files, from every run on this Mac, and Xcode's build cache. Both come back by themselves.
+      - .ansible/tmp
+      - Library/Developer/Xcode/DerivedData
       # ResticBar's own state files. During a backup it rewrites one of them twice a second, each time through a file beside it
       # that is renamed, and a file that vanishes while restic lists the folder fails the run. The app makes the folder again.
       - Library/Application Support/ResticBar/state
