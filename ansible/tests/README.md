@@ -137,6 +137,11 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_vm_disk_options/tests/inventory \
   roles/pve_vm_disk_options/tests/test.yml
+# the role that installs the Mac's backup app, against stand-ins for Xcode, codesign, launchd and the app's own helper. It
+# starts the real git and nothing else, and case 10 runs the role once more in a command of its own (about 2 minutes in all)
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/resticbar/tests/inventory \
+  roles/resticbar/tests/test.yml
 
 # these nine fixture tests need the `docker` CLI -- the only ones with an external
 # dependency. None needs a daemon: `docker compose config` renders and exits,

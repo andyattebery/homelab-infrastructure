@@ -1,0 +1,54 @@
+---
+# The app's repo, and the commit of it that is built: resticbar_version, a full commit id. It has no default: the playbook names it.
+resticbar_repo: https://github.com/andyattebery/resticbar.git
+
+# resticbar_scheduled has no default either. False writes every set without a schedule: its job is loaded and no clock starts
+# it. True gives each set the schedule it has in resticbar_sets.
+
+# Where the app is installed.
+resticbar_install_dir: /Applications
+# The app's own folders. The app reads these places and no others: the variables are here so that the role's test can write
+# somewhere else.
+resticbar_support_dir: "{{ ansible_facts['user_dir'] }}/Library/Application Support/ResticBar"
+resticbar_launch_agents_dir: "{{ ansible_facts['user_dir'] }}/Library/LaunchAgents"
+resticbar_launchd_domain: "gui/{{ ansible_facts['user_uid'] }}"
+# The role's own folder: its checkout of the app's repo, and the build folder. A backup that reads the home folder should
+# leave it out: a build fills and empties it.
+resticbar_work_dir: "{{ ansible_facts['user_dir'] }}/Library/Caches/resticbar-install"
+# Xcode. Its command line tools alone can't build an app.
+resticbar_developer_dir: /Applications/Xcode.app/Contents/Developer
+# Where the role finds what it starts: Homebrew's xcodegen and git, and macOS's xcodebuild, codesign, security, launchctl,
+# ditto, pgrep, kill and open.
+resticbar_path: /opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+# The certificate in the login keychain that signs the app. If none has this name, the role makes one, lasting this long.
+resticbar_signing_identity: Mac backup signing
+resticbar_signing_certificate_days: 3650
+# The app's identifier, which its code fixes. The helper's is this with ".helper", a job's label this with ".backup.<set>".
+resticbar_bundle_identifier: io.github.andyattebery.resticbar
+# True builds and installs the app again though this commit is installed already.
+resticbar_force_install: false
+
+# What goes into the app's settings file.
+# Homebrew's restic, by its full path: the PATH of a launchd job has no Homebrew.
+resticbar_restic_path: /opt/homebrew/bin/restic
+# The name the backups are stored under. restic finds the last backup, and a cleanup counts them, by this name.
+resticbar_host: "{{ inventory_hostname }}"
+# How long a backup waits while something else has the repository locked.
+resticbar_lock_wait_minutes: 360
+# Lists of what is left out, each a file in the app's folder: a name, and patterns in the home folder.
+resticbar_exclude_files: []
+resticbar_pause_choices_days: [1, 3, 7]
+# Folders below ~/Library whose files count as Apple's own when macOS keeps them closed to every other program: such a file
+# is named in the menu and doesn't fail a backup. Besides the ones the app knows by itself. Empty, the key is left out.
+resticbar_apples_own_folders: []
+resticbar_open_at_login: true
+# Each of the three services is switched on by naming all of its values, and off by leaving all of them empty.
+resticbar_healthchecks_url: ""
+resticbar_healthchecks_api_key: ""
+resticbar_healthchecks_checks: []
+resticbar_grafana_url: ""
+resticbar_grafana_token: ""
+resticbar_grafana_matchers: []
+resticbar_grafana_silence_margin_minutes: 120
+resticbar_pushover_token: ""
+resticbar_pushover_user_key: ""

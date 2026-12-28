@@ -1,0 +1,9 @@
+---
+- name: Check the inputs
+  ansible.builtin.import_tasks: assert.yaml
+
+- name: Check what the build needs
+  ansible.builtin.import_tasks: prerequisites.yaml
+
+- name: Build, install and configure
+  ansible.builtin.import_tasks: deploy.yaml

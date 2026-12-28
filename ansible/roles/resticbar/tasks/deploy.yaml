@@ -1,0 +1,14 @@
+---
+- name: Build the app if it has to be
+  ansible.builtin.import_tasks: build.yaml
+
+- name: Install the app, write its settings and load its jobs
+  block:
+    - name: Install
+      ansible.builtin.import_tasks: install.yaml
+
+    - name: Configure
+      ansible.builtin.import_tasks: configure.yaml
+  always:
+    - name: Put back what a run that stopped left undone
+      ansible.builtin.import_tasks: reload.yaml

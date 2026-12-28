@@ -1,0 +1,4 @@
+# Written by Ansible from the role resticbar. restic's exclude patterns, one a line.
+{% for pattern in (resticbar_exclude_files | selectattr('name', 'equalto', item) | first).patterns %}
+{{ ansible_facts['user_dir'] }}/{{ pattern }}
+{% endfor %}

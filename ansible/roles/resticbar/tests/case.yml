@@ -1,0 +1,20 @@
+---
+- name: "{{ case }}: stop unless every path is in the scratch folder"
+  ansible.builtin.assert:
+    that:
+      - t is match('^/') and t | length > 8
+      - resticbar_install_dir.startswith(t ~ '/')
+      - resticbar_support_dir.startswith(t ~ '/')
+      - resticbar_launch_agents_dir.startswith(t ~ '/')
+      - resticbar_work_dir.startswith(t ~ '/')
+      - resticbar_path == t ~ '/bin'
+      - resticbar_repo.startswith(t ~ '/')
+    quiet: true
+
+- name: "{{ case }}: run the role"
+  ansible.builtin.include_role:
+    name: resticbar
+    tasks_from: "{{ part }}"
+  loop: [assert, deploy]
+  loop_control:
+    loop_var: part

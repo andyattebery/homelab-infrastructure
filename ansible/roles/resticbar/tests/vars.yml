@@ -1,0 +1,30 @@
+---
+resticbar_repo: "{{ t }}/origin"
+resticbar_install_dir: "{{ t }}/Applications"
+resticbar_support_dir: "{{ t }}/support"
+resticbar_launch_agents_dir: "{{ t }}/LaunchAgents"
+resticbar_launchd_domain: gui/test
+resticbar_work_dir: "{{ t }}/work"
+resticbar_developer_dir: "{{ t }}/no-xcode"
+resticbar_path: "{{ t }}/bin"
+resticbar_restic_path: "{{ t }}/bin/restic"
+resticbar_host: example-mac
+resticbar_repository: made-up-address-1
+resticbar_password: made-up-password-2
+resticbar_exclude_files:
+  - name: excludes
+    patterns: ["Library/Caches", "Projects/a b/c*"]
+  - name: excludes-separate
+    patterns: ["Library/Containers"]
+resticbar_sets:
+  - {name: home, title: Home, paths: ["~"], exclude_files: [excludes, excludes-separate], schedule: [{minute: 0}]}
+  - {name: containers, title: Containers, paths: ["~/Library/Containers"], exclude_files: [excludes], schedule: [{hour: 12, minute: 30}]}
+resticbar_healthchecks_url: https://healthchecks.example.com
+resticbar_healthchecks_api_key: made-up-key-3
+resticbar_healthchecks_checks: [nightly-prune, restore-test]
+resticbar_grafana_url: https://grafana.example.com
+resticbar_grafana_token: made-up-token-4
+resticbar_grafana_matchers:
+  - {name: __alert_rule_uid__, value: no-new-backups, isRegex: false, isEqual: true}
+resticbar_pushover_token: made-up-token-5
+resticbar_pushover_user_key: made-up-user-6

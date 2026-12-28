@@ -1,0 +1,47 @@
+---
+- name: Check that this is a Mac
+  ansible.builtin.assert:
+    that: ansible_facts['system'] == 'Darwin'
+    fail_msg: "resticbar runs only on macOS. ansible_connection=local runs on whichever machine runs Ansible."
+
+- name: Look for Xcode
+  ansible.builtin.stat:
+    path: "{{ resticbar_developer_dir }}/usr/bin/xcodebuild"
+  register: resticbar_xcodebuild
+
+- name: Check that Xcode is installed
+  ansible.builtin.assert:
+    that: resticbar_xcodebuild.stat.exists
+    fail_msg: >-
+      No Xcode at {{ resticbar_developer_dir }}. Install Xcode and open it once: its command line tools alone can't build
+      the app.
+
+- name: Install XcodeGen and restic
+  # present, not latest: topgrade upgrades them.
+  community.general.homebrew:
+    name:
+      - xcodegen
+      - restic
+    state: present
+
+- name: Look for the signing certificate
+  ansible.builtin.command:
+    argv: [security, find-certificate, -c, "{{ resticbar_signing_identity }}"]
+  environment:
+    PATH: "{{ resticbar_path }}"
+  register: resticbar_certificate_lookup
+  changed_when: false
+  failed_when: false
+
+- name: Create the signing certificate
+  # Only where none exists. A new certificate means granting Full Disk Access again.
+  when: resticbar_certificate_lookup.rc != 0
+  ansible.builtin.command:
+    argv:
+      - bash
+      - "{{ role_path }}/files/create-signing-certificate.sh"
+      - "{{ resticbar_signing_identity }}"
+      - "{{ resticbar_signing_certificate_days }}"
+  environment:
+    PATH: "{{ resticbar_path }}"
+  changed_when: true

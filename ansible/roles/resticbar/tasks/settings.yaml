@@ -1,0 +1,44 @@
+---
+- name: Create the app's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ resticbar_support_dir }}"
+    - "{{ _resticbar_secrets_dir }}"
+
+- name: Write the repository's address, its password and the services' keys
+  # Each in a file of its own. A file is written only when its content changes: the app counts a Pushover key file that was
+  # written anew as the end of a refusal.
+  ansible.builtin.copy:
+    content: "{{ item.value }}\n"
+    dest: "{{ _resticbar_secrets_dir }}/{{ item.name }}"
+    mode: "0600"
+  loop: "{{ _resticbar_secret_files }}"
+  no_log: true
+
+- name: Remove the key of a service that is switched off
+  ansible.builtin.file:
+    path: "{{ _resticbar_secrets_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ ['healthchecks-key', 'grafana-token', 'pushover-token', 'pushover-user'] | difference(_resticbar_secret_files | map(attribute='name')) }}"
+
+- name: Write the lists of what's left out
+  # By name only, and without a diff: a pattern can be a folder's name that the caller keeps in a vault.
+  ansible.builtin.template:
+    src: excludes.j2
+    dest: "{{ resticbar_support_dir }}/{{ item }}"
+    mode: "0600"
+  loop: "{{ resticbar_exclude_files | map(attribute='name') | list }}"
+  diff: false
+
+- name: Write the settings
+  # Checked to be JSON before it replaces the file. Whether the app accepts it is for the app to say, in configure.yaml.
+  ansible.builtin.template:
+    src: settings.json.j2
+    dest: "{{ resticbar_support_dir }}/settings.json"
+    mode: "0600"
+    validate: "{{ ansible_playbook_python }} -c \"import json, sys; json.load(open(sys.argv[1]))\" %s"
+  # Read by the role's test.
+  register: resticbar_settings_file

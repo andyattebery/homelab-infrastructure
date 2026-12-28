@@ -1,0 +1,111 @@
+---
+- name: Create the role's work folder
+  ansible.builtin.file:
+    path: "{{ resticbar_work_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Read the certificate's fingerprint
+  # What it prints is the certificate's public part. codesign's check below names the certificate by this SHA-1.
+  ansible.builtin.command:
+    argv: [security, find-certificate, -c, "{{ resticbar_signing_identity }}", -Z]
+  environment:
+    PATH: "{{ resticbar_path }}"
+  register: resticbar_certificate
+  changed_when: false
+
+- name: Note the certificate's fingerprint
+  ansible.builtin.set_fact:
+    resticbar_certificate_sha1: "{{ resticbar_certificate.stdout | regex_search('SHA-1 hash: [0-9A-F]{40}') | default('', true) | replace('SHA-1 hash: ', '') }}"
+
+- name: Check that the fingerprint was read
+  ansible.builtin.assert:
+    that: resticbar_certificate_sha1 is match('^[0-9A-F]{40}$')
+    fail_msg: "No SHA-1 in what security printed for the certificate \"{{ resticbar_signing_identity }}\"."
+    quiet: true
+
+- name: Read which version is installed
+  ansible.builtin.slurp:
+    src: "{{ resticbar_support_dir }}/installed-version"
+  register: resticbar_installed_stamp
+  failed_when: false
+
+- name: Look for the installed app
+  ansible.builtin.stat:
+    path: "{{ _resticbar_helper }}"
+  register: resticbar_installed_helper
+
+- name: Decide whether the app has to be built and installed
+  # resticbar_run_complete is for reload.yaml: it becomes true at the end of a run that got through.
+  ansible.builtin.set_fact:
+    resticbar_run_complete: false
+    resticbar_install_needed: >-
+      {{ resticbar_force_install | bool
+         or not resticbar_installed_helper.stat.exists
+         or (resticbar_installed_stamp.content | default('') | b64decode | trim) != _resticbar_wanted_stamp }}
+
+- name: Build the app from the wanted commit
+  when: resticbar_install_needed | bool
+  environment:
+    PATH: "{{ resticbar_path }}"
+  block:
+    - name: Check out the app's repo at the wanted commit
+      # The checkout is the role's own, and XcodeGen writes its project into it. Without the user's own git settings: a rule
+      # there that rewrites addresses, signs or runs hooks has no business in this clone.
+      ansible.builtin.git:
+        repo: "{{ resticbar_repo }}"
+        dest: "{{ resticbar_work_dir }}/src"
+        version: "{{ resticbar_version }}"
+        force: true
+      environment:
+        PATH: "{{ resticbar_path }}"
+        GIT_CONFIG_GLOBAL: /dev/null
+        GIT_CONFIG_NOSYSTEM: "1"
+
+    - name: Empty the build folder
+      # After a build that was signed another way, Xcode signs the helper again but doesn't copy it into the app again.
+      ansible.builtin.file:
+        path: "{{ resticbar_work_dir }}/build"
+        state: absent
+
+    - name: Generate the Xcode project
+      ansible.builtin.command:
+        argv: [xcodegen, generate, --spec, "{{ resticbar_work_dir }}/src/project.yml"]
+      environment:
+        PATH: "{{ resticbar_path }}"
+        DEVELOPER_DIR: "{{ resticbar_developer_dir }}"
+      changed_when: true
+
+    - name: Build and sign the app
+      ansible.builtin.command:
+        argv:
+          - xcodebuild
+          - -quiet
+          - -project
+          - "{{ resticbar_work_dir }}/src/ResticBar.xcodeproj"
+          - -target
+          - ResticBar
+          - -configuration
+          - Release
+          - "CODE_SIGN_IDENTITY={{ resticbar_signing_identity }}"
+          - "SYMROOT={{ resticbar_work_dir }}/build"
+          - "OBJROOT={{ resticbar_work_dir }}/build/obj"
+          - build
+      environment:
+        PATH: "{{ resticbar_path }}"
+        DEVELOPER_DIR: "{{ resticbar_developer_dir }}"
+      changed_when: true
+
+    - name: Check the signature of the built app and of the helper inside it
+      # Before anything on the Mac is replaced. A helper signed another way wouldn't count as the app for Full Disk Access.
+      ansible.builtin.command:
+        argv:
+          - codesign
+          - --verify
+          - --strict
+          - "-R=identifier \"{{ item.identifier }}\" and certificate leaf = H\"{{ resticbar_certificate_sha1 }}\""
+          - "{{ _resticbar_built_app }}{{ item.inside }}"
+      loop: "{{ _resticbar_signed }}"
+      loop_control:
+        label: "{{ item.identifier }}"
+      changed_when: false

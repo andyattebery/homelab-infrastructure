@@ -1,0 +1,622 @@
+---
+# The role resticbar against a scratch folder and stand-ins for every program it starts. Runs on localhost. Outside that
+# folder only Ansible's own temporary files change, in ~/.ansible/tmp unless ANSIBLE_REMOTE_TMP and ANSIBLE_LOCAL_TEMP say
+# otherwise. Not here: prerequisites.yaml, and everything real about Xcode, codesign and launchd.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/resticbar/tests/inventory roles/resticbar/tests/test.yml
+- name: Test resticbar
+  hosts: localhost
+  gather_facts: true
+  # The test's own git commands, without the user's git settings: no signing, no hooks.
+  environment:
+    GIT_CONFIG_GLOBAL: /dev/null
+    GIT_CONFIG_NOSYSTEM: "1"
+
+  vars:
+    t: "{{ _tmp.path }}"
+    label: io.github.andyattebery.resticbar.backup
+    one: "{{ _commits.stdout_lines[0] }}"
+    two: "{{ _commits.stdout_lines[1] }}"
+    settings: "{{ lookup('ansible.builtin.file', t ~ '/support/settings.json') | from_json }}"
+    calls: "{{ lookup('ansible.builtin.file', t ~ '/calls.log').splitlines() }}"
+    installed: "{{ lookup('ansible.builtin.file', t ~ '/Applications/ResticBar.app/Contents/built-from') }}"
+  vars_files:
+    - vars.yml
+
+  tasks:
+    - name: Create a scratch folder
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: resticbar-test
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        - name: Make the folders
+          ansible.builtin.file:
+            path: "{{ t }}/{{ item }}"
+            state: directory
+            mode: "0755"
+          loop: [bin, loaded, LaunchAgents, Applications, origin]
+
+        - name: Write the stand-in for every program the role starts
+          ansible.builtin.copy:
+            dest: "{{ t }}/bin/stand-in"
+            mode: "0755"
+            content: |
+              #!/bin/bash
+              # One stand-in, called under each program's name. Every call is a line in calls.log.
+              PATH=/usr/bin:/bin
+              T="{{ t }}"
+              me=$(basename "$0")
+              echo "$me $*" >> "$T/calls.log"
+              case $me in
+                security)
+                  if [ -e "$T/other-certificate" ]; then echo 'SHA-1 hash: FEDCBA9876543210FEDCBA9876543210FEDCBA98'
+                  else echo 'SHA-1 hash: 0123456789ABCDEF0123456789ABCDEF01234567'; fi ;;
+                xcodegen|restic) ;;
+                xcodebuild)
+                  for a in "$@"; do case $a in SYMROOT=*) out=${a#SYMROOT=} ;; esac; done
+                  : "${out:?no SYMROOT among the arguments}"
+                  mkdir -p "$out/Release/ResticBar.app/Contents/MacOS"
+                  cp "$T/bin/fake-helper" "$out/Release/ResticBar.app/Contents/MacOS/resticbar-helper"
+                  cat "$T/work/src/.git/HEAD" > "$out/Release/ResticBar.app/Contents/built-from"
+                  ;;
+                codesign) if [ -e "$T/bad-signature" ]; then exit 1; fi ;;
+                launchctl)
+                  last=${!#}
+                  case $1 in
+                    print) [ -e "$T/loaded/${last##*/}" ] || exit 113 ;;
+                    bootout) rm -f "$T/loaded/${last##*/}" ;;
+                    bootstrap) touch "$T/loaded/$(basename "$last" .plist)" ;;
+                  esac ;;
+                # A number no process of macOS can have.
+                pgrep) if [ -e "$T/menu-running" ]; then echo 100000; else exit 1; fi ;;
+                kill) rm -f "$T/menu-running" ;;
+                open) touch "$T/menu-running" ;;
+                ditto) if [ -e "$T/bad-copy" ]; then mkdir -p "$2/Contents/MacOS"; cp "$1/Contents/MacOS/resticbar-helper" "$2/Contents/MacOS/"; exit 1; fi
+                  cp -R "$1" "$2" ;;
+              esac
+
+        - name: Write the stand-in for the app's helper
+          ansible.builtin.copy:
+            dest: "{{ t }}/bin/fake-helper"
+            mode: "0755"
+            content: |
+              #!/bin/bash
+              PATH=/usr/bin:/bin
+              T="{{ t }}"
+              L="{{ label }}"
+              echo "helper $*" >> "$T/calls.log"
+              case "$*" in
+                check-settings)
+                  if [ -e "$T/bad-settings" ]; then echo 'the settings has a key this app does not know: "colour"'; exit 41; fi
+                  echo "settings: ok" ;;
+                "jobs write")
+                  if [ -e "$T/cannot-write" ]; then echo "could not write $L.home.plist: the disk is full"; exit 0; fi
+                  for s in home containers; do
+                    f="$T/LaunchAgents/$L.$s.plist"
+                    if [ -e "$T/schedule-anyway" ]; then echo '<key>StartCalendarInterval</key>' > "$f"; echo "written: $L.$s.plist"; continue; fi
+                    if [ -e "$f" ]; then echo "unchanged: $L.$s.plist"; else touch "$f"; echo "written: $L.$s.plist"; fi
+                  done ;;
+                "jobs load")
+                  for s in home containers; do
+                    if [ -e "$T/refuse-load" ]; then echo "launchd refused to load $L.$s"
+                    elif [ -e "$T/loaded/$L.$s" ]; then echo "already loaded: $L.$s"
+                    else touch "$T/loaded/$L.$s"; echo "loaded: $L.$s"; fi
+                  done ;;
+                "jobs status")
+                  for s in home containers; do
+                    if [ -e "$T/not-loaded" ]; then echo "$L.$s: file there, not loaded, macOS: enabled"
+                    else echo "$L.$s: file there, loaded, macOS: enabled"; fi
+                  done ;;
+              esac
+
+        - name: Give the stand-in each program's name
+          ansible.builtin.file:
+            src: "{{ t }}/bin/stand-in"
+            dest: "{{ t }}/bin/{{ item }}"
+            state: link
+          loop: [security, xcodegen, xcodebuild, codesign, launchctl, pgrep, kill, open, ditto, restic]
+
+        - name: Find the real git
+          ansible.builtin.shell: command -v git
+          register: _git
+          changed_when: false
+
+        - name: Link it, the one real program the role may start besides the Python that runs Ansible
+          ansible.builtin.file:
+            src: "{{ _git.stdout }}"
+            dest: "{{ t }}/bin/git"
+            state: link
+
+        - name: Make a repo that stands in for the app's, with two commits
+          ansible.builtin.shell: |
+            set -e
+            cd "{{ t }}/origin"
+            git init --quiet --initial-branch main
+            echo 'name: ResticBar' > project.yml
+            git add project.yml
+            git -c user.name=test -c user.email=test@example.com commit --quiet -m one
+            git rev-parse HEAD
+            echo '# two' >> project.yml
+            git -c user.name=test -c user.email=test@example.com commit --quiet -am two
+            git rev-parse HEAD
+          register: _commits
+          changed_when: true
+
+        # ---------- 1. a first install, without a schedule ----------
+        - name: "1: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: first install
+            resticbar_version: "{{ one }}"
+            resticbar_scheduled: false
+
+        - name: "1: check"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^xcodebuild ') | list | length == 1
+              - calls | select('match', '^launchctl (bootout|bootstrap) ') | list | length == 0
+              - installed == one
+              - lookup('ansible.builtin.file', t ~ '/support/installed-version') == one ~ ' 0123456789ABCDEF0123456789ABCDEF01234567'
+              - settings.sets | map(attribute='name') | list == ['home', 'containers']
+              - settings.sets | map(attribute='schedule') | list == [[], []]
+              - settings.sets[0].excludeFiles == [t ~ '/support/excludes', t ~ '/support/excludes-separate']
+              - settings.sets[0].skipCloudOnlyFiles is true
+              - settings.repository.addressFile == t ~ '/support/secrets/repository'
+              - settings.repository.passwordFile == t ~ '/support/secrets/password'
+              - settings.repository.host == 'example-mac' and settings.repository.lockWaitMinutes == 360
+              - settings.healthchecks.checks == ['nightly-prune', 'restore-test']
+              - settings.grafana.matchers[0].isRegex is false and settings.grafana.matchers[0].isEqual is true
+              - settings.grafana.silenceMarginMinutes == 120
+              - settings.pushover.userKeyFile == t ~ '/support/secrets/pushover-user'
+              - settings.keys() | sort == ['grafana', 'healthchecks', 'openAtLogin', 'pauseChoicesDays', 'pushover', 'repository', 'restic', 'sets', 'version']
+              - lookup('ansible.builtin.file', t ~ '/support/secrets/grafana-token') == 'made-up-token-4'
+              - lookup('ansible.builtin.file', t ~ '/support/excludes').splitlines()[1:] == [ansible_facts['user_dir'] ~ '/Library/Caches', ansible_facts['user_dir'] ~ '/Projects/a b/c*']
+              - calls | select('match', '^helper ') | list == ['helper check-settings', 'helper jobs write', 'helper jobs load', 'helper jobs status']
+              - calls | select('match', '^open -g ') | list | length == 1
+              - calls[-1] is match('^pgrep ')
+              - resticbar_jobs_write is changed
+              - resticbar_jobs_load is changed
+            success_msg: "{{ calls | length }} calls, sets {{ settings.sets | map(attribute='name') | list }}"
+
+        - name: "1: the modes of the folder and the files with keys"
+          ansible.builtin.stat:
+            path: "{{ t }}/support/{{ item }}"
+          loop: [secrets, secrets/repository, secrets/password, secrets/healthchecks-key, secrets/grafana-token, secrets/pushover-token, secrets/pushover-user, settings.json]
+          register: _modes
+          failed_when: not _modes.stat.exists or _modes.stat.mode != ('0700' if item == 'secrets' else '0600')
+
+        # ---------- 2. the same again: nothing is built, replaced or loaded ----------
+        - name: "2: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "2: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: again
+            resticbar_version: "{{ one }}"
+            resticbar_scheduled: false
+
+        - name: "2: check"
+          ansible.builtin.assert:
+            that:
+              - calls | length > 0
+              - calls | select('match', '^(xcodegen|xcodebuild|codesign|ditto|kill|open|launchctl) ') | list | length == 0
+              - resticbar_settings_file is not changed
+              - resticbar_jobs_write is not changed
+              - resticbar_jobs_load is not changed
+            success_msg: "{{ calls }}"
+
+        # ---------- 3. a new commit, with the jobs loaded and the menu bar item running ----------
+        - name: "3: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "3: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: new commit
+            resticbar_version: "{{ two }}"
+            resticbar_scheduled: false
+
+        - name: "3: check the order: checked, unloaded, quit, replaced, loaded, opened"
+          vars:
+            bootouts: "{{ calls | select('match', '^launchctl bootout ') | list }}"
+            built_check: "{{ calls | select('match', '^codesign .*/work/build/') | first }}"
+            copy: "{{ calls | select('match', '^ditto ') | first }}"
+            opened: "{{ calls | select('match', '^open -g ') | first }}"
+          ansible.builtin.assert:
+            that:
+              - bootouts | length == 2
+              - calls.index(built_check) < calls.index(bootouts[0])
+              - calls.index(bootouts[1]) < calls.index('kill 100000')
+              - calls.index('kill 100000') < calls.index(copy)
+              - calls.index(copy) < calls.index('helper jobs load')
+              - calls.index('helper jobs load') < calls.index(opened)
+              - installed == two
+              - resticbar_jobs_load is changed
+            success_msg: "{{ calls | map('regex_replace', ' .*', '') | list }}"
+
+        # ---------- 4. a signature that doesn't check: nothing is unloaded or replaced ----------
+        - name: "4: forget the calls, and break the signature"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/bad-signature"
+          changed_when: true
+
+        - name: "4: run the role, which has to fail"
+          block:
+            - name: "4: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: bad signature
+                resticbar_version: "{{ one }}"
+                resticbar_scheduled: false
+
+            - name: "4: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on after a signature that doesn't check."
+          rescue:
+            - name: "4: check"
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name is search('Check the signature of the built app')
+                  - calls | select('match', '^(launchctl|kill|ditto|helper|open) ') | list | length == 0
+                  - installed == two
+                  - lookup('ansible.builtin.file', t ~ '/support/installed-version').startswith(two)
+                success_msg: "stopped at: {{ ansible_failed_task.name }}"
+
+        - name: "4: mend the signature"
+          ansible.builtin.file:
+            path: "{{ t }}/bad-signature"
+            state: absent
+
+        # ---------- 5. settings the app refuses, with nothing to install: no job file is written ----------
+        - name: "5: forget the calls, and have the app refuse the settings"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/bad-settings"
+          changed_when: true
+
+        - name: "5: run the role, which has to fail"
+          block:
+            - name: "5: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: refused settings
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: false
+
+            - name: "5: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on after settings the app refuses."
+          rescue:
+            - name: "5: check"
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name is search('Check the settings with the app itself')
+                  - calls | select('match', '^helper ') | list == ['helper check-settings']
+                  - calls | select('match', '^(launchctl bootstrap|open) ') | list | length == 0
+                success_msg: "stopped at: {{ ansible_failed_task.name }}"
+
+        # ---------- 6. the same during an install: the jobs are loaded again and the app is opened again ----------
+        - name: "6: forget the calls"
+          ansible.builtin.file:
+            path: "{{ t }}/calls.log"
+            state: absent
+
+        - name: "6: run the role, which has to fail"
+          block:
+            - name: "6: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: refused settings during an install
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: false
+                resticbar_force_install: true
+
+            - name: "6: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on after settings the app refuses."
+          rescue:
+            - name: "6: look for what is loaded and running"
+              ansible.builtin.find:
+                paths: ["{{ t }}/loaded", "{{ t }}"]
+                patterns: ["{{ label }}.*", "menu-running"]
+              register: _after
+
+            - name: "6: check"
+              vars:
+                copy: "{{ calls | select('match', '^ditto ') | first }}"
+                bootstraps: "{{ calls | select('match', '^launchctl bootstrap ') | list }}"
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name is search('Check the settings with the app itself')
+                  - calls | select('match', '^launchctl bootout ') | list | length == 2
+                  - bootstraps | length == 2
+                  - calls.index(copy) < calls.index(bootstraps[0])
+                  - calls | select('match', '^open -g ') | list | length == 1
+                  - calls.index(bootstraps[1]) < calls.index(calls | select('match', '^open -g ') | first)
+                  - calls[-1] is match('^launchctl print ')
+                  - _after.files | length == 3
+                success_msg: "loaded again: {{ bootstraps | length }}, opened again"
+
+        - name: "6: have the app accept the settings again"
+          ansible.builtin.file:
+            path: "{{ t }}/bad-settings"
+            state: absent
+
+        # ---------- 7. a job that launchd refuses to load ----------
+        - name: "7: unload the jobs, and have launchd refuse them"
+          ansible.builtin.shell: rm -f "{{ t }}"/loaded/* && touch "{{ t }}/refuse-load"
+          changed_when: true
+
+        - name: "7: run the role, which has to fail"
+          block:
+            - name: "7: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: refused load
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: false
+
+            - name: "7: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on after launchd refused a job."
+          rescue:
+            - name: "7: check"
+              ansible.builtin.assert:
+                that: ansible_failed_task.name is search('Have the app load its jobs')
+                success_msg: "stopped at: {{ ansible_failed_task.name }}"
+
+        - name: "7: have launchd take them again"
+          ansible.builtin.file:
+            path: "{{ t }}/refuse-load"
+            state: absent
+
+        # ---------- 8. scheduled, and without Grafana ----------
+        - name: "8: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: scheduled
+            resticbar_version: "{{ two }}"
+            resticbar_scheduled: true
+            resticbar_grafana_url: ""
+            resticbar_grafana_token: ""
+            resticbar_grafana_matchers: []
+            resticbar_apples_own_folders: ["~/Library/Metadata/CoreSpotlight"]
+
+        - name: "8: look for the Grafana token's file"
+          ansible.builtin.stat:
+            path: "{{ t }}/support/secrets/grafana-token"
+          register: _token
+
+        - name: "8: check"
+          ansible.builtin.assert:
+            that:
+              - "settings.sets | map(attribute='schedule') | list == [[{'minute': 0}], [{'hour': 12, 'minute': 30}]]"
+              - "'grafana' not in settings"
+              - "'pushover' in settings and 'healthchecks' in settings"
+              - settings.applesOwnFolders == ['~/Library/Metadata/CoreSpotlight']
+              - not _token.stat.exists
+            success_msg: "schedules: {{ settings.sets | map(attribute='schedule') | list | to_json }}"
+
+        # ---------- 9. the lists of what's left out are resticprofile's, line for line ----------
+        # While both roles exist. It goes with restic_client_macos when that role is removed.
+        - name: "9: render resticprofile's list from the same patterns"
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/roles/restic_client_macos/templates/excludes.j2"
+            dest: "{{ t }}/resticprofile-excludes"
+            mode: "0600"
+          vars:
+            restic_client_macos_excludes: "{{ resticbar_exclude_files[0].patterns }}"
+
+        - name: "9: check"
+          ansible.builtin.assert:
+            that:
+              - lookup('ansible.builtin.file', t ~ '/resticprofile-excludes').splitlines()[1:] | length == 2
+              - lookup('ansible.builtin.file', t ~ '/resticprofile-excludes').splitlines()[1:] == lookup('ansible.builtin.file', t ~ '/support/excludes').splitlines()[1:]
+            success_msg: "the same lines after the first"
+
+        # ---------- 10. no key in a run's output, however verbose ----------
+        # With another host name, so that the settings change and their diff is in the output: the control.
+        - name: "10: run the role in a command of its own, as verbose as it gets"
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+              - -vvv
+              - --diff
+              - -i
+              - "{{ playbook_dir }}/inventory"
+              - -e
+              - "t={{ t }}"
+              - -e
+              - "resticbar_version={{ two }}"
+              - -e
+              - '{"resticbar_scheduled": false, "resticbar_host": "made-up-host-0"}'
+              - "{{ playbook_dir }}/secrets-play.yml"
+          environment:
+            ANSIBLE_INJECT_INVOCATION: "true"
+            ANSIBLE_VAULT_PASSWORD_FILE: "{{ playbook_dir }}/../../../tests/apt-sources/no-vault.sh"
+          register: _verbose
+          changed_when: false
+
+        - name: "10: check"
+          ansible.builtin.assert:
+            that:
+              - _verbose.stdout is search('Write the repository.s address, its password and the services. keys')
+              - _verbose.stdout is search('made-up-host-0')
+              - _verbose.stdout is not search('made-up-(address|password|key|token|user)-[1-6]')
+            success_msg: "{{ _verbose.stdout | length }} characters of output, and no key in them"
+
+        # ---------- 11. a copy that stops half-way: the next run doesn't take the half for an installed app ----------
+        - name: "11: forget the calls, and have the copy stop after the helper"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/bad-copy"
+          changed_when: true
+
+        - name: "11: run the role, which has to fail"
+          block:
+            - name: "11: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: a copy that stops
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: true
+                resticbar_force_install: true
+
+            - name: "11: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on after a copy that stopped."
+          rescue:
+            - name: "11: look for the note of the installed version"
+              ansible.builtin.stat:
+                path: "{{ t }}/support/installed-version"
+              register: _stamp
+
+            - name: "11: check"
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name is search('Copy the built app into place')
+                  - not _stamp.stat.exists
+                  - calls | select('match', '^launchctl bootstrap ') | list | length == 2
+                success_msg: "stopped at: {{ ansible_failed_task.name }}, and no note of a version is left"
+
+        - name: "11: mend the copy, and forget the calls"
+          ansible.builtin.shell: rm -f "{{ t }}/bad-copy" "{{ t }}/calls.log"
+          changed_when: true
+
+        - name: "11: run the role again, without being told to install"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: after a copy that stopped
+            resticbar_version: "{{ two }}"
+            resticbar_scheduled: true
+
+        - name: "11: check that it built and installed again"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^xcodebuild ') | list | length == 1
+              - calls | select('match', '^ditto ') | list | length == 1
+              - installed == two
+            success_msg: "installed again after the copy that stopped"
+
+        # ---------- 12. another certificate: the app is built and installed again ----------
+        - name: "12: forget the calls, and change the certificate"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/other-certificate"
+          changed_when: true
+
+        - name: "12: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: another certificate
+            resticbar_version: "{{ two }}"
+            resticbar_scheduled: true
+
+        - name: "12: check"
+          ansible.builtin.assert:
+            that:
+              - calls | select('match', '^xcodebuild ') | list | length == 1
+              - lookup('ansible.builtin.file', t ~ '/support/installed-version') == two ~ ' FEDCBA9876543210FEDCBA9876543210FEDCBA98'
+            success_msg: "built again for the other certificate"
+
+        # ---------- 13. a job file with a start time, where no clock may start a set ----------
+        - name: "13: forget the calls, and have the helper write a start time whatever the settings say"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/schedule-anyway"
+          changed_when: true
+
+        - name: "13: run the role, which has to fail"
+          block:
+            - name: "13: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: a start time that shouldn't be
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: false
+
+            - name: "13: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on with a start time in a job file."
+          rescue:
+            - name: "13: look for job files and loaded jobs"
+              ansible.builtin.find:
+                paths: ["{{ t }}/LaunchAgents", "{{ t }}/loaded"]
+                patterns: "{{ label }}.*"
+              register: _left
+
+            - name: "13: check"
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_task.name is search('Stop if a job file had a start time')
+                  - _left.files | length == 0
+                  - calls | select('match', '^launchctl bootout ') | list | length == 2
+                  - "'helper jobs load' not in calls"
+                success_msg: "stopped at: {{ ansible_failed_task.name }}, with no job file and no loaded job left"
+
+        - name: "13: have the helper keep to the settings again"
+          ansible.builtin.file:
+            path: "{{ t }}/schedule-anyway"
+            state: absent
+
+        # ---------- 14. a job file that can't be written ----------
+        - name: "14: have the helper fail to write"
+          ansible.builtin.file:
+            path: "{{ t }}/cannot-write"
+            state: touch
+            mode: "0644"
+
+        - name: "14: run the role, which has to fail"
+          block:
+            - name: "14: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: a job file that can't be written
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: false
+
+            - name: "14: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on though a job file couldn't be written."
+          rescue:
+            - name: "14: check"
+              ansible.builtin.assert:
+                that: ansible_failed_task.name is search('Have the app write its launchd job files')
+                success_msg: "stopped at: {{ ansible_failed_task.name }}"
+
+        - name: "14: have the helper write again"
+          ansible.builtin.file:
+            path: "{{ t }}/cannot-write"
+            state: absent
+
+        # ---------- 15. a job that says it isn't loaded after the load ----------
+        - name: "15: have the helper say that nothing is loaded"
+          ansible.builtin.file:
+            path: "{{ t }}/not-loaded"
+            state: touch
+            mode: "0644"
+
+        - name: "15: run the role, which has to fail"
+          block:
+            - name: "15: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: a job that isn't loaded
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: false
+
+            - name: "15: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on though a job wasn't loaded."
+          rescue:
+            - name: "15: check"
+              ansible.builtin.assert:
+                that: ansible_failed_task.name is search('Check that every set.s job is loaded')
+                success_msg: "stopped at: {{ ansible_failed_task.name }}"
+
+      always:
+        - name: Remove the scratch folder
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

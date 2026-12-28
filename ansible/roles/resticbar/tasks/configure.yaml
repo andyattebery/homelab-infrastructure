@@ -1,0 +1,114 @@
+---
+- name: Write the keys, the lists and the settings
+  ansible.builtin.import_tasks: settings.yaml
+
+- name: Check the settings with the app itself
+  # It lists every mistake, one a line. One mistake stops every backup, so the role stops here too.
+  ansible.builtin.command:
+    argv: ["{{ _resticbar_helper }}", check-settings]
+  changed_when: false
+
+- name: Have the app write its launchd job files
+  ansible.builtin.command:
+    argv: ["{{ _resticbar_helper }}", jobs, write]
+  register: resticbar_jobs_write
+  changed_when: "resticbar_jobs_write.stdout is search('(?m)^(written|removed): ')"
+  failed_when: "resticbar_jobs_write.rc != 0 or resticbar_jobs_write.stdout is search('(?m)^could not write ')"
+
+- name: Look for a start time in the job files, where no clock may start a set
+  # The app at this commit writes none for a set without a schedule. This is the check that it didn't: a job file with a
+  # start time would be loaded at the next login, whatever the role does.
+  when: not resticbar_scheduled
+  ansible.builtin.find:
+    paths: "{{ resticbar_launch_agents_dir }}"
+    patterns: "{{ _resticbar_job_label_prefix }}*.plist"
+    contains: "StartCalendarInterval|StartInterval|RunAtLoad|KeepAlive"
+    read_whole_file: true
+  register: resticbar_timed_jobs
+
+- name: Unload a job that has a start time though no clock may start its set
+  when: not resticbar_scheduled
+  ansible.builtin.command:
+    argv: [launchctl, bootout, "{{ resticbar_launchd_domain }}/{{ (item.path | basename | splitext)[0] }}"]
+  environment:
+    PATH: "{{ resticbar_path }}"
+  loop: "{{ resticbar_timed_jobs.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  changed_when: true
+  failed_when: false
+
+- name: Remove its job file
+  when: not resticbar_scheduled
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ resticbar_timed_jobs.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Stop if a job file had a start time
+  when: not resticbar_scheduled
+  ansible.builtin.assert:
+    that: resticbar_timed_jobs.files | default([]) | length == 0
+    fail_msg: >-
+      resticbar_scheduled is false, and the app at this commit still wrote a start time into
+      {{ resticbar_timed_jobs.files | default([]) | map(attribute='path') | map('basename') | join(', ') }}. Those files are
+      removed and their jobs unloaded, so that no login and no clock starts a backup. This commit of the app can't keep a
+      set without a schedule: pin one that can.
+    quiet: true
+
+- name: Have the app load its jobs
+  # A job whose file changed is loaded anew, which stops a backup in progress.
+  ansible.builtin.command:
+    argv: ["{{ _resticbar_helper }}", jobs, load]
+  register: resticbar_jobs_load
+  changed_when: "resticbar_jobs_load.stdout is search('(?m)^loaded: ')"
+  failed_when: "resticbar_jobs_load.rc != 0 or resticbar_jobs_load.stdout is search('(?m)^(launchd refused to load|no job file for) ')"
+
+- name: Check that every set's job is loaded
+  ansible.builtin.command:
+    argv: ["{{ _resticbar_helper }}", jobs, status]
+  register: resticbar_jobs_status
+  changed_when: false
+  failed_when: >-
+    resticbar_jobs_status.rc != 0
+    or resticbar_jobs_status.stdout_lines | length != resticbar_sets | length
+    or resticbar_jobs_status.stdout_lines | reject('search', ', loaded, ') | list | length > 0
+
+- name: Look for a running menu bar item
+  ansible.builtin.command:
+    argv: [pgrep, -f, "{{ _resticbar_menu_pattern }}"]
+  environment:
+    PATH: "{{ resticbar_path }}"
+  register: resticbar_menu_after
+  changed_when: false
+  failed_when: resticbar_menu_after.rc not in [0, 1]
+
+- name: Open the menu bar item
+  when: resticbar_menu_after.rc == 1
+  ansible.builtin.command:
+    argv: [open, -g, "{{ _resticbar_app }}"]
+  environment:
+    PATH: "{{ resticbar_path }}"
+  changed_when: true
+
+- name: Wait until the menu bar item runs
+  when: resticbar_menu_after.rc == 1
+  ansible.builtin.command:
+    argv: [pgrep, -f, "{{ _resticbar_menu_pattern }}"]
+  environment:
+    PATH: "{{ resticbar_path }}"
+  register: resticbar_menu_opened
+  vars:
+    _ok: >-
+      {{ resticbar_menu_opened.rc | default(1) == 0 }}
+  until: _ok | bool
+  failed_when: not (_ok | bool)
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Note that the run got through
+  ansible.builtin.set_fact:
+    resticbar_run_complete: true

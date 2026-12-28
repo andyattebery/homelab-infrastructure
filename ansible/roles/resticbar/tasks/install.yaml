@@ -1,0 +1,121 @@
+---
+- name: Replace the installed app with the built one
+  when: resticbar_install_needed | bool
+  environment:
+    PATH: "{{ resticbar_path }}"
+  block:
+    - name: List the app's job files
+      ansible.builtin.find:
+        paths: "{{ resticbar_launch_agents_dir }}"
+        patterns: "{{ _resticbar_job_label_prefix }}*.plist"
+      register: resticbar_job_files
+
+    - name: Look which of the app's jobs are loaded
+      # launchctl exits with 113 for a job it doesn't know. Apple says not to rely on anything it prints, so only that counts.
+      ansible.builtin.command:
+        argv: [launchctl, print, "{{ resticbar_launchd_domain }}/{{ (item.path | basename | splitext)[0] }}"]
+      loop: "{{ resticbar_job_files.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: resticbar_jobs_loaded
+      changed_when: false
+      failed_when: resticbar_jobs_loaded.rc not in [0, 113]
+
+    - name: Unload the app's jobs
+      # Replaced under loaded jobs, launchd refuses each job's first start and says nothing. This stops a backup in progress,
+      # which is no loss: the next one uses what was already stored. Whether it worked is the next task's to say.
+      ansible.builtin.command:
+        argv: [launchctl, bootout, "{{ resticbar_launchd_domain }}/{{ (item.item.path | basename | splitext)[0] }}"]
+      loop: "{{ resticbar_jobs_loaded.results | selectattr('rc', 'equalto', 0) }}"
+      loop_control:
+        label: "{{ item.item.path | basename }}"
+      changed_when: true
+      failed_when: false
+
+    - name: Wait until launchd has let go of them
+      # Up to 90 seconds: a job has 60 to stop restic cleanly.
+      ansible.builtin.command:
+        argv: [launchctl, print, "{{ resticbar_launchd_domain }}/{{ (item.item.path | basename | splitext)[0] }}"]
+      loop: "{{ resticbar_jobs_loaded.results | selectattr('rc', 'equalto', 0) }}"
+      loop_control:
+        label: "{{ item.item.path | basename }}"
+      register: resticbar_job_gone
+      vars:
+        _ok: >-
+          {{ resticbar_job_gone.rc | default(0) == 113 }}
+      until: _ok | bool
+      failed_when: not (_ok | bool)
+      retries: 90
+      delay: 1
+      changed_when: false
+
+    - name: Look for a running menu bar item before the install
+      # By the installed app's own path.
+      ansible.builtin.command:
+        argv: [pgrep, -f, "{{ _resticbar_menu_pattern }}"]
+      register: resticbar_menu_before
+      changed_when: false
+      failed_when: resticbar_menu_before.rc not in [0, 1]
+
+    - name: Quit the menu bar item
+      # It may have quit by itself meanwhile. Whether it is gone is the next task's to say.
+      ansible.builtin.command:
+        argv: [kill, "{{ item }}"]
+      loop: "{{ resticbar_menu_before.stdout_lines }}"
+      changed_when: true
+      failed_when: false
+
+    - name: Wait until it has quit
+      ansible.builtin.command:
+        argv: [pgrep, -f, "{{ _resticbar_menu_pattern }}"]
+      register: resticbar_menu_gone
+      vars:
+        _ok: >-
+          {{ resticbar_menu_gone.rc | default(0) == 1 }}
+      until: _ok | bool
+      failed_when: not (_ok | bool)
+      retries: 20
+      delay: 1
+      changed_when: false
+
+    - name: Forget which version is installed
+      # First, so that a copy that stops half-way isn't taken for an installed app by the next run.
+      ansible.builtin.file:
+        path: "{{ resticbar_support_dir }}/installed-version"
+        state: absent
+
+    - name: Remove the installed app
+      ansible.builtin.file:
+        path: "{{ _resticbar_app }}"
+        state: absent
+
+    - name: Copy the built app into place
+      ansible.builtin.command:
+        argv: [ditto, "{{ _resticbar_built_app }}", "{{ _resticbar_app }}"]
+      changed_when: true
+
+    - name: Check the signatures of the installed app
+      ansible.builtin.command:
+        argv:
+          - codesign
+          - --verify
+          - --strict
+          - "-R=identifier \"{{ item.identifier }}\" and certificate leaf = H\"{{ resticbar_certificate_sha1 }}\""
+          - "{{ _resticbar_app }}{{ item.inside }}"
+      loop: "{{ _resticbar_signed }}"
+      loop_control:
+        label: "{{ item.identifier }}"
+      changed_when: false
+
+    - name: Create the app's folder
+      # settings.yaml makes it too. Here for the note below, which is written before the settings are.
+      ansible.builtin.file:
+        path: "{{ resticbar_support_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Note which version is installed
+      ansible.builtin.copy:
+        content: "{{ _resticbar_wanted_stamp }}\n"
+        dest: "{{ resticbar_support_dir }}/installed-version"
+        mode: "0644"

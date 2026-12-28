@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "restic": {{ resticbar_restic_path | to_json }},
+  "repository": {
+    "addressFile": {{ (_resticbar_secrets_dir ~ '/repository') | to_json }},
+    "passwordFile": {{ (_resticbar_secrets_dir ~ '/password') | to_json }},
+    "host": {{ resticbar_host | to_json }},
+    "lockWaitMinutes": {{ resticbar_lock_wait_minutes | int }}
+  },
+  "sets": [
+{% for backup_set in resticbar_sets %}
+    {
+      "name": {{ backup_set.name | to_json }},
+      "title": {{ backup_set.title | to_json }},
+      "paths": {{ backup_set.paths | to_json }},
+      "excludeFiles": {{ backup_set.exclude_files | default([]) | map('regex_replace', '^', resticbar_support_dir ~ '/') | list | to_json }},
+      "skipCloudOnlyFiles": {{ backup_set.skip_cloud_only_files | default(true) | bool | to_json }},
+      "schedule": {{ (backup_set.schedule if resticbar_scheduled else []) | to_json }}
+    }{{ '' if loop.last else ',' }}
+{% endfor %}
+  ],
+  "pauseChoicesDays": {{ resticbar_pause_choices_days | to_json }},
+  "openAtLogin": {{ resticbar_open_at_login | bool | to_json }}{% if resticbar_apples_own_folders | length > 0 %},
+  "applesOwnFolders": {{ resticbar_apples_own_folders | to_json }}{% endif %}{% if resticbar_healthchecks_url | length > 0 %},
+  "healthchecks": {
+    "url": {{ resticbar_healthchecks_url | to_json }},
+    "apiKeyFile": {{ (_resticbar_secrets_dir ~ '/healthchecks-key') | to_json }},
+    "checks": {{ resticbar_healthchecks_checks | to_json }}
+  }{% endif %}{% if resticbar_grafana_url | length > 0 %},
+  "grafana": {
+    "url": {{ resticbar_grafana_url | to_json }},
+    "tokenFile": {{ (_resticbar_secrets_dir ~ '/grafana-token') | to_json }},
+    "matchers": {{ resticbar_grafana_matchers | to_json }},
+    "silenceMarginMinutes": {{ resticbar_grafana_silence_margin_minutes | int }}
+  }{% endif %}{% if resticbar_pushover_token | length > 0 %},
+  "pushover": {
+    "tokenFile": {{ (_resticbar_secrets_dir ~ '/pushover-token') | to_json }},
+    "userKeyFile": {{ (_resticbar_secrets_dir ~ '/pushover-user') | to_json }}
+  }{% endif %}
+
+}
