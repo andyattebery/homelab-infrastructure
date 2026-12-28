@@ -21,7 +21,7 @@ Researched 2026-12-19 to 2026-12-21, for restic 0.20.0 (2026-11-19) and resticpr
 - **Scheduling:** resticprofile writes `StartCalendarInterval`, so launchd makes up a run missed during sleep. It makes a new job at every call, which stops a run in progress ([handler_darwin.go](https://github.com/creativeprojects/resticprofile/blob/v0.35.0/schedule/handler_darwin.go#L84-L112)).
 - **It copies the `RESTIC_` variables of a profile into the launchd job** ([schedule.go](https://github.com/creativeprojects/resticprofile/blob/v0.35.0/config/schedule.go#L344-L366)), where `launchctl print` shows them. A password for the server belongs in a repository file instead.
 - **Its flag filter:** it drops flags that it doesn't know for this restic version and system, without an error. `exclude-cloud-files` is known on the Mac from restic 0.19.0.
-- **Backrest,** an alternative with a web interface, skips backups missed during sleep [I: from its code] and once hung for 6 days ([#957](https://github.com/garethgeorge/backrest/issues/957)).
+- **Backrest,** an alternative with a web interface and, since May 2026, a menu bar item. It keeps the schedule inside its own process, not with launchd. Its bug about a schedule that hangs after sleep is open since 2024 ([#172](https://github.com/garethgeorge/backrest/issues/172)), and it once hung for 6 days ([#957](https://github.com/garethgeorge/backrest/issues/957)). With its clock set to "Last Run Time", version 1.15.1 no longer skips a backup missed during sleep, as an earlier version of this note said (its source and docs, read on 2026-12-25, not run).
 
 ## Over the network
 
