@@ -2,22 +2,26 @@
 _resticbar_app: "{{ resticbar_install_dir }}/ResticBar.app"
 _resticbar_helper: "{{ _resticbar_app }}/Contents/MacOS/resticbar-helper"
 _resticbar_built_app: "{{ resticbar_work_dir }}/build/Release/ResticBar.app"
-_resticbar_secrets_dir: "{{ resticbar_support_dir }}/secrets"
+# Where the old app is while a run installs a new one. It is moved back if the new one can't read its settings or its keys.
+_resticbar_replaced_dir: "{{ resticbar_work_dir }}/replaced"
 # What pgrep is given to find the menu bar item: the installed app's own program, with or without arguments. The dots are
 # taken literally. No program is ever looked for, or ended, by its name alone.
 _resticbar_menu_pattern: "^{{ (_resticbar_app ~ '/Contents/MacOS/ResticBar') | replace('.', '[.]') }}( |$)"
 _resticbar_job_label_prefix: "{{ resticbar_bundle_identifier }}.backup."
 # What is installed: the commit, and the certificate that signed it.
 _resticbar_wanted_stamp: "{{ resticbar_version }} {{ resticbar_certificate_sha1 }}"
-# Each key in a file of its own. A service that is switched off has no file.
-_resticbar_secret_files: >-
-  {{ [{'name': 'repository', 'value': resticbar_repository},
-      {'name': 'password', 'value': resticbar_password},
-      {'name': 'healthchecks-key', 'value': resticbar_healthchecks_api_key},
-      {'name': 'grafana-token', 'value': resticbar_grafana_token},
-      {'name': 'pushover-token', 'value': resticbar_pushover_token},
-      {'name': 'pushover-user', 'value': resticbar_pushover_user_key}]
-     | selectattr('value') | list }}
+# The settings, as the app takes them on its input.
+_resticbar_settings_json: "{{ lookup('ansible.builtin.template', 'settings.json.j2') }}"
+# What goes into the keychain, each under the name the app knows it by. The app removes an item that isn't named here, so a
+# service that is switched off has none.
+_resticbar_secrets: >-
+  {{ [{'key': 'repository', 'value': resticbar_repository},
+      {'key': 'password', 'value': resticbar_password},
+      {'key': 'healthchecks-key', 'value': resticbar_healthchecks_api_key},
+      {'key': 'grafana-token', 'value': resticbar_grafana_token},
+      {'key': 'pushover-token', 'value': resticbar_pushover_token},
+      {'key': 'pushover-user', 'value': resticbar_pushover_user_key}]
+     | selectattr('value') | items2dict }}
 # The app and the helper inside it, each with the identifier its signature has to carry.
 _resticbar_signed:
   - {identifier: "{{ resticbar_bundle_identifier }}", inside: ""}

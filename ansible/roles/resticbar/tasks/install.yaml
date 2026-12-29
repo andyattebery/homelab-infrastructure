@@ -4,6 +4,40 @@
   environment:
     PATH: "{{ resticbar_path }}"
   block:
+    - name: Check the new settings with the built app
+      # While the old app is still in its place and its jobs are loaded. It saves nothing. It also says if the keychain is locked:
+      # then the keys couldn't be saved, and the new app couldn't make a backup.
+      ansible.builtin.command:
+        argv: ["{{ _resticbar_built_app }}/Contents/MacOS/resticbar-helper", settings, check]
+        stdin: "{{ _resticbar_settings_json }}"
+      timeout: 60
+      changed_when: false
+
+    - name: Look for the app in its place, and for one that a killed run left aside
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: ["{{ _resticbar_app }}", "{{ _resticbar_replaced_dir }}/ResticBar.app"]
+      register: resticbar_apps_before
+
+    - name: Move the one that was left aside back, where no other is in its place
+      # A run that was killed between its two moves. If this run stops too, that app is what it goes back to.
+      when: not resticbar_apps_before.results[0].stat.exists and resticbar_apps_before.results[1].stat.exists
+      ansible.builtin.command:
+        argv: [mv, "{{ _resticbar_replaced_dir }}/ResticBar.app", "{{ _resticbar_app }}"]
+      changed_when: true
+
+    - name: Remove whatever else an earlier run left aside
+      ansible.builtin.file:
+        path: "{{ _resticbar_replaced_dir }}/{{ item }}"
+        state: absent
+      loop: [ResticBar.app, not-used]
+
+    - name: Create the folder for the old app
+      ansible.builtin.file:
+        path: "{{ _resticbar_replaced_dir }}"
+        state: directory
+        mode: "0755"
+
     - name: List the app's job files
       ansible.builtin.find:
         paths: "{{ resticbar_launch_agents_dir }}"
@@ -79,19 +113,31 @@
       changed_when: false
 
     - name: Forget which version is installed
-      # First, so that a copy that stops half-way isn't taken for an installed app by the next run.
+      # First, so that a run that stops from here on isn't taken for a finished install by the next one.
       ansible.builtin.file:
         path: "{{ resticbar_support_dir }}/installed-version"
         state: absent
 
-    - name: Remove the installed app
-      ansible.builtin.file:
+    - name: Look for an app to put aside
+      ansible.builtin.stat:
         path: "{{ _resticbar_app }}"
-        state: absent
+      register: resticbar_old_app
 
-    - name: Copy the built app into place
+    - name: Put the old app aside
+      # Not deleted: the new app has to read its settings and its keys first. In one move, as the next: a copy that stopped
+      # half-way would leave no app, and nothing on the Mac would say so.
+      when: resticbar_old_app.stat.exists
       ansible.builtin.command:
-        argv: [ditto, "{{ _resticbar_built_app }}", "{{ _resticbar_app }}"]
+        argv: [mv, "{{ _resticbar_app }}", "{{ _resticbar_replaced_dir }}/ResticBar.app"]
+      changed_when: true
+
+    - name: Note that it is there
+      ansible.builtin.set_fact:
+        resticbar_old_app_aside: "{{ resticbar_old_app.stat.exists }}"
+
+    - name: Put the built app in its place
+      ansible.builtin.command:
+        argv: [mv, "{{ _resticbar_built_app }}", "{{ _resticbar_app }}"]
       changed_when: true
 
     - name: Check the signatures of the installed app
@@ -106,16 +152,3 @@
       loop_control:
         label: "{{ item.identifier }}"
       changed_when: false
-
-    - name: Create the app's folder
-      # settings.yaml makes it too. Here for the note below, which is written before the settings are.
-      ansible.builtin.file:
-        path: "{{ resticbar_support_dir }}"
-        state: directory
-        mode: "0700"
-
-    - name: Note which version is installed
-      ansible.builtin.copy:
-        content: "{{ _resticbar_wanted_stamp }}\n"
-        dest: "{{ resticbar_support_dir }}/installed-version"
-        mode: "0644"

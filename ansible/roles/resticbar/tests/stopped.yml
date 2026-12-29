@@ -1,0 +1,46 @@
+---
+# One run that has to stop, for test.yml: it makes the files named in `flags`, runs the role with `version`, and looks at what
+# the run left. `stays` is the commit of the app that has to be in its place afterwards, `noted` whether the note of the
+# installed version is there, `says` what the failed task has to say, and `untouched` that nothing was unloaded or moved.
+- name: "{{ part_of_the_test }}: forget the calls, and set {{ flags | join(' and ') }}"
+  ansible.builtin.shell: rm -f "{{ t }}/calls.log" && cd "{{ t }}" && touch {{ flags | join(' ') }}
+  changed_when: true
+
+- name: "{{ part_of_the_test }}: run the role, which has to fail"
+  block:
+    - name: "{{ part_of_the_test }}: run the role"
+      ansible.builtin.include_tasks: case.yml
+      vars:
+        case: "{{ flags | join(' and ') }}"
+        resticbar_version: "{{ version }}"
+        resticbar_scheduled: true
+
+    - name: "{{ part_of_the_test }}: it didn't fail"
+      ansible.builtin.fail:
+        msg: "The role went on with {{ flags | join(' and ') }}."
+  rescue:
+    - name: "{{ part_of_the_test }}: look for the note of the installed version"
+      ansible.builtin.stat:
+        path: "{{ t }}/support/installed-version"
+      register: _noted
+
+    - name: "{{ part_of_the_test }}: check"
+      ansible.builtin.assert:
+        that:
+          - stops_at in ansible_failed_task.name
+          - says in (ansible_failed_result.msg | string ~ ansible_failed_result.stdout | default('') ~ ansible_failed_result.results | default('') | string)
+          - installed == stays
+          - _noted.stat.exists == noted
+          # Either nothing was taken away, or it was all given back.
+          - calls | select('match', '^(launchctl bootout|kill|mv|open) ') | list | length == 0 or not (untouched | default(false))
+          - lookup('ansible.builtin.fileglob', t ~ '/loaded/*', wantlist=true) | length == 2
+          - lookup('ansible.builtin.fileglob', t ~ '/menu-running', wantlist=true) | length == 1
+          # An app was never put inside another one.
+          - lookup('ansible.builtin.fileglob', t ~ '/Applications/ResticBar.app/ResticBar.app/Contents/*', wantlist=true) | length == 0
+          # No copy of the new app is left where it was built.
+          - lookup('ansible.builtin.fileglob', t ~ '/work/build/Release/ResticBar.app/Contents/*', wantlist=true) | length == 0
+        success_msg: "stopped at: {{ ansible_failed_task.name }}, with {{ 'the new' if stays == version else 'the old' }} app in its place"
+
+- name: "{{ part_of_the_test }}: take {{ flags | join(' and ') }} away again"
+  ansible.builtin.shell: cd "{{ t }}" && rm -f {{ flags | join(' ') }}
+  changed_when: true

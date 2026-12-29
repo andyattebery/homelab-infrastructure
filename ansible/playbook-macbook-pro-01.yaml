@@ -200,7 +200,7 @@
       ansible.builtin.import_role:
         name: resticbar
       vars:
-        resticbar_version: 4d50184c63592b0a5f1be0c96fb52c1555f0bb8d
+        resticbar_version: 3354f2fa0550411a2cba2778a2ab13af0a12489c
         resticbar_scheduled: "{{ mac_backup_scheduler == 'resticbar' }}"
         resticbar_repository: "{{ mac_backup_repository }}"
         resticbar_password: "{{ restic_client_macos_password }}"

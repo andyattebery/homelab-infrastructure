@@ -1,9 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "restic": {{ resticbar_restic_path | to_json }},
   "repository": {
-    "addressFile": {{ (_resticbar_secrets_dir ~ '/repository') | to_json }},
-    "passwordFile": {{ (_resticbar_secrets_dir ~ '/password') | to_json }},
     "host": {{ resticbar_host | to_json }},
     "lockWaitMinutes": {{ resticbar_lock_wait_minutes | int }}
   },
@@ -24,18 +22,13 @@
   "applesOwnFolders": {{ resticbar_apples_own_folders | to_json }}{% endif %}{% if resticbar_healthchecks_url | length > 0 %},
   "healthchecks": {
     "url": {{ resticbar_healthchecks_url | to_json }},
-    "apiKeyFile": {{ (_resticbar_secrets_dir ~ '/healthchecks-key') | to_json }},
     "checks": {{ resticbar_healthchecks_checks | to_json }}
   }{% endif %}{% if resticbar_grafana_url | length > 0 %},
   "grafana": {
     "url": {{ resticbar_grafana_url | to_json }},
-    "tokenFile": {{ (_resticbar_secrets_dir ~ '/grafana-token') | to_json }},
     "matchers": {{ resticbar_grafana_matchers | to_json }},
     "silenceMarginMinutes": {{ resticbar_grafana_silence_margin_minutes | int }}
   }{% endif %}{% if resticbar_pushover_token | length > 0 %},
-  "pushover": {
-    "tokenFile": {{ (_resticbar_secrets_dir ~ '/pushover-token') | to_json }},
-    "userKeyFile": {{ (_resticbar_secrets_dir ~ '/pushover-user') | to_json }}
-  }{% endif %}
+  "pushover": true{% endif %}
 
 }

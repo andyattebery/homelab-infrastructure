@@ -1,0 +1,22 @@
+---
+# Case 19 of test.yml: one run, after which the old files are gone. Only the first of two has something to remove.
+- name: "19: run the role, the {{ turn }} time"
+  ansible.builtin.include_tasks: case.yml
+  vars:
+    case: "old files, the {{ turn }} time"
+    resticbar_version: "{{ two }}"
+    resticbar_scheduled: true
+
+- name: "19: look for the old files, the {{ turn }} time"
+  ansible.builtin.stat:
+    path: "{{ t }}/support/{{ item }}"
+  loop: [settings.json, secrets]
+  register: _old
+
+- name: "19: check, the {{ turn }} time"
+  ansible.builtin.assert:
+    that:
+      - _old.results | selectattr('stat.exists') | list | length == 0
+      - resticbar_old_files is changed == (turn == 'first')
+      - lookup('ansible.builtin.file', t ~ '/support/installed-version').startswith(two)
+    success_msg: "gone, and the {{ turn }} run {{ 'removed them' if turn == 'first' else 'changed nothing' }}"

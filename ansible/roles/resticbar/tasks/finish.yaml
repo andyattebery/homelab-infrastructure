@@ -1,0 +1,19 @@
+---
+# The new app has read its settings and its keys. From here on it stays, whatever else stops the run.
+- name: Finish replacing the app
+  when: resticbar_install_needed | bool
+  block:
+    - name: Note which version is installed
+      ansible.builtin.copy:
+        content: "{{ _resticbar_wanted_stamp }}\n"
+        dest: "{{ resticbar_support_dir }}/installed-version"
+        mode: "0644"
+
+    - name: Note that the new app stays
+      ansible.builtin.set_fact:
+        resticbar_new_app_stays: true
+
+    - name: Delete the old app
+      ansible.builtin.file:
+        path: "{{ _resticbar_replaced_dir }}/ResticBar.app"
+        state: absent

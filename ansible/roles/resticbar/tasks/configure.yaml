@@ -1,13 +1,4 @@
 ---
-- name: Write the keys, the lists and the settings
-  ansible.builtin.import_tasks: settings.yaml
-
-- name: Check the settings with the app itself
-  # It lists every mistake, one a line. One mistake stops every backup, so the role stops here too.
-  ansible.builtin.command:
-    argv: ["{{ _resticbar_helper }}", check-settings]
-  changed_when: false
-
 - name: Have the app write its launchd job files
   ansible.builtin.command:
     argv: ["{{ _resticbar_helper }}", jobs, write]

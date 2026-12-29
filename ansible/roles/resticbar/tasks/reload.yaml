@@ -1,55 +1,105 @@
 ---
-# Only after a run that stopped part-way through an install, which had unloaded the app's jobs and quit the menu bar item.
-# What this run took away is put back, so that a failed run can't end the backups without a word: with settings the app
-# refuses, each loaded job then says so itself, in the menu and as a notification. A job file that was removed for its start
-# time isn't there to be loaded. Nothing here can fail the run a second time: the last task says what is still not loaded.
-- name: Load the jobs this run had unloaded
-  when:
-    - not resticbar_run_complete | bool
-    - resticbar_install_needed | bool
-  ansible.builtin.command:
-    argv: [launchctl, bootstrap, "{{ resticbar_launchd_domain }}", "{{ item.item.path }}"]
+# Only after a run that stopped. What this run or a killed one before it took away is put back, so that no run can end the
+# backups without a word. The old app comes back, and the backups go on, unless the new one has already changed a key that the
+# old one can't read any more. Then the new one stays, and each loaded job says itself what is missing, in the menu and as a
+# notification. A job file that was removed for its start time isn't there to be loaded. Nothing here can fail the run a
+# second time: the last task says what is there now.
+- name: Put back what a run that stopped left undone
+  when: not resticbar_run_complete | bool
   environment:
     PATH: "{{ resticbar_path }}"
-  loop: "{{ resticbar_jobs_loaded.results | default([]) | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) }}"
-  loop_control:
-    label: "{{ item.item.path | basename }}"
-  changed_when: true
-  failed_when: false
+  block:
+    - name: Decide whether the old app is put back
+      ansible.builtin.set_fact:
+        resticbar_put_back: >-
+          {{ resticbar_old_app_aside | bool
+             and not (resticbar_new_app_stays | bool)
+             and not (resticbar_keys_touched | bool) }}
 
-- name: Open the menu bar item this run had quit
-  when:
-    - not resticbar_run_complete | bool
-    - resticbar_install_needed | bool
-    - resticbar_menu_before.stdout_lines | default([]) | length > 0
-  ansible.builtin.command:
-    argv: [open, -g, "{{ _resticbar_app }}"]
-  environment:
-    PATH: "{{ resticbar_path }}"
-  changed_when: true
-  failed_when: false
+    - name: Move the new app out of the old one's place
+      # Moved, not deleted: a deletion that stops half-way would leave a folder there, and the old app would end up inside it.
+      # It may not have got there.
+      when: resticbar_put_back | bool
+      ansible.builtin.command:
+        argv: [mv, "{{ _resticbar_app }}", "{{ _resticbar_replaced_dir }}/not-used"]
+      changed_when: true
+      failed_when: false
 
-- name: Look which of those jobs are loaded now
-  when:
-    - not resticbar_run_complete | bool
-    - resticbar_install_needed | bool
-  ansible.builtin.command:
-    argv: [launchctl, print, "{{ resticbar_launchd_domain }}/{{ (item.item.path | basename | splitext)[0] }}"]
-  environment:
-    PATH: "{{ resticbar_path }}"
-  loop: "{{ resticbar_jobs_loaded.results | default([]) | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) }}"
-  loop_control:
-    label: "{{ item.item.path | basename }}"
-  register: resticbar_reload_check
-  changed_when: false
-  failed_when: false
+    - name: Look whether the old one's place is free
+      when: resticbar_put_back | bool
+      ansible.builtin.stat:
+        path: "{{ _resticbar_app }}"
+      register: resticbar_place
 
-- name: Say what the run that stopped has left
-  when:
-    - not resticbar_run_complete | bool
-    - resticbar_install_needed | bool
-  ansible.builtin.debug:
-    msg: >-
-      This run stopped after it had unloaded {{ resticbar_reload_check.results | default([]) | length }} of the app's jobs.
-      Not loaded again: {{ resticbar_reload_check.results | default([]) | rejectattr('rc', 'equalto', 0)
-      | map(attribute='item.item.path') | map('basename') | join(', ') | default('none', true) }}.
+    - name: Put the old app back
+      # The note of the installed version is gone, so the next run builds and installs the new one again.
+      when: resticbar_put_back | bool and not resticbar_place.stat.exists
+      ansible.builtin.command:
+        argv: [mv, "{{ _resticbar_replaced_dir }}/ResticBar.app", "{{ _resticbar_app }}"]
+      changed_when: true
+      failed_when: false
+
+    - name: Remove the new app where it was built
+      # macOS knows it from there, and a click on a notification could start it in place of the installed one.
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ resticbar_work_dir }}/build", "{{ _resticbar_replaced_dir }}/not-used"]
+      failed_when: false
+
+    - name: List the app's job files after the run that stopped
+      ansible.builtin.find:
+        paths: "{{ resticbar_launch_agents_dir }}"
+        patterns: "{{ _resticbar_job_label_prefix }}*.plist"
+      register: resticbar_job_files_after
+
+    - name: Load each of its jobs that isn't loaded
+      # Whichever run unloaded it. launchd refuses one that is loaded.
+      ansible.builtin.command:
+        argv: [launchctl, bootstrap, "{{ resticbar_launchd_domain }}", "{{ item.path }}"]
+      loop: "{{ resticbar_job_files_after.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: resticbar_reload
+      changed_when: resticbar_reload.rc == 0
+      failed_when: false
+
+    - name: Look for a running menu bar item after the run that stopped
+      ansible.builtin.command:
+        argv: [pgrep, -f, "{{ _resticbar_menu_pattern }}"]
+      register: resticbar_menu_left
+      changed_when: false
+      failed_when: false
+
+    - name: Open the menu bar item again
+      when: resticbar_menu_left.rc == 1
+      ansible.builtin.command:
+        argv: [open, -g, "{{ _resticbar_app }}"]
+      changed_when: true
+      failed_when: false
+
+    - name: Look which of the jobs are loaded now
+      ansible.builtin.command:
+        argv: [launchctl, print, "{{ resticbar_launchd_domain }}/{{ (item.path | basename | splitext)[0] }}"]
+      loop: "{{ resticbar_job_files_after.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: resticbar_reload_check
+      changed_when: false
+      failed_when: false
+
+    - name: Look for the app that is in its place now
+      ansible.builtin.stat:
+        path: "{{ _resticbar_helper }}"
+      register: resticbar_helper_now
+
+    - name: Say what the run that stopped has left
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'NO WORKING APP IS IN ITS PLACE, so no backup runs: run this again.' if not resticbar_helper_now.stat.exists
+             else 'The app is as it was before this run.' if not (resticbar_old_app_aside | bool)
+             else 'The old app is back in its place.' if resticbar_put_back | bool and not resticbar_place.stat.exists
+             else 'The new app is in its place.' }}
+          Jobs that are not loaded: {{ resticbar_reload_check.results | rejectattr('rc', 'equalto', 0)
+          | map(attribute='item.path') | map('basename') | join(', ') | default('none', true) }}, of
+          {{ resticbar_job_files_after.files | length }}.

@@ -2,12 +2,21 @@
 - name: Build the app if it has to be
   ansible.builtin.import_tasks: build.yaml
 
-- name: Install the app, write its settings and load its jobs
+- name: Install the app, save its settings and keys, and load its jobs
   block:
-    - name: Install
+    - name: Write the lists of what's left out
+      ansible.builtin.import_tasks: lists.yaml
+
+    - name: Take the old app away and put the new one in its place
       ansible.builtin.import_tasks: install.yaml
 
-    - name: Configure
+    - name: Save the settings and the keys
+      ansible.builtin.import_tasks: settings.yaml
+
+    - name: Finish the install
+      ansible.builtin.import_tasks: finish.yaml
+
+    - name: Write and load the jobs
       ansible.builtin.import_tasks: configure.yaml
   always:
     - name: Put back what a run that stopped left undone

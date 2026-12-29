@@ -1,7 +1,7 @@
 # resticbar
 
 Installs ResticBar, the Mac's backup app (https://github.com/andyattebery/resticbar), from a fixed commit of its repo: Xcode
-builds it, the owner's certificate signs it, and the role writes its settings and keys. The app starts restic for each
+builds it, the owner's certificate signs it, and the role hands it its settings and keys. The app starts restic for each
 backup, shows what the backups are doing in the menu bar, and holds the Full Disk Access.
 
 ## Status: Production
@@ -22,8 +22,8 @@ Required:
 - `resticbar_sets`. What is backed up together, each with:
   - `name`, in small letters, digits and hyphens. It is part of the launchd job's label and of file names.
   - `title`, what the menu shows.
-  - `paths`. `~` is the home folder. A path that doesn't exist makes the app refuse the settings, and the run stops at
-    "Check the settings with the app itself".
+  - `paths`. `~` is the home folder. A path that doesn't exist makes the app refuse the settings, and the run stops
+    before anything is replaced.
   - `schedule`, in the app's form: a list of entries with any of `minute`, `hour`, `day`, `weekday` and `month`. Also
     needed while `resticbar_scheduled` is false, so that the change to true is that one variable.
   - `exclude_files`, default none: names from `resticbar_exclude_files`.
@@ -36,14 +36,15 @@ Optional:
   certificate, not to this folder. After a change the app at the old place stays, and its job files name it until the
   app at the new place has written them anew.
 - `resticbar_work_dir`, default `{{ ansible_facts['user_dir'] }}/Library/Caches/resticbar-install`. The role's checkout of
-  the app's repo, and the build folder. In a folder that a backup reads, every build's files end up in that backup, and a
-  build during a backup can fail it. Xcode also fills and empties its own cache during a build,
-  `~/Library/Developer/Xcode/DerivedData`, which no variable moves: don't run the role while a backup of the home folder
-  runs, unless that backup leaves the cache out.
+  the app's repo, the build folder, and the old app while a new one is installed. On the same volume as
+  `resticbar_install_dir`, the app is replaced by two moves. On another, macOS copies it, and a copy can stop half-way. In a
+  folder that a backup reads, every build's files end up in that backup, and a build during a backup can fail it. Xcode also
+  fills and empties its own cache during a build, `~/Library/Developer/Xcode/DerivedData`, which no variable moves: don't run
+  the role while a backup of the home folder runs, unless that backup leaves the cache out.
 - `resticbar_developer_dir`, default `/Applications/Xcode.app/Contents/Developer`. If it's wrong, the run stops at "Check
   that Xcode is installed".
 - `resticbar_path`, default `/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`. Where the role finds xcodegen, git,
-  xcodebuild, codesign, security, launchctl, ditto, pgrep, kill and open. A program that isn't found there stops the run at
+  xcodebuild, codesign, security, launchctl, mv, pgrep, kill and open. A program that isn't found there stops the run at
   its task. Homebrew is found by Ansible's own module, not through this.
 - `resticbar_signing_identity`, default `Mac backup signing`, and `resticbar_signing_certificate_days`, default `3650`. The
   certificate in the login keychain that signs the app. If none has the name, the role makes one. A different certificate
@@ -62,7 +63,7 @@ Optional:
   wildcards. The names `secrets`, `state` and `installed-version` are the role's own. A list whose name leaves the variable
   stays on disk, unused.
 - `resticbar_pause_choices_days`, default `[1, 3, 7]`. The lengths the menu offers for a pause: whole days from 1 to 365.
-  The menu has a field for any other length too.
+  "Other…" opens a window for any other length.
 - `resticbar_open_at_login`, default `true`. False, the menu bar item has to be opened by hand after a login. The backups
   run without it, and a failure still reaches the phone.
 - `resticbar_apples_own_folders`, default `[]`. Folders below `~/Library` whose files count as Apple's own when macOS
@@ -92,7 +93,7 @@ From the Mac's playbook:
   ansible.builtin.import_role:
     name: resticbar
   vars:
-    resticbar_version: 4d50184c63592b0a5f1be0c96fb52c1555f0bb8d
+    resticbar_version: 3354f2fa0550411a2cba2778a2ab13af0a12489c
     resticbar_scheduled: "{{ mac_backup_scheduler == 'resticbar' }}"
     resticbar_repository: "{{ mac_backup_repository }}"
     resticbar_password: "{{ restic_client_macos_password }}"
@@ -141,11 +142,15 @@ which says whether this app or another program has the backups' start times.
 2. Decides whether to build: when the commit or the certificate differs from what `installed-version` in the app's folder
    says, when the app isn't there, or when `resticbar_force_install` is true.
 3. If so: checks the commit out into its own folder, empties the build folder, has XcodeGen write the Xcode project and
-   Xcode build and sign the app, and checks the signature of the app and of the helper inside it. Then it unloads the
-   app's launchd jobs, quits the menu bar item, replaces the app, and checks both signatures again.
-4. Always: writes the keys, the lists of what's left out and the settings, has the app check the settings and write its
-   launchd job files, looks that no job file has a start time while `resticbar_scheduled` is false, has the app load the
-   jobs, and opens the menu bar item if it isn't running.
+   Xcode build and sign the app, and checks the signature of the app and of the helper inside it.
+4. Always: writes the lists of what's left out.
+5. Only with a new build: has the built app check the new settings, and say if the keychain is locked. Then it unloads the
+   app's launchd jobs, quits the menu bar item, puts the old app aside, the new one in its place, and checks both signatures
+   again.
+6. Always: has the app save the keys and the settings, and read them back.
+7. Only with a new build: notes the version, and deletes the old app.
+8. Always: has the app write its launchd job files, looks that no job file has a start time while `resticbar_scheduled` is
+   false, has the app load the jobs, and opens the menu bar item if it isn't running.
 
 A run that changes nothing starts no build and touches no job.
 
@@ -165,17 +170,25 @@ the run stops: that commit of the app can't keep a set without a schedule.
 
 Replaced while its jobs are loaded, launchd can refuse each job's first start afterwards, and nothing says so. So the role
 unloads the jobs first, with `launchctl bootout` for each job file of the app, and the app loads them again after the
-install. It doesn't use the app's own `jobs unload` for the first half: that command needs a settings file that the
-installed version accepts, which a new version's settings can't promise.
+install. It doesn't use the app's own `jobs unload` for the first half: that command needs settings that the installed
+version accepts, which a new version's settings can't promise.
 
 Unloading stops a backup in progress. That is no loss: the next one uses what was already stored.
 
-If a run stops after the unload, `tasks/reload.yaml` loads the jobs that this run had unloaded, opens the menu bar item
-if this run had quit it, and says which jobs are still not loaded. With settings the app refuses, each backup then says
-so itself, in the menu and as a notification, where an unloaded job would say nothing.
+**The old app is put aside, not deleted,** in `replaced` in the work folder, until the new one has read its settings and its
+keys. If a run stops before that, `tasks/reload.yaml` moves it back, and the backups go on with it.
 
-The note of the installed version is removed before the old app is, so a copy that stops half-way is installed again by
-the next run.
+**One case in which the new app stays:** it has already changed a key. macOS gives a key only to the build that saved it, so
+the old app couldn't read it any more. Each backup then fails and says so itself, in the menu and as a notification, where an
+unloaded job would say nothing. The keys are saved before the settings, so an app that comes back finds the settings it
+knows.
+
+After any run that stops, also one with nothing to install, `tasks/reload.yaml` loads every job that isn't loaded and opens
+the menu bar item if it isn't running, whichever run took them away. Its last task says which app is in its place and which
+jobs aren't loaded.
+
+The note of the installed version is removed before the old app is moved, so a run that stops from there on is followed by one
+that builds and installs again.
 
 ## Full Disk Access
 
@@ -190,32 +203,50 @@ launchd, and no clock or click starts it until it is switched on again.
 
 ## The settings and the keys
 
+**The settings are in the Mac's preferences,** under the app's identifier. The role hands them to the app as JSON, on the
+input of `resticbar-helper settings write`. The app checks them and saves nothing if one thing is wrong, so wrong settings
+never replace right ones: a key it doesn't know, or one it misses, is a mistake too. The run then stops with the app's own
+list of what is wrong.
+
+**Whoever saved last wins.** Each run puts the playbook's values back over what was set in the app, and says which:
+"Say which settings this run changed or put back" lists them as `changed: <key>` and `removed: <key>`.
+
+**The keys are in the login keychain,** as six items named "ResticBar: …": the repository's address with its login, its
+password, and the services' keys. The role hands them over the same way, to `resticbar-helper secrets write`. The app saves
+what it can't read or what differs, and removes what isn't handed over, so a service that is switched off has no key there.
+- macOS gives an item only to the exact build that saved it. So after every install the new app can't read one of them, and
+  saves all six anew. An app that was installed any other way than by this role can't back up.
+- On their way no key is in a file, in a program's arguments or in the run's output, however verbose. For that the task has
+  `no_log`, and `ansible_pipelining`: without it Ansible writes a module's arguments into a file under `~/.ansible/tmp` for as
+  long as the task runs. **`ANSIBLE_KEEP_REMOTE_FILES` switches pipelining off:** never set it for this role.
+- The app never lets macOS ask for the keychain's password. Where the keychain is locked, as over ssh, the run stops before
+  anything is replaced.
+
+An app before 0.3.0 had both in files, `settings.json` and `secrets/` in the app's folder. The role removes them once the app
+has read everything back from the preferences and the keychain.
+
 In the app's folder, `~/Library/Application Support/ResticBar`, readable only by the user:
-- `settings.json`, the settings. They name the files below and hold no key.
-- `secrets/`, each key in a file of its own: `repository` (the address with its login), `password`, and for each service
-  that is on `healthchecks-key`, `grafana-token`, `pushover-token` and `pushover-user`. A file is written only when its
-  content changes. The app counts a Pushover key file that was written anew as the end of a refusal by Pushover.
-- one file for each entry of `resticbar_exclude_files`, under its name.
+- one file for each entry of `resticbar_exclude_files`, under its name: restic reads such a list from a file.
 - `installed-version`, the commit and the certificate of the app that is installed.
-
-A key the app doesn't know, or one it misses, makes the whole settings file wrong, and no set is backed up until it is
-right. So the run stops at "Check the settings with the app itself", with the app's own list of what is wrong. The wrong
-file stays on disk until the next good run, and the app says so in its menu meanwhile.
-
-The app's `state` folder is in the same place. A list of what is left out should name it, if the home folder is backed up:
-during a backup the app rewrites a file there twice a second, and a file that vanishes while restic lists its folder makes
-restic count the run as failed.
+- `state`, the app's own. It leaves that folder out of every backup by itself.
 
 ## When a run fails
 
 | Where it stops | What is true then | What to do |
 |---|---|---|
 | the build, or the signature check of the built app | nothing on the Mac was replaced or unloaded | read the task's output, correct, run again |
-| "Check the settings with the app itself" | the app is installed and the settings on disk are wrong. Jobs that were there are loaded again | its lines say what is wrong. Correct the inputs and run again |
+| "Check the new settings with the built app" | the same | its lines say what is wrong with the settings, or that the keychain is locked. Correct the inputs, or unlock it in Keychain Access, and run again |
+| "Wait until launchd has let go of them" | the old app is in its place, and its jobs are loaded again. A job didn't end in 90 seconds | look for a restic that hangs, and run again |
+| "Put the built app in its place", or the check of its signatures | the old app is back in its place, and its jobs are loaded again | read the task's output, and run again: the next run builds and installs |
+| "Say which keys were saved, and stop if one wasn't" | the last task says which app is in its place. With the new one, each backup fails with "no password from the keychain" until a run gets through | its lines say which key, and why. Run again |
+| "Have the app check and save the settings" | the settings that were saved before still stand. After an install the new app is in its place with them | its lines say what is wrong. Correct the inputs and run again |
+| "Check the settings and the keys with the app itself" | after an install the new app is in its place, and each backup fails with what this task said | run again |
 | "Have the app load its jobs", with "launchd refused to load" | the job is switched off in System Settings' Background App Activity list. Or its file changed while its backup was running: the app waits 5 seconds for a job to end, and a backup has 60 to stop | switch `resticbar-helper` on there, and macOS loads the jobs by itself. Or run again once the backup has ended |
 | "Stop if a job file had a start time" | the pinned commit writes a start time for a set without a schedule. Those job files are removed and their jobs unloaded | pin a commit of the app that takes an empty schedule |
-| "Copy the built app into place" | no app is installed, the jobs this run unloaded are loaded again, and they find no helper to start | run again: without a note of the installed version, the next run builds and installs |
-| "Wait until launchd has let go of them" | a job didn't end in 90 seconds | look for a restic that hangs, and run again |
+
+**In two cases nothing on the Mac says that no backup runs:** launchd refused the jobs, or the run itself was killed after
+"Unload the app's jobs", so that nothing was put back. The run's own end is what tells, and an alert on the repository's side.
+Run it again: the next run loads the jobs whether it gets through or not, and moves back an app that was left aside.
 
 ## It runs where Ansible runs
 
@@ -225,13 +256,14 @@ restic count the run as failed.
 
 `tests/test.yml` runs `assert.yaml` and `deploy.yaml` of the real role against a scratch folder, with a stand-in for every
 program the role starts and for the app's helper. It covers what the role decides and in which order: when it builds, that
-nothing is unloaded or replaced before the built app's signatures check, unload before replace and load after, what a
-stopped run puts back, that a job file with a start time stops a run where none may be, the settings for each choice, the
-modes of the files with keys, and that no key shows in a run's output. `tests/case.yml` refuses to run with a path outside
+nothing is unloaded or replaced before the built app's signatures and the settings check, unload before replace and load
+after, what a stopped run puts back and when the old app stays away, that a job file with a start time stops a run where none
+may be, the settings for each choice, and that no key shows in a run's output, in a file of Ansible's or in the list of the
+running programs while it is handed over. `tests/case.yml` refuses to run with a path outside
 the scratch folder.
 
 Not in it: `prerequisites.yaml`, the two waits (for launchd to let go of a job, and for the menu bar item to quit), and
-everything real about Xcode, codesign and launchd.
+everything real about Xcode, codesign, launchd, the preferences and the keychain.
 
 ```
 cd ansible

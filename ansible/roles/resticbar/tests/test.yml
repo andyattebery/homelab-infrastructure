@@ -19,7 +19,9 @@
     label: io.github.andyattebery.resticbar.backup
     one: "{{ _commits.stdout_lines[0] }}"
     two: "{{ _commits.stdout_lines[1] }}"
-    settings: "{{ lookup('ansible.builtin.file', t ~ '/support/settings.json') | from_json }}"
+    # What the stand-in for the helper was handed, in the places of the app's preferences and of the keychain.
+    settings: "{{ lookup('ansible.builtin.file', t ~ '/preferences.json') | from_json }}"
+    keys: "{{ lookup('ansible.builtin.file', t ~ '/keychain.json') | from_json }}"
     calls: "{{ lookup('ansible.builtin.file', t ~ '/calls.log').splitlines() }}"
     installed: "{{ lookup('ansible.builtin.file', t ~ '/Applications/ResticBar.app/Contents/built-from') }}"
   vars_files:
@@ -70,14 +72,16 @@
                   case $1 in
                     print) [ -e "$T/loaded/${last##*/}" ] || exit 113 ;;
                     bootout) rm -f "$T/loaded/${last##*/}" ;;
-                    bootstrap) touch "$T/loaded/$(basename "$last" .plist)" ;;
+                    bootstrap) f="$T/loaded/$(basename "$last" .plist)"; if [ -e "$f" ]; then exit 5; fi; touch "$f" ;;
                   esac ;;
                 # A number no process of macOS can have.
                 pgrep) if [ -e "$T/menu-running" ]; then echo 100000; else exit 1; fi ;;
                 kill) rm -f "$T/menu-running" ;;
                 open) touch "$T/menu-running" ;;
-                ditto) if [ -e "$T/bad-copy" ]; then mkdir -p "$2/Contents/MacOS"; cp "$1/Contents/MacOS/resticbar-helper" "$2/Contents/MacOS/"; exit 1; fi
-                  cp -R "$1" "$2" ;;
+                # A move into a folder that is there puts the app inside it, as the real one does.
+                mv) if [ -e "$T/bad-move" ] && [[ $1 == */work/build/* ]]; then exit 1; fi
+                  if [ -e "$T/bad-move-away" ] && [[ $2 == */not-used ]]; then exit 1; fi
+                  /bin/mv "$1" "$2" ;;
               esac
 
         - name: Write the stand-in for the app's helper
@@ -90,9 +94,35 @@
               T="{{ t }}"
               L="{{ label }}"
               echo "helper $*" >> "$T/calls.log"
+              # Which build this is: the keychain gives an item only to the build that saved it.
+              build=$(cat "$(dirname "$0")/../built-from")
+              names() { grep -oE '"[a-z-]+": ' "$1" | tr -d '": '; }
               case "$*" in
-                check-settings)
+                "settings check")
+                  cat > "$T/checked.json"
                   if [ -e "$T/bad-settings" ]; then echo 'the settings has a key this app does not know: "colour"'; exit 41; fi
+                  if [ -e "$T/locked" ]; then echo "the keychain is locked"; exit 42; fi
+                  echo "settings: ok" ;;
+                "settings write")
+                  cat > "$T/given.json"
+                  if [ -e "$T/bad-settings" ] || [ -e "$T/bad-settings-write" ]; then echo 'the settings has a key this app does not know: "colour"'; exit 41; fi
+                  if cmp -s "$T/given.json" "$T/preferences.json"; then echo "settings: unchanged"
+                  else mv "$T/given.json" "$T/preferences.json"; echo "changed: sets"; fi ;;
+                "secrets write")
+                  cat > "$T/given-keys.json"
+                  # While it runs: is a key in one of Ansible's files, or in the list of the running programs?
+                  { grep -rl made-up-password-2 "$T/tmp-remote" "$T/tmp-local" 2>/dev/null; ps -axww -o command= | grep '[m]ade-up-password-2'; } > "$T/leaks"
+                  if [ -e "$T/keychain-dies" ]; then exit 3; fi
+                  if [ -e "$T/locked-later" ]; then echo "the keychain is locked"; exit 42; fi
+                  if [ -e "$T/keychain-refuses" ]; then echo "could not save repository: the keychain refused it (error -61)"; exit 42; fi
+                  if [ -e "$T/keychain-stops" ]; then echo "saved: repository"; echo "could not save password: the keychain refused it (error -61)" >&2; exit 42; fi
+                  for n in $(names "$T/given-keys.json"); do
+                    if cmp -s "$T/given-keys.json" "$T/keychain.json" && [ "$(cat "$T/keychain-build")" = "$build" ]; then echo "unchanged: $n"; else echo "saved: $n"; fi
+                  done
+                  mv "$T/given-keys.json" "$T/keychain.json"; echo "$build" > "$T/keychain-build" ;;
+                check-settings)
+                  if [ "$(cat "$T/keychain-build")" != "$build" ] || [ -e "$T/key-unreadable" ]; then
+                    echo "the keychain doesn't give password: the keychain refused it (error -25293)"; exit 42; fi
                   echo "settings: ok" ;;
                 "jobs write")
                   if [ -e "$T/cannot-write" ]; then echo "could not write $L.home.plist: the disk is full"; exit 0; fi
@@ -119,7 +149,7 @@
             src: "{{ t }}/bin/stand-in"
             dest: "{{ t }}/bin/{{ item }}"
             state: link
-          loop: [security, xcodegen, xcodebuild, codesign, launchctl, pgrep, kill, open, ditto, restic]
+          loop: [security, xcodegen, xcodebuild, codesign, launchctl, pgrep, kill, open, mv, restic]
 
         - name: Find the real git
           ansible.builtin.shell: command -v git
@@ -166,29 +196,34 @@
               - settings.sets | map(attribute='schedule') | list == [[], []]
               - settings.sets[0].excludeFiles == [t ~ '/support/excludes', t ~ '/support/excludes-separate']
               - settings.sets[0].skipCloudOnlyFiles is true
-              - settings.repository.addressFile == t ~ '/support/secrets/repository'
-              - settings.repository.passwordFile == t ~ '/support/secrets/password'
-              - settings.repository.host == 'example-mac' and settings.repository.lockWaitMinutes == 360
+              - settings.version == 2
+              - "settings.repository == {'host': 'example-mac', 'lockWaitMinutes': 360}"
               - settings.healthchecks.checks == ['nightly-prune', 'restore-test']
               - settings.grafana.matchers[0].isRegex is false and settings.grafana.matchers[0].isEqual is true
               - settings.grafana.silenceMarginMinutes == 120
-              - settings.pushover.userKeyFile == t ~ '/support/secrets/pushover-user'
+              - settings.pushover is true
               - settings.keys() | sort == ['grafana', 'healthchecks', 'openAtLogin', 'pauseChoicesDays', 'pushover', 'repository', 'restic', 'sets', 'version']
-              - lookup('ansible.builtin.file', t ~ '/support/secrets/grafana-token') == 'made-up-token-4'
+              - "keys == {'repository': 'made-up-address-1', 'password': 'made-up-password-2', 'healthchecks-key': 'made-up-key-3',
+                 'grafana-token': 'made-up-token-4', 'pushover-token': 'made-up-token-5', 'pushover-user': 'made-up-user-6'}"
+              - lookup('ansible.builtin.file', t ~ '/preferences.json') is not search('made-up-')
               - lookup('ansible.builtin.file', t ~ '/support/excludes').splitlines()[1:] == [ansible_facts['user_dir'] ~ '/Library/Caches', ansible_facts['user_dir'] ~ '/Projects/a b/c*']
-              - calls | select('match', '^helper ') | list == ['helper check-settings', 'helper jobs write', 'helper jobs load', 'helper jobs status']
+              - calls | select('match', '^helper ') | list == ['helper settings check', 'helper secrets write', 'helper settings write', 'helper check-settings', 'helper jobs write', 'helper jobs load', 'helper jobs status']
               - calls | select('match', '^open -g ') | list | length == 1
               - calls[-1] is match('^pgrep ')
               - resticbar_jobs_write is changed
               - resticbar_jobs_load is changed
             success_msg: "{{ calls | length }} calls, sets {{ settings.sets | map(attribute='name') | list }}"
 
-        - name: "1: the modes of the folder and the files with keys"
+        - name: "1: look for files with settings or keys, and for the folder's mode"
           ansible.builtin.stat:
-            path: "{{ t }}/support/{{ item }}"
-          loop: [secrets, secrets/repository, secrets/password, secrets/healthchecks-key, secrets/grafana-token, secrets/pushover-token, secrets/pushover-user, settings.json]
+            path: "{{ t }}/support/{{ item.path }}"
+          loop:
+            - {path: ".", mode: "0700"}
+            - {path: excludes, mode: "0600"}
+            - {path: settings.json, mode: none}
+            - {path: secrets, mode: none}
           register: _modes
-          failed_when: not _modes.stat.exists or _modes.stat.mode != ('0700' if item == 'secrets' else '0600')
+          failed_when: _modes.stat.mode | default('none') != item.mode
 
         # ---------- 2. the same again: nothing is built, replaced or loaded ----------
         - name: "2: forget the calls"
@@ -207,8 +242,10 @@
           ansible.builtin.assert:
             that:
               - calls | length > 0
-              - calls | select('match', '^(xcodegen|xcodebuild|codesign|ditto|kill|open|launchctl) ') | list | length == 0
-              - resticbar_settings_file is not changed
+              - calls | select('match', '^(xcodegen|xcodebuild|codesign|mv|kill|open|launchctl) ') | list | length == 0
+              - "'helper settings check' not in calls"
+              - resticbar_settings_write is not changed
+              - resticbar_secrets_write is not changed
               - resticbar_jobs_write is not changed
               - resticbar_jobs_load is not changed
             success_msg: "{{ calls }}"
@@ -226,19 +263,28 @@
             resticbar_version: "{{ two }}"
             resticbar_scheduled: false
 
-        - name: "3: check the order: checked, unloaded, quit, replaced, loaded, opened"
+        - name: "3: check the order: checked, unloaded, quit, replaced, saved, loaded, opened"
           vars:
             bootouts: "{{ calls | select('match', '^launchctl bootout ') | list }}"
             built_check: "{{ calls | select('match', '^codesign .*/work/build/') | first }}"
-            copy: "{{ calls | select('match', '^ditto ') | first }}"
+            aside: "{{ calls | select('match', '^mv .*/Applications/ResticBar.app .*/work/replaced/ResticBar.app$') | first }}"
+            copy: "{{ calls | select('match', '^mv .*/work/build/Release/ResticBar.app .*/Applications/ResticBar.app$') | first }}"
             opened: "{{ calls | select('match', '^open -g ') | first }}"
           ansible.builtin.assert:
             that:
               - bootouts | length == 2
-              - calls.index(built_check) < calls.index(bootouts[0])
+              - calls.index(built_check) < calls.index('helper settings check')
+              - calls.index('helper settings check') < calls.index(bootouts[0])
               - calls.index(bootouts[1]) < calls.index('kill 100000')
-              - calls.index('kill 100000') < calls.index(copy)
-              - calls.index(copy) < calls.index('helper jobs load')
+              - calls.index('kill 100000') < calls.index(aside)
+              - calls.index(aside) < calls.index(copy)
+              - calls.index(copy) < calls.index('helper secrets write')
+              - calls.index('helper secrets write') < calls.index('helper settings write')
+              - calls.index('helper settings write') < calls.index('helper check-settings')
+              - calls.index('helper check-settings') < calls.index('helper jobs load')
+              - resticbar_secrets_write is changed
+              - lookup('ansible.builtin.fileglob', t ~ '/work/replaced/ResticBar.app/Contents/*') | length == 0
+              - lookup('ansible.builtin.file', t ~ '/support/installed-version').startswith(two)
               - calls.index('helper jobs load') < calls.index(opened)
               - installed == two
               - resticbar_jobs_load is changed
@@ -266,7 +312,7 @@
               ansible.builtin.assert:
                 that:
                   - ansible_failed_task.name is search('Check the signature of the built app')
-                  - calls | select('match', '^(launchctl|kill|ditto|helper|open) ') | list | length == 0
+                  - calls | select('match', '^(launchctl|kill|mv|helper|open) ') | list | length == 0
                   - installed == two
                   - lookup('ansible.builtin.file', t ~ '/support/installed-version').startswith(two)
                 success_msg: "stopped at: {{ ansible_failed_task.name }}"
@@ -297,16 +343,20 @@
             - name: "5: check"
               ansible.builtin.assert:
                 that:
-                  - ansible_failed_task.name is search('Check the settings with the app itself')
-                  - calls | select('match', '^helper ') | list == ['helper check-settings']
-                  - calls | select('match', '^(launchctl bootstrap|open) ') | list | length == 0
+                  - ansible_failed_task.name is search('Have the app check and save the settings')
+                  - calls | select('match', '^helper ') | list == ['helper secrets write', 'helper settings write']
+                  - calls | select('match', '^(launchctl bootout|open|kill|mv) ') | list | length == 0
                 success_msg: "stopped at: {{ ansible_failed_task.name }}"
 
-        # ---------- 6. the same during an install: the jobs are loaded again and the app is opened again ----------
-        - name: "6: forget the calls"
+        - name: "5: have the app accept the settings again"
           ansible.builtin.file:
-            path: "{{ t }}/calls.log"
+            path: "{{ t }}/bad-settings"
             state: absent
+
+        # ---------- 6. an install whose new app has saved its keys and can't save the settings: it stays, loaded and opened ----------
+        - name: "6: forget the calls, and have the settings fail only once the app is in its place"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/bad-settings-write"
+          changed_when: true
 
         - name: "6: run the role, which has to fail"
           block:
@@ -314,39 +364,39 @@
               ansible.builtin.include_tasks: case.yml
               vars:
                 case: refused settings during an install
-                resticbar_version: "{{ two }}"
+                resticbar_version: "{{ one }}"
                 resticbar_scheduled: false
-                resticbar_force_install: true
 
             - name: "6: it didn't fail"
               ansible.builtin.fail:
                 msg: "The role went on after settings the app refuses."
           rescue:
-            - name: "6: look for what is loaded and running"
+            - name: "6: look for what is loaded, running, noted and left aside"
               ansible.builtin.find:
-                paths: ["{{ t }}/loaded", "{{ t }}"]
-                patterns: ["{{ label }}.*", "menu-running"]
+                paths: ["{{ t }}/loaded", "{{ t }}", "{{ t }}/support", "{{ t }}/work", "{{ t }}/work/replaced"]
+                patterns: ["{{ label }}.*", "menu-running", "installed-version", "build", "ResticBar.app"]
+                file_type: any
               register: _after
 
             - name: "6: check"
               vars:
-                copy: "{{ calls | select('match', '^ditto ') | first }}"
                 bootstraps: "{{ calls | select('match', '^launchctl bootstrap ') | list }}"
               ansible.builtin.assert:
                 that:
-                  - ansible_failed_task.name is search('Check the settings with the app itself')
+                  - ansible_failed_task.name is search('Have the app check and save the settings')
                   - calls | select('match', '^launchctl bootout ') | list | length == 2
+                  - installed == one
                   - bootstraps | length == 2
-                  - calls.index(copy) < calls.index(bootstraps[0])
                   - calls | select('match', '^open -g ') | list | length == 1
                   - calls.index(bootstraps[1]) < calls.index(calls | select('match', '^open -g ') | first)
                   - calls[-1] is match('^launchctl print ')
-                  - _after.files | length == 3
-                success_msg: "loaded again: {{ bootstraps | length }}, opened again"
+                  # The old app stays aside until the next run, and the build folder is gone.
+                  - _after.files | map(attribute='path') | map('basename') | sort == [label ~ '.containers', label ~ '.home', 'menu-running', 'ResticBar.app']
+                success_msg: "loaded again: {{ bootstraps | length }}, opened again, with the new app"
 
-        - name: "6: have the app accept the settings again"
+        - name: "6: have the app save the settings again"
           ansible.builtin.file:
-            path: "{{ t }}/bad-settings"
+            path: "{{ t }}/bad-settings-write"
             state: absent
 
         # ---------- 7. a job that launchd refuses to load ----------
@@ -389,11 +439,6 @@
             resticbar_grafana_matchers: []
             resticbar_apples_own_folders: ["~/Library/Metadata/CoreSpotlight"]
 
-        - name: "8: look for the Grafana token's file"
-          ansible.builtin.stat:
-            path: "{{ t }}/support/secrets/grafana-token"
-          register: _token
-
         - name: "8: check"
           ansible.builtin.assert:
             that:
@@ -401,7 +446,7 @@
               - "'grafana' not in settings"
               - "'pushover' in settings and 'healthchecks' in settings"
               - settings.applesOwnFolders == ['~/Library/Metadata/CoreSpotlight']
-              - not _token.stat.exists
+              - keys.keys() | sort == ['healthchecks-key', 'password', 'pushover-token', 'pushover-user', 'repository']
             success_msg: "schedules: {{ settings.sets | map(attribute='schedule') | list | to_json }}"
 
         # ---------- 9. the lists of what's left out are resticprofile's, line for line ----------
@@ -423,6 +468,11 @@
 
         # ---------- 10. no key in a run's output, however verbose ----------
         # With another host name, so that the settings change and their diff is in the output: the control.
+        - name: "10: forget what the stand-in for the helper found"
+          ansible.builtin.file:
+            path: "{{ t }}/leaks"
+            state: absent
+
         - name: "10: run the role in a command of its own, as verbose as it gets"
           ansible.builtin.command:
             argv:
@@ -440,6 +490,8 @@
               - "{{ playbook_dir }}/secrets-play.yml"
           environment:
             ANSIBLE_INJECT_INVOCATION: "true"
+            ANSIBLE_REMOTE_TMP: "{{ t }}/tmp-remote"
+            ANSIBLE_LOCAL_TEMP: "{{ t }}/tmp-local"
             ANSIBLE_VAULT_PASSWORD_FILE: "{{ playbook_dir }}/../../../tests/apt-sources/no-vault.sh"
           register: _verbose
           changed_when: false
@@ -447,14 +499,18 @@
         - name: "10: check"
           ansible.builtin.assert:
             that:
-              - _verbose.stdout is search('Write the repository.s address, its password and the services. keys')
+              - _verbose.stdout is search('Have the app save the repository.s address, its password and the services. keys')
+              - _verbose.stdout is search('saved. password')
               - _verbose.stdout is search('made-up-host-0')
               - _verbose.stdout is not search('made-up-(address|password|key|token|user)-[1-6]')
-            success_msg: "{{ _verbose.stdout | length }} characters of output, and no key in them"
+              # While the keys were handed over, no file of Ansible's and no program's arguments held one.
+              - lookup('ansible.builtin.file', t ~ '/leaks') == ''
+              - _verbose.stdout is search(t ~ '/tmp-remote')
+            success_msg: "{{ _verbose.stdout | length }} characters of output, and no key in them, in a file or in the list of programs"
 
-        # ---------- 11. a copy that stops half-way: the next run doesn't take the half for an installed app ----------
-        - name: "11: forget the calls, and have the copy stop after the helper"
-          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/bad-copy"
+        # ---------- 11. the new app can't be put in its place: the old one is back, and the next run installs ----------
+        - name: "11: forget the calls, and have the move fail"
+          ansible.builtin.shell: rm -f "{{ t }}/calls.log" && touch "{{ t }}/bad-move"
           changed_when: true
 
         - name: "11: run the role, which has to fail"
@@ -462,14 +518,13 @@
             - name: "11: run the role"
               ansible.builtin.include_tasks: case.yml
               vars:
-                case: a copy that stops
-                resticbar_version: "{{ two }}"
+                case: a move that fails
+                resticbar_version: "{{ one }}"
                 resticbar_scheduled: true
-                resticbar_force_install: true
 
             - name: "11: it didn't fail"
               ansible.builtin.fail:
-                msg: "The role went on after a copy that stopped."
+                msg: "The role went on though the new app wasn't put in its place."
           rescue:
             - name: "11: look for the note of the installed version"
               ansible.builtin.stat:
@@ -479,19 +534,20 @@
             - name: "11: check"
               ansible.builtin.assert:
                 that:
-                  - ansible_failed_task.name is search('Copy the built app into place')
+                  - ansible_failed_task.name is search('Put the built app in its place')
+                  - installed == two
                   - not _stamp.stat.exists
                   - calls | select('match', '^launchctl bootstrap ') | list | length == 2
-                success_msg: "stopped at: {{ ansible_failed_task.name }}, and no note of a version is left"
+                success_msg: "stopped at: {{ ansible_failed_task.name }}, the old app is back, and no note of a version is left"
 
-        - name: "11: mend the copy, and forget the calls"
-          ansible.builtin.shell: rm -f "{{ t }}/bad-copy" "{{ t }}/calls.log"
+        - name: "11: have the move work again, and forget the calls"
+          ansible.builtin.shell: rm -f "{{ t }}/bad-move" "{{ t }}/calls.log"
           changed_when: true
 
         - name: "11: run the role again, without being told to install"
           ansible.builtin.include_tasks: case.yml
           vars:
-            case: after a copy that stopped
+            case: after a move that failed
             resticbar_version: "{{ two }}"
             resticbar_scheduled: true
 
@@ -499,9 +555,9 @@
           ansible.builtin.assert:
             that:
               - calls | select('match', '^xcodebuild ') | list | length == 1
-              - calls | select('match', '^ditto ') | list | length == 1
+              - calls | select('match', '^mv ') | list | length == 2
               - installed == two
-            success_msg: "installed again after the copy that stopped"
+            success_msg: "installed again after the move that failed"
 
         # ---------- 12. another certificate: the app is built and installed again ----------
         - name: "12: forget the calls, and change the certificate"
@@ -614,6 +670,199 @@
               ansible.builtin.assert:
                 that: ansible_failed_task.name is search('Check that every set.s job is loaded')
                 success_msg: "stopped at: {{ ansible_failed_task.name }}"
+
+        - name: "15: have the helper say that they are"
+          ansible.builtin.file:
+            path: "{{ t }}/not-loaded"
+            state: absent
+
+        # ---------- 16. what the built app says before anything is taken away ----------
+        - name: "16: run the role with settings the new app refuses, and with a locked keychain"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "16"
+            flags: ["{{ item }}"]
+            version: "{{ one }}"
+            stops_at: Check the new settings with the built app
+            stays: "{{ two }}"
+            noted: true
+            says: "{{ {'bad-settings': 'does not know', 'locked': 'the keychain is locked'}[item] }}"
+            untouched: true
+          loop: [bad-settings, locked]
+
+        # ---------- 17. a keychain that refuses once the new app is in its place ----------
+        - name: "17: have another app left aside by a run that was killed"
+          # It is out of the way before the old app goes there, or what comes back would be the wrong one.
+          ansible.builtin.shell: |
+            mkdir -p "{{ t }}/work/replaced/ResticBar.app/Contents"
+            echo left-over > "{{ t }}/work/replaced/ResticBar.app/Contents/built-from"
+          changed_when: true
+
+        - name: "17: no key was touched: the old app is back"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "17a"
+            flags: [locked-later]
+            version: "{{ one }}"
+            stops_at: Say which keys were saved, and stop if one wasn't
+            stays: "{{ two }}"
+            noted: false
+            says: "the keychain is locked"
+
+        - name: "17: a key was saved, and the old app couldn't read it: the new one stays"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "17d"
+            flags: [keychain-stops]
+            version: "{{ one }}"
+            stops_at: Say which keys were saved, and stop if one wasn't
+            stays: "{{ one }}"
+            noted: false
+            says: "could not save password: the keychain refused it"
+
+        - name: "17: a key couldn't be saved, and the app deletes the old one first: the new app stays"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "17f"
+            flags: [keychain-refuses]
+            version: "{{ two }}"
+            stops_at: Say which keys were saved, and stop if one wasn't
+            stays: "{{ two }}"
+            noted: false
+            says: "could not save repository: the keychain refused it"
+
+        - name: "17: the helper dies without a word: its exit code is said, and nobody knows what it touched: the new app stays"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "17b"
+            flags: [keychain-dies]
+            version: "{{ one }}"
+            stops_at: Say which keys were saved, and stop if one wasn't
+            stays: "{{ one }}"
+            noted: false
+            says: "ended with exit code 3"
+
+        - name: "17: have the keys be another build's"
+          ansible.builtin.copy:
+            content: "another build\n"
+            dest: "{{ t }}/keychain-build"
+            mode: "0644"
+
+        - name: "17: a key that was saved can't be read: the new app stays"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "17e"
+            flags: [key-unreadable]
+            version: "{{ two }}"
+            stops_at: Check the settings and the keys with the app itself
+            stays: "{{ two }}"
+            noted: false
+            says: "the keychain doesn't give password"
+
+        # ---------- 18. after a run that was killed: no job is loaded, and the only app is the one left aside ----------
+        - name: "18: put a whole run behind the last one"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: a whole run
+            resticbar_version: "{{ two }}"
+            resticbar_scheduled: true
+
+        - name: "18: leave what a run that was killed between its two moves leaves"
+          ansible.builtin.shell: |
+            set -e
+            cd "{{ t }}"
+            rm -f loaded/* menu-running support/installed-version
+            mv Applications/ResticBar.app work/replaced/ResticBar.app
+            echo left-over > work/replaced/ResticBar.app/Contents/built-from
+          changed_when: true
+
+        - name: "18: the next run stops too: that app is back, its jobs are loaded, and the menu bar item is open"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "18a"
+            flags: [locked-later]
+            version: "{{ two }}"
+            stops_at: Say which keys were saved, and stop if one wasn't
+            stays: left-over
+            noted: false
+            says: "the keychain is locked"
+
+        - name: "18: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: after a run that was killed
+            resticbar_version: "{{ two }}"
+            resticbar_scheduled: true
+
+        - name: "18: check"
+          ansible.builtin.assert:
+            that:
+              - installed == two
+              - lookup('ansible.builtin.fileglob', t ~ '/work/replaced/ResticBar.app/Contents/*') | length == 0
+              - lookup('ansible.builtin.file', t ~ '/support/installed-version').startswith(two)
+            success_msg: "installed, and nothing is left aside"
+
+        - name: "18: leave what a run that was killed right after the unload leaves"
+          ansible.builtin.shell: rm -f "{{ t }}"/loaded/* "{{ t }}/menu-running"
+          changed_when: true
+
+        - name: "18: the next run has nothing to install and stops: the jobs are loaded all the same"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "18b"
+            flags: [bad-settings-write]
+            version: "{{ two }}"
+            stops_at: Have the app check and save the settings
+            stays: "{{ two }}"
+            noted: true
+            says: "does not know"
+
+        - name: "18: something that can't be moved is in the old app's place: it isn't put inside that"
+          ansible.builtin.include_tasks: stopped.yml
+          vars:
+            part_of_the_test: "18c"
+            flags: [locked-later, bad-move-away]
+            version: "{{ one }}"
+            stops_at: Say which keys were saved, and stop if one wasn't
+            stays: "{{ one }}"
+            noted: false
+            says: "the keychain is locked"
+
+        # ---------- 19. the files of an app before 0.3.0 go once everything was read back, and not before ----------
+        - name: "19: make them, and have a key that can't be read"
+          ansible.builtin.shell: mkdir -p "{{ t }}/support/secrets" && touch "{{ t }}/support/settings.json" "{{ t }}/support/secrets/password" "{{ t }}/key-unreadable"
+          changed_when: true
+
+        - name: "19: run the role, which has to fail"
+          block:
+            - name: "19: run the role"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: old files and a key that can't be read
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: true
+
+            - name: "19: it didn't fail"
+              ansible.builtin.fail:
+                msg: "The role went on after a key that can't be read."
+          rescue:
+            - name: "19: the files are still there"
+              ansible.builtin.stat:
+                path: "{{ t }}/support/{{ item }}"
+              loop: [settings.json, secrets/password]
+              register: _old
+              failed_when: not _old.stat.exists
+
+        - name: "19: have the key read again"
+          ansible.builtin.file:
+            path: "{{ t }}/key-unreadable"
+            state: absent
+
+        - name: "19: run the role twice"
+          ansible.builtin.include_tasks: again.yml
+          loop: [first, second]
+          loop_control:
+            loop_var: turn
 
       always:
         - name: Remove the scratch folder

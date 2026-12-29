@@ -1,0 +1,16 @@
+---
+- name: Create the app's folder
+  ansible.builtin.file:
+    path: "{{ resticbar_support_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Write the lists of what's left out
+  # By name only, and without a diff: a pattern can be a folder's name that the caller keeps in a vault. Before anything else:
+  # the app refuses settings that name a list which isn't there.
+  ansible.builtin.template:
+    src: excludes.j2
+    dest: "{{ resticbar_support_dir }}/{{ item }}"
+    mode: "0600"
+  loop: "{{ resticbar_exclude_files | map(attribute='name') | list }}"
+  diff: false

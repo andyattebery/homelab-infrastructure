@@ -1,44 +1,70 @@
 ---
-- name: Create the app's folders
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    mode: "0700"
-  loop:
-    - "{{ resticbar_support_dir }}"
-    - "{{ _resticbar_secrets_dir }}"
+# The keys first: if the keychain refuses them, the old app can come back to the settings it knows.
+- name: Note that a key in the keychain may be changed from here on
+  # The old app can't read a key that the new one has saved, so then it isn't put back. The next but one task knows better.
+  ansible.builtin.set_fact:
+    resticbar_keys_touched: true
 
-- name: Write the repository's address, its password and the services' keys
-  # Each in a file of its own. A file is written only when its content changes: the app counts a Pushover key file that was
-  # written anew as the end of a refusal.
-  ansible.builtin.copy:
-    content: "{{ item.value }}\n"
-    dest: "{{ _resticbar_secrets_dir }}/{{ item.name }}"
-    mode: "0600"
-  loop: "{{ _resticbar_secret_files }}"
+- name: Have the app save the repository's address, its password and the services' keys in the keychain
+  # On its input. Without pipelining Ansible writes a module's arguments, here the keys, into a file under ~/.ansible/tmp
+  # for as long as the task runs. The app saves only what it can't read or what differs. A new build can't read what the one
+  # before it saved, so after an install that is all of them. It waits 20 seconds for the keychain at most, and stops then.
+  ansible.builtin.command:
+    argv: ["{{ _resticbar_helper }}", secrets, write]
+    stdin: "{{ _resticbar_secrets | to_json }}"
+  vars:
+    ansible_pipelining: true
   no_log: true
+  register: resticbar_secrets_write
+  changed_when: "resticbar_secrets_write.stdout | default('') is search('(?m)^(saved|removed): ')"
+  # Whether it worked is the next task's to say: this one's output is hidden.
+  failed_when: false
 
-- name: Remove the key of a service that is switched off
+- name: Note whether one was changed
+  # Not if the app got through and saved none, or said that it hadn't begun: the keychain was locked, or its input was wrong. An
+  # item that couldn't be saved is gone: the app deletes the old one first.
+  ansible.builtin.set_fact:
+    resticbar_keys_touched: >-
+      {{ resticbar_secrets_write.rc | default(-1) not in [0, 42, 64]
+         or resticbar_secrets_write.stdout | default('') is search('(?m)^(saved|removed|could not save|could not remove)[: ]') }}
+
+- name: Say which keys were saved, and stop if one wasn't
+  # The app prints names and never a value.
+  ansible.builtin.assert:
+    that: resticbar_secrets_write.rc | default(-1) == 0
+    fail_msg: >-
+      {{ ['resticbar-helper secrets write ended with exit code ' ~ resticbar_secrets_write.rc | default('none')]
+         + (resticbar_secrets_write.stdout_lines | default([])) + (resticbar_secrets_write.stderr_lines | default([])) }}
+    success_msg: "{{ resticbar_secrets_write.stdout_lines | default([]) }}"
+
+- name: Have the app check and save the settings
+  # On its input too. The app says every mistake, one a line, and saves nothing then. Of what it saves it says each key that
+  # differed: that is what this run put back over a value set in the app.
+  ansible.builtin.command:
+    argv: ["{{ _resticbar_helper }}", settings, write]
+    stdin: "{{ _resticbar_settings_json }}"
+  timeout: 60
+  register: resticbar_settings_write
+  changed_when: "resticbar_settings_write.stdout is search('(?m)^(changed|removed): ')"
+
+- name: Say which settings this run changed or put back
+  when: resticbar_settings_write is changed
+  ansible.builtin.debug:
+    msg: "{{ resticbar_settings_write.stdout_lines }}"
+
+- name: Check the settings and the keys with the app itself
+  # What it saved, read back as a backup reads it. It lists every mistake and every key the keychain doesn't give, one a line.
+  # One of them stops every backup, so the role stops here too.
+  ansible.builtin.command:
+    argv: ["{{ _resticbar_helper }}", check-settings]
+  timeout: 150
+  changed_when: false
+
+- name: Remove the settings file and the key files of an app before 0.3.0
+  # Their content is in the preferences and in the keychain, and was read back from there just now.
   ansible.builtin.file:
-    path: "{{ _resticbar_secrets_dir }}/{{ item }}"
+    path: "{{ resticbar_support_dir }}/{{ item }}"
     state: absent
-  loop: "{{ ['healthchecks-key', 'grafana-token', 'pushover-token', 'pushover-user'] | difference(_resticbar_secret_files | map(attribute='name')) }}"
-
-- name: Write the lists of what's left out
-  # By name only, and without a diff: a pattern can be a folder's name that the caller keeps in a vault.
-  ansible.builtin.template:
-    src: excludes.j2
-    dest: "{{ resticbar_support_dir }}/{{ item }}"
-    mode: "0600"
-  loop: "{{ resticbar_exclude_files | map(attribute='name') | list }}"
-  diff: false
-
-- name: Write the settings
-  # Checked to be JSON before it replaces the file. Whether the app accepts it is for the app to say, in configure.yaml.
-  ansible.builtin.template:
-    src: settings.json.j2
-    dest: "{{ resticbar_support_dir }}/settings.json"
-    mode: "0600"
-    validate: "{{ ansible_playbook_python }} -c \"import json, sys; json.load(open(sys.argv[1]))\" %s"
+  loop: [settings.json, secrets]
   # Read by the role's test.
-  register: resticbar_settings_file
+  register: resticbar_old_files

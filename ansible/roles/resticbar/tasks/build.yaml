@@ -36,9 +36,13 @@
   register: resticbar_installed_helper
 
 - name: Decide whether the app has to be built and installed
-  # resticbar_run_complete is for reload.yaml: it becomes true at the end of a run that got through.
+  # The first four are for reload.yaml, which puts back what a run that stopped left undone: whether the run got through,
+  # whether it put the old app aside, whether it changed a key in the keychain, and whether the new app has proven itself.
   ansible.builtin.set_fact:
     resticbar_run_complete: false
+    resticbar_old_app_aside: false
+    resticbar_keys_touched: false
+    resticbar_new_app_stays: false
     resticbar_install_needed: >-
       {{ resticbar_force_install | bool
          or not resticbar_installed_helper.stat.exists
