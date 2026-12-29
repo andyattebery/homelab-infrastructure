@@ -6,6 +6,13 @@
   changed_when: "resticbar_jobs_write.stdout is search('(?m)^(written|removed): ')"
   failed_when: "resticbar_jobs_write.rc != 0 or resticbar_jobs_write.stdout is search('(?m)^could not write ')"
 
+- name: Say which backups this run removed
+  # A backup that was added in the app's settings window and isn't in resticbar_sets: this run took it away again.
+  when: "resticbar_jobs_write.stdout is search('(?m)^removed: ')"
+  ansible.builtin.debug:
+    msg: "{{ resticbar_jobs_write.stdout_lines | select('match', '^removed: ') | list }}"
+  register: resticbar_said_removed
+
 - name: Look for a start time in the job files, where no clock may start a set
   # The app at this commit writes none for a set without a schedule. This is the check that it didn't: a job file with a
   # start time would be loaded at the next login, whatever the role does.

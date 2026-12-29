@@ -13,6 +13,7 @@
       - resticbar_lock_wait_minutes is integer and resticbar_lock_wait_minutes >= 0
       - resticbar_grafana_silence_margin_minutes is integer and resticbar_grafana_silence_margin_minutes >= 0
       - resticbar_open_at_login is boolean
+      - resticbar_services_off | difference(['healthchecks', 'grafana', 'pushover']) | length == 0
       - resticbar_force_install is boolean
       - resticbar_pause_choices_days | length > 0
       - resticbar_pause_choices_days | select('integer') | select('ge', 1) | select('le', 365) | list | length == resticbar_pause_choices_days | length
@@ -22,7 +23,8 @@
       resticbar_repository and resticbar_password; at least one entry in resticbar_sets; and for each entry of
       resticbar_exclude_files a name of small letters, digits and hyphens that isn't secrets, state or installed-version
       (README, Inputs). The two numbers of minutes are whole numbers, resticbar_open_at_login and resticbar_force_install
-      true or false, resticbar_pause_choices_days whole days from 1 to 365, and each of resticbar_apples_own_folders a
+      true or false, resticbar_pause_choices_days whole days from 1 to 365, resticbar_services_off names of healthchecks, grafana and
+      pushover, and each of resticbar_apples_own_folders a
       folder that starts with ~/Library/ and has no wildcard.
     quiet: true
 

@@ -8,7 +8,8 @@
 - name: Have the app save the repository's address, its password and the services' keys in the keychain
   # On its input. Without pipelining Ansible writes a module's arguments, here the keys, into a file under ~/.ansible/tmp
   # for as long as the task runs. The app saves only what it can't read or what differs. A new build can't read what the one
-  # before it saved, so after an install that is all of them. It waits 20 seconds for the keychain at most, and stops then.
+  # before it saved, so after an install that is all of them. It waits 20 seconds for the keychain at most, and stops then. Before that it waits up to 70 seconds
+  # for a change that is being saved in the app's window.
   ansible.builtin.command:
     argv: ["{{ _resticbar_helper }}", secrets, write]
     stdin: "{{ _resticbar_secrets | to_json }}"
@@ -43,7 +44,8 @@
   ansible.builtin.command:
     argv: ["{{ _resticbar_helper }}", settings, write]
     stdin: "{{ _resticbar_settings_json }}"
-  timeout: 60
+  # It waits up to 70 seconds for a change that is being saved in the app's window.
+  timeout: 90
   register: resticbar_settings_write
   changed_when: "resticbar_settings_write.stdout is search('(?m)^(changed|removed): ')"
 

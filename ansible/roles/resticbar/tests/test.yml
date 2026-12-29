@@ -130,7 +130,8 @@
                     f="$T/LaunchAgents/$L.$s.plist"
                     if [ -e "$T/schedule-anyway" ]; then echo '<key>StartCalendarInterval</key>' > "$f"; echo "written: $L.$s.plist"; continue; fi
                     if [ -e "$f" ]; then echo "unchanged: $L.$s.plist"; else touch "$f"; echo "written: $L.$s.plist"; fi
-                  done ;;
+                  done
+                  if [ -e "$T/removes" ]; then echo "removed: $L.music.plist, its set is gone from the settings"; fi ;;
                 "jobs load")
                   for s in home containers; do
                     if [ -e "$T/refuse-load" ]; then echo "launchd refused to load $L.$s"
@@ -863,6 +864,54 @@
           loop: [first, second]
           loop_control:
             loop_var: turn
+
+        - name: "19: nothing was said to be removed"
+          ansible.builtin.assert:
+            that: resticbar_said_removed is skipped
+            quiet: true
+
+        # ---------- 20. a backup that was added in the app, and a service that is off though its values are there ----------
+        - name: "20: have the app remove a set"
+          ansible.builtin.file:
+            path: "{{ t }}/removes"
+            state: touch
+            mode: "0644"
+
+        - name: "20: run the role"
+          ansible.builtin.include_tasks: case.yml
+          vars:
+            case: a set of the app's own and services that are off
+            resticbar_version: "{{ two }}"
+            resticbar_scheduled: true
+            resticbar_services_off: [healthchecks, pushover]
+
+        - name: "20: check"
+          ansible.builtin.assert:
+            that:
+              - "resticbar_said_removed.msg == ['removed: ' ~ label ~ '.music.plist, its set is gone from the settings']"
+              - resticbar_jobs_write is changed
+              - settings.keys() | sort == ['grafana', 'openAtLogin', 'pauseChoicesDays', 'repository', 'restic', 'sets', 'version']
+              - keys.keys() | sort == ['grafana-token', 'password', 'repository']
+            success_msg: "{{ resticbar_said_removed.msg }}"
+
+        - name: "20: a service the role doesn't know"
+          block:
+            - name: "20: run the role, which has to stop at its inputs"
+              ansible.builtin.include_tasks: case.yml
+              vars:
+                case: a service the role doesn't know
+                resticbar_version: "{{ two }}"
+                resticbar_scheduled: true
+                resticbar_services_off: [telegram]
+
+            - name: "20: it didn't stop"
+              ansible.builtin.fail:
+                msg: "The role took a service that it doesn't know."
+          rescue:
+            - name: "20: it stopped at its inputs"
+              ansible.builtin.assert:
+                that: ansible_failed_task.name == 'Check the required inputs'
+                quiet: true
 
       always:
         - name: Remove the scratch folder

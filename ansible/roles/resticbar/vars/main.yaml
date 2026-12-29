@@ -17,10 +17,10 @@ _resticbar_settings_json: "{{ lookup('ansible.builtin.template', 'settings.json.
 _resticbar_secrets: >-
   {{ [{'key': 'repository', 'value': resticbar_repository},
       {'key': 'password', 'value': resticbar_password},
-      {'key': 'healthchecks-key', 'value': resticbar_healthchecks_api_key},
-      {'key': 'grafana-token', 'value': resticbar_grafana_token},
-      {'key': 'pushover-token', 'value': resticbar_pushover_token},
-      {'key': 'pushover-user', 'value': resticbar_pushover_user_key}]
+      {'key': 'healthchecks-key', 'value': resticbar_healthchecks_api_key if 'healthchecks' not in resticbar_services_off else ''},
+      {'key': 'grafana-token', 'value': resticbar_grafana_token if 'grafana' not in resticbar_services_off else ''},
+      {'key': 'pushover-token', 'value': resticbar_pushover_token if 'pushover' not in resticbar_services_off else ''},
+      {'key': 'pushover-user', 'value': resticbar_pushover_user_key if 'pushover' not in resticbar_services_off else ''}]
      | selectattr('value') | items2dict }}
 # The app and the helper inside it, each with the identifier its signature has to carry.
 _resticbar_signed:

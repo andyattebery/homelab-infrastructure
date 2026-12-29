@@ -1,0 +1,175 @@
+---
+# What ResticBar (roles/resticbar) backs up and which services it uses: what can be changed in its settings window. Each run of the
+# Mac's playbook puts these values back over a change made there. To keep such changes, on the Mac:
+#
+#   cd ansible
+#   .venv/bin/python scripts/resticbar-changes.py
+#
+# It writes them into this file. Comments and the order stay.
+
+# What is left out of the Mac's backups, below the home folder. resticprofile's role reads this list too.
+mac_backup_excludes:
+  - Library/Caches
+  - Library/CloudStorage
+  # OrbStack's disk, a file that claims to be 8 TB, and its view of the same data, a network mount.
+  - Library/Group Containers/HUAQ24HBR6.dev.orbstack/data
+  - OrbStack
+  # On nas-01 already, and backed up from there: the photos in Immich, and Syncthing's folders.
+  - Pictures/Photos Library.photoslibrary
+  - Syncthing
+  - "{{ restic_excluded_folder }}"
+  # Left out by choice (2026-12-23): macOS downloads its moving wallpapers again, and the backups of an iPhone or iPad
+  # made on this Mac stay on this Mac only.
+  - Library/Application Support/com.apple.wallpaper/aerials/videos
+  - Library/Application Support/MobileSync/Backup
+  # Unreadable, and one unreadable item fails every run (dry run, 2026-12-23). These belong to root: vim's history after a
+  # sudo vim, Adobe's licences and a flag of its, and a Control Center setting.
+  - .viminfo
+  - Library/NGL
+  - Library/Application Support/Adobe/.adobefeatureflagnotification
+  - Library/Group Containers/group.com.apple.secure-control-center-preferences/Library/Preferences/group.com.apple.secure-control-center-preferences.av.plist
+  # Empty markers of macOS's file syncing that nobody may open, and Xcode's mounted view of connected devices.
+  - Library/Application Support/FileProvider/*/wharf/tombstone
+  - Library/Developer/CoreDevice/DeviceFS
+  # macOS's own files that nobody can open while the screen is locked, so runs on a locked Mac fail on them (first
+  # backup, 2026-12-23): Spotlight's index, Maps, a location service and pictures of widgets. Biome and
+  # DuetExpertCenter, in the last group below, have such files too.
+  - Library/Metadata/CoreSpotlight
+  - Library/Containers/com.apple.Maps/Data/Maps
+  - Library/Containers/com.apple.Maps/Data/Library/Maps/ReportAProblem
+  - Library/Daemon Containers/*/Data/com.apple.milod
+  - Library/Containers/*/Data/SystemData/com.apple.chrono
+  # Siri's compiled speech models, which it makes again at every login. macOS lets no other program open them, whether
+  # the screen is locked or not, so every run since the login of 2026-12-26 failed. Only Siri's folder, so that such a
+  # file of another app's still makes a run fail.
+  - Library/Group Containers/group.com.apple.CoreSpeech/Caches/*
+  # Left out by choice (2026-12-23): all of it comes back by itself or can be made again, and settings and own files
+  # are in other folders, which stay. The reasons are in research/mac-backup/design.md.
+  # Outside Library: a map project's output, which its scripts make again in about 2 hours, LM Studio's models and
+  # engines, and what developer tools downloaded.
+  - Projects/meshtastic-maps/work
+  - .lmstudio/models
+  - .lmstudio/extensions/backends
+  - .cache
+  - .npm
+  - .nuget/packages
+  - go/pkg
+  # Programs and downloads that apps fetch again. webdeploy is Fusion itself; designs that aren't uploaded yet are
+  # in "Autodesk Fusion 360". Claude's sessiondata.img, the disk with its tasks' files, stays.
+  - Library/Application Support/Adobe/CameraRaw/ModelZoo
+  - Library/Application Support/Autodesk/webdeploy
+  - Library/Application Support/BambuStudio/plugins
+  - Library/Application Support/Claude/claude-code
+  - Library/Application Support/Claude/claude-code-fixed
+  - Library/Application Support/Claude/claude-code-vm
+  - Library/Application Support/Claude/vm_bundles/claudevm.bundle/initrd*
+  - Library/Application Support/Claude/vm_bundles/claudevm.bundle/rootfs.img*
+  - Library/Application Support/Claude/vm_bundles/claudevm.bundle/vmlinuz*
+  - Library/Application Support/Code/CachedExtensionVSIXs
+  - Library/Application Support/Code/User/globalStorage/ms-dotnettools.vscode-dotnet-runtime
+  - Library/Application Support/OrcaSlicer/ota
+  - Library/Application Support/OrcaSlicer/plugins
+  - Library/Application Support/RetroArch/assets
+  - Library/Application Support/RetroArch/database
+  - Library/Application Support/Signal/update-cache
+  - Library/Application Support/Sikarugir/Template
+  - Library/Application Support/Steam/Steam.AppBundle
+  - Library/Application Support/com.apple.mobileAssetDesktop
+  - Library/Application Support/discord/app-[0-9]*
+  - Library/Application Support/discord/download
+  - Library/Containers/com.microsoft.teams2/Data/Library/Application Support/*
+  - Library/Developer/Xcode/iOS DeviceSupport
+  - Library/Group Containers/243LU875E5.groups.com.apple.podcasts/Library/Cache
+  # Caches, temporary files and logs. A trailing /* keeps the empty folder: macOS makes it for every sandboxed app.
+  - Library/Application Support/BambuStudio/log
+  - Library/Application Support/Claude/Cache.noindex
+  - Library/Application Support/Claude/Partitions/*/Cache.noindex
+  - Library/Application Support/Claude/Partitions/*/Code Cache.noindex
+  - Library/Application Support/Claude/Shared Dictionary
+  - Library/Application Support/Code/Cache
+  - Library/Application Support/Code/CachedData
+  - Library/Application Support/Code/WebStorage/*/CacheStorage
+  - Library/Application Support/Code/logs
+  - Library/Application Support/Slack/Cache
+  - Library/Application Support/Slack/Code Cache
+  - Library/Application Support/Slack/Service Worker/CacheStorage
+  - Library/Application Support/Slack/logs
+  - Library/Application Support/com.adobe.dunamis
+  - Library/Application Support/discord/Cache
+  - Library/Application Support/discord/logs
+  - Library/Containers/*/Data/Library/Caches/*
+  - Library/Containers/*/Data/Library/Logs/*
+  - Library/Containers/*/Data/tmp/*
+  - Library/Group Containers/*/Library/Caches/*
+  - Library/Group Containers/*/Library/Logs/*
+  - Library/Logs
+  - Library/Messages/Caches
+  - Library/Safari/Favicon Cache
+  - Library/Safari/Metadata Cache
+  - Library/Safari/Touch Icons Cache
+  - Library/WebKit/com.adobe.Photoshop/WebsiteDataStore/*/NetworkCache
+  # Databases that are rewritten all the time and rebuilt from elsewhere: iStat's graphs, Syncthing's index, and
+  # Reeder's articles, which FreshRSS has. Never restore an old Syncthing index: Syncthing could then delete files.
+  - Library/Application Support/Syncthing/index-v2
+  - Library/Application Support/iStat Menus 7/history
+  - Library/Containers/com.reederapp.5.macOS/Data/Library/Application Support/*
+  # What macOS works out from other data. It marks Biome, PersonalizationPortrait, Suggestions, Trial and the photo
+  # library as not to be backed up. Daemon Containers can't go whole: Siri's chats are in there.
+  - Library/Biome
+  - Library/Daemon Containers/*/Data/CompiledModels
+  - Library/Daemon Containers/*/Data/Library/Caches/*
+  - Library/Daemon Containers/*/Data/Library/HybridSearch
+  - Library/DuetExpertCenter
+  - Library/Group Containers/group.com.apple.SiriTTS/BNNSModels
+  - Library/IntelligencePlatform
+  - Library/PersonalizationPortrait
+  - Library/Photos/Libraries/Syndication.photoslibrary
+  - Library/Suggestions
+  - Library/Trial
+  # Folders that programs fill and empty while they work: a file that vanishes while restic lists its folder fails the run.
+  # Ansible's own temporary files, from every run on this Mac, and Xcode's build cache. Both come back by themselves.
+  - .ansible/tmp
+  - Library/Developer/Xcode/DerivedData
+  # ResticBar's own state files. During a backup it rewrites one of them twice a second, each time through a file beside it
+  # that is renamed, and a file that vanishes while restic lists the folder fails the run. The app makes the folder again.
+  - Library/Application Support/ResticBar/state
+
+# The lists by name, each a file in the app's folder, and the backups that use them.
+resticbar_exclude_files:
+  - name: excludes
+    patterns: "{{ mac_backup_excludes }}"
+  # What has a backup of its own, which the home folder's backup leaves out.
+  - name: excludes-separate
+    patterns:
+      - Library/Containers
+
+resticbar_sets:
+  - name: home
+    title: Home
+    paths: ["~"]
+    exclude_files: [excludes, excludes-separate]
+    schedule:
+      - minute: 0
+  - name: containers
+    title: Containers
+    paths: ["~/Library/Containers"]
+    exclude_files: [excludes]
+    schedule:
+      - hour: 12
+        minute: 30
+
+# backup-01's three jobs for the Mac's backups, by their checks' names in Healthchecks.
+resticbar_healthchecks_url: "https://healthchecks.{{ tailscale_tailnet }}"
+resticbar_healthchecks_checks:
+  - "{{ inventory_hostname }}-backup-cleanup"
+  - "{{ inventory_hostname }}-backup-test-restore"
+  - "{{ inventory_hostname }}-backup-read-data"
+
+# A pause silences the one alert rule Grafana's token has a right on. The token is for that rule's folder, and Grafana
+# checks the right by this matcher.
+resticbar_grafana_url: "https://grafana.{{ tailscale_tailnet }}"
+resticbar_grafana_matchers:
+  - name: __alert_rule_uid__
+    value: restic-backup-stale
+    isRegex: false
+    isEqual: true

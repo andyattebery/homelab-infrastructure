@@ -23,7 +23,7 @@ Required:
   - `name`, in small letters, digits and hyphens. It is part of the launchd job's label and of file names.
   - `title`, what the menu shows.
   - `paths`. `~` is the home folder. A path that doesn't exist makes the app refuse the settings, and the run stops
-    before anything is replaced.
+    before anything is replaced. One that goes missing later fails that set's backups only.
   - `schedule`, in the app's form: a list of entries with any of `minute`, `hour`, `day`, `weekday` and `month`. Also
     needed while `resticbar_scheduled` is false, so that the change to true is that one variable.
   - `exclude_files`, default none: names from `resticbar_exclude_files`.
@@ -70,6 +70,9 @@ Optional:
   keeps them closed to every other program: the app names such a file in its menu and doesn't count the backup as failed.
   Besides the places the app knows by itself. Each starts with `~/Library/` and has no wildcard. A folder that holds the
   user's own files there would hide that one of them can't be backed up.
+- `resticbar_services_off`, default `[]`. Services that are off though their values are there: `healthchecks`, `grafana`,
+  `pushover`. The app gets neither the values nor the key of one that is named here, and its window can't switch it on again:
+  Healthchecks and Pushover can be typed anew there, Grafana can't. Another name stops the run.
 - The three services. Each is on with all of its values and off with none of them; some of them stops the run at its
   first tasks.
   - `resticbar_healthchecks_url`, `resticbar_healthchecks_api_key`, `resticbar_healthchecks_checks`: the menu's line for the
@@ -93,47 +96,55 @@ From the Mac's playbook:
   ansible.builtin.import_role:
     name: resticbar
   vars:
-    resticbar_version: 3354f2fa0550411a2cba2778a2ab13af0a12489c
+    resticbar_version: 14b98711d87409645510bd128f4be5b8d6fd0d51
     resticbar_scheduled: "{{ mac_backup_scheduler == 'resticbar' }}"
     resticbar_repository: "{{ mac_backup_repository }}"
     resticbar_password: "{{ restic_client_macos_password }}"
-    resticbar_exclude_files:
-      - name: excludes
-        patterns: "{{ mac_backup_excludes }}"
-      - name: excludes-separate
-        patterns:
-          - Library/Containers
-    resticbar_sets:
-      - name: home
-        title: Home
-        paths: ["~"]
-        exclude_files: [excludes, excludes-separate]
-        schedule:
-          - minute: 0
-      - name: containers
-        title: Containers
-        paths: ["~/Library/Containers"]
-        exclude_files: [excludes]
-        schedule:
-          - hour: 12
-            minute: 30
-    resticbar_healthchecks_url: "https://healthchecks.{{ tailscale_tailnet }}"
     resticbar_healthchecks_api_key: "{{ healthchecks_readonly_api_key }}"
-    resticbar_healthchecks_checks:
-      - "{{ inventory_hostname }}-backup-cleanup"
-      - "{{ inventory_hostname }}-backup-test-restore"
-      - "{{ inventory_hostname }}-backup-read-data"
-    resticbar_grafana_url: "https://grafana.{{ tailscale_tailnet }}"
-    resticbar_grafana_matchers:
-      - name: __alert_rule_uid__
-        value: restic-backup-stale
-        isRegex: false
-        isEqual: true
     resticbar_pushover_user_key: "{{ pushover_user_key }}"
 ```
 
-`resticbar_grafana_token` and `resticbar_pushover_token` come from the host's variables, and so does `mac_backup_scheduler`,
-which says whether this app or another program has the backups' start times.
+And from the host's variables, in a file of their own, what can be changed in the app's settings window:
+
+```yaml
+resticbar_exclude_files:
+  - name: excludes
+    patterns: "{{ mac_backup_excludes }}"
+  - name: excludes-separate
+    patterns:
+      - Library/Containers
+
+resticbar_sets:
+  - name: home
+    title: Home
+    paths: ["~"]
+    exclude_files: [excludes, excludes-separate]
+    schedule:
+      - minute: 0
+  - name: containers
+    title: Containers
+    paths: ["~/Library/Containers"]
+    exclude_files: [excludes]
+    schedule:
+      - hour: 12
+        minute: 30
+
+resticbar_healthchecks_url: "https://healthchecks.{{ tailscale_tailnet }}"
+resticbar_healthchecks_checks:
+  - "{{ inventory_hostname }}-backup-cleanup"
+  - "{{ inventory_hostname }}-backup-test-restore"
+  - "{{ inventory_hostname }}-backup-read-data"
+
+resticbar_grafana_url: "https://grafana.{{ tailscale_tailnet }}"
+resticbar_grafana_matchers:
+  - name: __alert_rule_uid__
+    value: restic-backup-stale
+    isRegex: false
+    isEqual: true
+```
+
+`resticbar_grafana_token` and `resticbar_pushover_token` come from the host's variables too, and so does
+`mac_backup_scheduler`, which says whether this app or another program has the backups' start times.
 
 ## What a run does
 
@@ -208,8 +219,15 @@ input of `resticbar-helper settings write`. The app checks them and saves nothin
 never replace right ones: a key it doesn't know, or one it misses, is a mistake too. The run then stops with the app's own
 list of what is wrong.
 
-**Whoever saved last wins.** Each run puts the playbook's values back over what was set in the app, and says which:
-"Say which settings this run changed or put back" lists them as `changed: <key>` and `removed: <key>`.
+**Whoever saved last wins.** Nearly all of it can be changed in the app's settings window, the lists of what is left out
+too. Each run puts the playbook's values back over that, and says which:
+- "Say which settings this run changed or put back" lists them as `changed: <key>` and `removed: <key>`;
+- "Say which backups this run removed" names a backup that was added in the window: the run takes its job away. Its backups
+  stay in the repository;
+- a list is written anew by "Write the lists of what's left out", which names the file.
+
+The window doesn't say what differs from the last run's values. The script in "Keeping what was changed in the window" does, with
+`--dry-run`.
 
 **The keys are in the login keychain,** as six items named "ResticBar: …": the repository's address with its login, its
 password, and the services' keys. The role hands them over the same way, to `resticbar-helper secrets write`. The app saves
@@ -227,8 +245,41 @@ has read everything back from the preferences and the keychain.
 
 In the app's folder, `~/Library/Application Support/ResticBar`, readable only by the user:
 - one file for each entry of `resticbar_exclude_files`, under its name: restic reads such a list from a file.
+- `excluded-<set>`, the app's own: what was excluded in the window for one backup alone. It stays when a run removes it from the
+  backup's lists, unused.
 - `installed-version`, the commit and the certificate of the app that is installed.
 - `state`, the app's own. It leaves that folder out of every backup by itself.
+
+## Keeping what was changed in the window
+
+`scripts/resticbar-changes.py` writes it into the file of host variables above, so that the next run keeps it. Run it on the
+Mac, from `ansible/`:
+
+```
+.venv/bin/python scripts/resticbar-changes.py --dry-run
+.venv/bin/python scripts/resticbar-changes.py
+```
+
+It asks the app what differs from what the last run handed it, edits that file line by line, and renders this role's
+templates with the result. Its last line says whether the next run would still change anything in the app. The first form
+writes nothing. It commits nothing either.
+
+- **It names every value that is new in the file,** under "Would be public". Whoever commits the file asks the owner about
+  each first: in the repo as it is, or as a variable from the vault.
+- **It can't carry over a password or a key.** Those come from 1Password. It names the item: the owner puts the new value in
+  there, and the vault is made anew, before the next run. Else that run puts the old one back.
+- **It leaves alone** a value that was changed in the repo and in the window since the last run, and an entry of a list that is
+  outside the home folder. It names each, and ends with exit code 1. A run of the playbook would put the repo's value over the
+  window's: change it in one of the two by hand first.
+- **Other changes of the repo's own stay,** also those that the script wrote earlier. So it can be run after each change, with
+  no playbook run in between. An entry that it wrote and that is then taken back in the window has to be taken out by hand.
+- **A service that was switched off** gets into `resticbar_services_off`. The next run then takes its values and its key away from
+  the app, so it can't be switched on again in the window alone.
+- **A backup's folders, its coming and going, and `resticbar_host` are known elsewhere too:** whatever cleans up the
+  repository and tests restores by folder, and an alert on missing backups. The script lists those lines and changes none of
+  them. An alert goes on about the old folders or name for as long as backups under them exist, unless it leaves them out.
+
+Its test is `tests/resticbar-changes`.
 
 ## When a run fails
 
@@ -239,9 +290,10 @@ In the app's folder, `~/Library/Application Support/ResticBar`, readable only by
 | "Wait until launchd has let go of them" | the old app is in its place, and its jobs are loaded again. A job didn't end in 90 seconds | look for a restic that hangs, and run again |
 | "Put the built app in its place", or the check of its signatures | the old app is back in its place, and its jobs are loaded again | read the task's output, and run again: the next run builds and installs |
 | "Say which keys were saved, and stop if one wasn't" | the last task says which app is in its place. With the new one, each backup fails with "no password from the keychain" until a run gets through | its lines say which key, and why. Run again |
+| any task that has the app save or load something, with "another program is changing ResticBar's settings" | a change in the app's window took over 70 seconds | run again |
 | "Have the app check and save the settings" | the settings that were saved before still stand. After an install the new app is in its place with them | its lines say what is wrong. Correct the inputs and run again |
 | "Check the settings and the keys with the app itself" | after an install the new app is in its place, and each backup fails with what this task said | run again |
-| "Have the app load its jobs", with "launchd refused to load" | the job is switched off in System Settings' Background App Activity list. Or its file changed while its backup was running: the app waits 5 seconds for a job to end, and a backup has 60 to stop | switch `resticbar-helper` on there, and macOS loads the jobs by itself. Or run again once the backup has ended |
+| "Have the app load its jobs", with "launchd refused to load" | the job is switched off in System Settings' Background App Activity list. Or its backup didn't stop: the app waits 65 seconds for a job to end before it loads it anew | switch `resticbar-helper` on there, and macOS loads the jobs by itself. Or run again once the backup has ended, or click "Try Again" in the app's settings, beside the backup's schedule |
 | "Stop if a job file had a start time" | the pinned commit writes a start time for a set without a schedule. Those job files are removed and their jobs unloaded | pin a commit of the app that takes an empty schedule |
 
 **In two cases nothing on the Mac says that no backup runs:** launchd refused the jobs, or the run itself was killed after
@@ -258,7 +310,7 @@ Run it again: the next run loads the jobs whether it gets through or not, and mo
 program the role starts and for the app's helper. It covers what the role decides and in which order: when it builds, that
 nothing is unloaded or replaced before the built app's signatures and the settings check, unload before replace and load
 after, what a stopped run puts back and when the old app stays away, that a job file with a start time stops a run where none
-may be, the settings for each choice, and that no key shows in a run's output, in a file of Ansible's or in the list of the
+may be, the settings for each choice, a service that is off though its values are there, a backup that the app removes, and that no key shows in a run's output, in a file of Ansible's or in the list of the
 running programs while it is handed over. `tests/case.yml` refuses to run with a path outside
 the scratch folder.
 

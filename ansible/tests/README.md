@@ -296,6 +296,8 @@ tests/claude-desktop/run.sh
 .venv/bin/pytest roles/textfile_collector_restic/tests/ -q
 # ComfyUI's local-patches startup hook (files/htpc-01/comfyui/local-patches/); needs `git`
 .venv/bin/pytest tests/comfyui_local_patches/ -q
+# scripts/resticbar-changes.py, against a made-up repo and a stand-in for the app. It also reads the real values file
+.venv/bin/pytest tests/resticbar-changes/ -q
 ```
 
 ## Role resolution: the thing that bites first

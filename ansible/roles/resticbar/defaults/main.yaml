@@ -42,7 +42,9 @@ resticbar_pause_choices_days: [1, 3, 7]
 # is named in the menu and doesn't fail a backup. Besides the ones the app knows by itself. Empty, the key is left out.
 resticbar_apples_own_folders: []
 resticbar_open_at_login: true
-# Each of the three services is switched on by naming all of its values, and off by leaving all of them empty.
+# Each of the three services is switched on by naming all of its values, and off by leaving all of them empty, or by its name
+# in this list: healthchecks, grafana, pushover. Then its values can stay, and the app gets none of them.
+resticbar_services_off: []
 resticbar_healthchecks_url: ""
 resticbar_healthchecks_api_key: ""
 resticbar_healthchecks_checks: []

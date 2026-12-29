@@ -19,16 +19,16 @@
   ],
   "pauseChoicesDays": {{ resticbar_pause_choices_days | to_json }},
   "openAtLogin": {{ resticbar_open_at_login | bool | to_json }}{% if resticbar_apples_own_folders | length > 0 %},
-  "applesOwnFolders": {{ resticbar_apples_own_folders | to_json }}{% endif %}{% if resticbar_healthchecks_url | length > 0 %},
+  "applesOwnFolders": {{ resticbar_apples_own_folders | to_json }}{% endif %}{% if resticbar_healthchecks_url | length > 0 and 'healthchecks' not in resticbar_services_off %},
   "healthchecks": {
     "url": {{ resticbar_healthchecks_url | to_json }},
     "checks": {{ resticbar_healthchecks_checks | to_json }}
-  }{% endif %}{% if resticbar_grafana_url | length > 0 %},
+  }{% endif %}{% if resticbar_grafana_url | length > 0 and 'grafana' not in resticbar_services_off %},
   "grafana": {
     "url": {{ resticbar_grafana_url | to_json }},
     "matchers": {{ resticbar_grafana_matchers | to_json }},
     "silenceMarginMinutes": {{ resticbar_grafana_silence_margin_minutes | int }}
-  }{% endif %}{% if resticbar_pushover_token | length > 0 %},
+  }{% endif %}{% if resticbar_pushover_token | length > 0 and 'pushover' not in resticbar_services_off %},
   "pushover": true{% endif %}
 
 }
