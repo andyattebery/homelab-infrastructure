@@ -2,7 +2,9 @@
 
 Installs ResticBar, the Mac's backup app (https://github.com/andyattebery/resticbar), from a fixed commit of its repo: Xcode
 builds it, the owner's certificate signs it, and the role hands it its settings and keys. The app starts restic for each
-backup, shows what the backups are doing in the menu bar, and holds the Full Disk Access.
+backup, shows what the backups are doing in the menu bar, and holds the Full Disk Access. From the commit of the restore window on
+(version 0.5.0), "Backups…" in its menu opens a window with every backup and its folders, from which files are restored into a new
+folder under `~/Restored`.
 
 ## Status: Production
 
@@ -96,7 +98,7 @@ From the Mac's playbook:
   ansible.builtin.import_role:
     name: resticbar
   vars:
-    resticbar_version: 14b98711d87409645510bd128f4be5b8d6fd0d51
+    resticbar_version: 07d2ca7ffe0bf8816e985d550e44bec26ef50b0a
     resticbar_scheduled: "{{ mac_backup_scheduler == 'resticbar' }}"
     resticbar_repository: "{{ mac_backup_repository }}"
     resticbar_password: "{{ restic_client_macos_password }}"
