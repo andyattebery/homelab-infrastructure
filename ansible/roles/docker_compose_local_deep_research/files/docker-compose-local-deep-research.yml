@@ -2,8 +2,8 @@
 # local-deep-research: web research assistant that treats search as a pipeline stage
 # rather than a tool call the model may decline. Vendored from upstream's
 # docker-compose.yml (github.com/LearningCircuit/local-deep-research) with the bundled
-# ollama and searxng services removed -- llama-swap on htpc-01 serves the model and this
-# host already runs SearXNG.
+# ollama and searxng services removed -- llama-swap on another host serves the model, and
+# this host already runs SearXNG.
 services:
   local-deep-research:
     container_name: local-deep-research
@@ -62,13 +62,12 @@ services:
       # LDR_APP_ALLOW_REGISTRATIONS deliberately NOT set, leaving upstream's default of
       # open self-signup. Upstream's reverse-proxy guide advises closing it, but that
       # advice is scoped to "if you expose LDR publicly" -- this host is LAN-only behind
-      # split-horizon DNS, the same posture as Onyx on media-01. Revisit if this
-      # hostname ever becomes internet-reachable.
+      # split-horizon DNS. Revisit if this hostname ever becomes internet-reachable.
       # SearXNG already runs on this host, reached by container name over the shared
       # network. Being able to do that instead of a cross-host Traefik round trip is the
-      # reason this lands on docker-01 rather than alongside Onyx on media-01.
+      # reason this runs on the same host as SearXNG.
       - LDR_SEARCH_ENGINE_WEB_SEARXNG_DEFAULT_PARAMS_INSTANCE_URL=http://searxng:8080
-      # llama-swap on htpc-01, cross-host over TLS.
+      # llama-swap, cross-host over TLS.
       #
       # NOTE: every LDR_* env var here LOCKS that setting and removes it from the web UI
       # entirely -- upstream calls them "permanent overrides", not defaults. So only the

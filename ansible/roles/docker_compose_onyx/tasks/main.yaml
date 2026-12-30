@@ -100,8 +100,8 @@
       # chunks, not a total request timeout (onyx/llm/multi_llm.py:358), and the first
       # chunk cannot arrive until llama-swap has cold-loaded the model AND finished
       # prefill. Measured: a ~10 GiB cold load is 39 s and a 22.5k-token prefill ~18 s,
-      # so the worst case lands around 57 s against a 60 s limit. htpc-01 has 32 GB RAM
-      # against 20 GB of GGUFs, so after a sleep, reboot or model swap the file really
+      # so the worst case lands around 57 s against a 60 s limit. The model host had 32 GB
+      # RAM against 20 GB of GGUFs, so after a sleep, reboot or model swap the file really
       # is read from disk. Reached both api_server and background via the .env file.
       LLM_SOCKET_READ_TIMEOUT: "{{ onyx_llm_socket_read_timeout }}"
       # Sampling temperature Onyx sends on every completion. Onyx's default is 0

@@ -21,28 +21,26 @@ the goal has already cost real time.
 
 ## Architecture
 
-**Two harnesses are deployed.** local-deep-research is the chosen one; Onyx stays up as
-the comparison baseline. Both drive the same SearXNG and the same llama-swap.
+**local-deep-research is the harness.** Onyx was the comparison baseline on media-01, on the same
+SearXNG and the same llama-swap, and was removed on 2026-12-29. What this file says about
+Onyx is about the comparison.
 
 ```
-        browser                                   browser
-           │ https://local-deep-research.$DOMAIN     │ https://onyx.$DOMAIN
-           ▼                                         ▼
-  ┌──────────────────────── docker-01      ┌──────────────────── media-01 (24/7, Ubuntu)
-  │  traefik ──► local-deep-research       │  traefik ──► onyx-nginx ──► onyx-web-server
-  │              (search → crawl →         │                    └──────► onyx-api-server
-  │               cited answer, fixed      │                             (agent loop)
-  │               pipeline stages)         │  onyx-background · postgres · opensearch
-  │                                        │  onyx-{inference,indexing}-model-server
-  │  SearXNG  ◄────────────────────────────┤  onyx-code-interpreter
-  │  (JSON API, no key)                    │
-  └──────────┬─────────────────────────────┴──────────┬──────────────────────────────
-             │ web search (both harnesses)            │ chat completions (both)
-             ▼                                        ▼
-        SearXNG on docker-01              htpc-01: llama-swap ──► llama-server
-                                          (Caddy + TLS, RX 9070 XT 16 GB)
-                                          gemma-4-12b-it · qwen3.5-9b · qwen3-14b
-                                          (hot-swapped — never two at once)
+        browser
+           │ https://local-deep-research.$DOMAIN
+           ▼
+  ┌──────────────────────── docker-01
+  │  traefik ──► local-deep-research
+  │              (search → crawl → cited answer, fixed pipeline stages)
+  │                 │
+  │                 └──► SearXNG (JSON API, no key)
+  └──────────┬───────────────────────
+             │ chat completions
+             ▼
+        htpc-01: llama-swap ──► llama-server
+        (Caddy + TLS, RX 9070 XT 16 GB)
+        gemma-4-12b-it · qwen3.5-9b · qwen3-14b
+        (hot-swapped — never two at once)
 ```
 
 **Why LDR:** Onyx makes "should I search?" a model decision, and a 12B model answers *no*
@@ -76,37 +74,34 @@ Upstream behaviour; no knob here changes it.
 
 Notable properties, all verified rather than assumed:
 
-- **htpc-01 sleeps.** Onyx stays up; only generation fails while it is asleep. Wake is
+- **htpc-01 sleeps.** local-deep-research stays up; only generation fails while it is asleep. Wake is
   Wake-on-LAN (MAC from `ip link` on the host), ~12 s.
 - **The GPU has three exclusive consumers** — ComfyUI, llama-server, gaming. They cannot
   share 16 GB. `gpu-mode` arbitrates; boot policy persists via a Quadlet `[Install]`
   drop-in.
-- **Only one model loads per query.** Onyx resolves a single model id per conversation,
-  so no ~10 GiB swap happens mid-query.
-- **The A4000 on media-01 does almost nothing** for this workload. It exists to embed
-  documents during indexing, and nothing is indexed.
+- **Onyx loaded only one model per query.** It resolves a single model id per conversation,
+  so no ~10 GiB swap happened mid-query.
 
 ---
 
 ## Current state
 
-**Deployment: three hosts working.**
+**Deployment: two hosts working.**
 
-| | htpc-01 | docker-01 | media-01 |
-|---|---|---|---|
-| service | llama-swap (**Vulkan/RADV** since 2026-08-01), `gpu-mode llm`, ComfyUI stopped | **local-deep-research** + SearXNG + traefik | Onyx, 10 containers healthy |
-| role | inference for both harnesses | **the chosen harness** | comparison baseline |
-| models | gemma-4-12b-it (default) · qwen3.5-9b (`Q8_0`) · **gemma-4-26b-a4b** · qwen3-14b | — (model is a per-call argument) | — |
-| context | gemma **65536** · qwen3.5-9b **65536** · gemma-4-26b-a4b **65536** · qwen3-14b **32768** | — | `max_input_tokens` 55296 / 22528, per model |
-| key flags | `-fa 1`, `-np 1`, `--no-context-shift`, `--reasoning-budget 4096`, `ttl 900` | `programmatic_mode=True` needs no auth | `LLM_SOCKET_READ_TIMEOUT 300`, `GEN_AI_TEMPERATURE 1.0` |
-| verified | suspend/resume, `pqup`, cross-host TLS, hot-swap, no VRAM thrashing, `hf` CLI downloads | healthy behind traefik; `source-based` searched 2/2 | GPU passthrough, seeding, SearXNG reachable |
+| | htpc-01 | docker-01 |
+|---|---|---|
+| service | llama-swap (**Vulkan/RADV** since 2026-08-01), `gpu-mode llm`, ComfyUI stopped | **local-deep-research** + SearXNG + traefik |
+| role | inference | **the chosen harness** |
+| models | gemma-4-12b-it (default) · qwen3.5-9b (`Q8_0`) · **gemma-4-26b-a4b** · qwen3-14b | — (model is a per-call argument) |
+| context | gemma **65536** · qwen3.5-9b **65536** · gemma-4-26b-a4b **65536** · qwen3-14b **32768** | — |
+| key flags | `-fa 1`, `-np 1`, `--no-context-shift`, `--reasoning-budget 4096`, `ttl 900` | `programmatic_mode=True` needs no auth |
+| verified | suspend/resume, `pqup`, cross-host TLS, hot-swap, no VRAM thrashing, `hf` CLI downloads | healthy behind traefik; `source-based` searched 2/2 |
 
 Also on htpc-01: the **`hf` CLI 1.24.0** via Homebrew, token at
 `/root/.cache/huggingface/token` (0600) — model downloads are authenticated and the
 `--tags models` run is idempotent in ~13 s.
 
-Onyx operator-completed: admin account, SearXNG web-search provider. The default
-`Assistant` persona already has `web_search` + `open_url`. LDR credentials live at
+LDR credentials live at
 `~/.config/ldr/claude-creds` and are only needed for the web UI — the programmatic API
 bypasses auth entirely.
 
@@ -322,8 +317,8 @@ in this repository; the summaries below are what carried forward:
 Config lives in
 [playbook-htpc-01.yaml](../../../ansible/playbook-htpc-01.yaml) (llama-swap, gpu-mode),
 [docker_compose_local_deep_research](../../../ansible/roles/docker_compose_local_deep_research/)
-(LDR) and [docker_compose_onyx](../../../ansible/roles/docker_compose_onyx/) (Onyx,
-`max_input_tokens`).
+(LDR). [docker_compose_onyx](../../../ansible/roles/docker_compose_onyx/) is still there and
+deployed nowhere.
 
 ---
 

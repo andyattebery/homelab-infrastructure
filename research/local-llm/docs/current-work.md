@@ -516,7 +516,7 @@ single best score.
 
 ## Out of scope
 
-- Re-litigating G1. Onyx stays deployed as a comparison baseline; it is not being tuned.
+- Re-litigating G1. Onyx was removed on 2026-12-29.
 - **Qwen3-14B** — kept configured, out of the model comparison. It is dense over 40 layers,
   costs ~88 MB per 1k of context, and caps near 48k on this card.
 - Gemma's own inference settings — tuned over ~6 experiments, not re-opened, **except** the

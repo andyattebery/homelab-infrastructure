@@ -3,7 +3,10 @@
 Researched 2026-10-09. **[I]** marks inference. Nothing here was run on the boards.
 
 These are the workloads in `ansible/playbook-media-01.yaml` and `files/media-01/docker-compose-ai.yml`
-other than Immich ML ([immich-ml.md](immich-ml.md)) and speech-to-text ([speech.md](speech.md)).
+other than Immich ML ([immich-ml.md](immich-ml.md)) and speech-to-text ([speech.md](speech.md)), as they were then.
+
+**On 2026-12-29** Onyx, ComfyUI, SwarmUI, Obico ML and Open WebUI were removed from media-01, and kohya_ss was commented out of the
+playbook.
 
 ## Onyx: not running
 
@@ -11,12 +14,6 @@ other than Immich ML ([immich-ml.md](immich-ml.md)) and speech-to-text ([speech.
   comparison to local-deep-research on 2026-07-31
   ([../local-llm/docs/harness-comparison.md](../local-llm/docs/harness-comparison.md)). So it isn't a
   workload to move.
-- **The playbook would bring it back.** `playbook-media-01.yaml:167` still lists `docker_compose_onyx`,
-  and that role runs `docker compose up --detach --wait` (`roles/docker_compose_onyx/tasks/main.yaml:87`).
-  A full media-01 run therefore starts it again, GPU model servers included.
-- **The local-llm docs are out of date on it.** `../local-llm/docs/README.md:24` says it "stays up as
-  the comparison baseline", and `current-work.md:519` says it "stays deployed as a comparison
-  baseline".
 
 **If it ever comes back** (Onyx v4.9.0, read 2026-10-09):
 - **The model servers run one model,** `nomic-ai/nomic-embed-text-v1` (0.1B, fp32).

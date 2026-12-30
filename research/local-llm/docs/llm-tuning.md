@@ -2,12 +2,14 @@
 
 **Every knob that affects generation quality and latency, and the measurement behind each
 one.** This is the layer *underneath* whichever harness is running: llama-swap's config,
-per-model contexts, VRAM, samplers, `gpu-mode`. Both Onyx and local-deep-research talk to
-it, so a change here moves both.
+per-model contexts, VRAM, samplers, `gpu-mode`. local-deep-research talks to it.
 
 Two settings live elsewhere and are documented here because they are coupled to `-c`:
-`max_input_tokens` (the Onyx role on media-01) and the size of crawled search results (a
+`max_input_tokens` (an Onyx setting) and the size of crawled search results (a
 SearXNG/crawler setting).
+
+**Onyx was removed on 2026-12-29.** What this document says about it describes it as it ran.
+Its role is still in the repo and deployed nowhere.
 
 **The Onyx experiments E1–E5 near the end are closed** — they are why the harness changed,
 not live work. For what is being worked now, see [current-work.md](current-work.md); for
@@ -134,10 +136,8 @@ These trip up every session:
 |---|---|---|
 | change llama-swap settings | edit `playbook-htpc-01.yaml` vars | — |
 | apply | `ansible-playbook playbook-htpc-01.yaml --tags llama-swap` | **52 s** |
-| change `max_input_tokens` | edit `docker_compose_onyx/defaults/main.yaml` | — |
-| apply | `ansible-playbook playbook-media-01.yaml --tags onyx` | ~2 min, recreates containers |
 | capture | `curl -Ns …/logs/stream/upstream?no-history > run.log` | — |
-| run queries | Onyx UI (needs your session) | — |
+| run queries | local-deep-research, with [its runner](../bench/harness/README.md) | — |
 
 Preconditions for any measurement run:
 
@@ -149,7 +149,7 @@ Preconditions for any measurement run:
 
 ## The workload these values are tuned for
 
-Onyx research queries: web search → crawl page bodies → pack top-k retrieved chunks into
+They were tuned on Onyx's research queries: web search → crawl page bodies → pack top-k retrieved chunks into
 the prompt → synthesize a cited answer.
 
 **Generation dominates, not prefill.** The spec (§2.1) called this workload
@@ -373,11 +373,11 @@ Read this before editing any value.
 
 | If you change… | You must also… |
 |---|---|
-| `-c` (context) | Update `max_input_tokens` in [docker_compose_onyx/defaults/main.yaml](../../../ansible/roles/docker_compose_onyx/defaults/main.yaml). It must stay **below** `-c`, because `-c` covers prompt **plus** generation **plus** thinking tokens |
+| `-c` (context) | Check the client's input limit, if it has one (Onyx's was `max_input_tokens`). It must stay **below** `-c`, because `-c` covers prompt **plus** generation **plus** thinking tokens |
 | a model, quant, or `-c` | Re-measure VRAM headroom, and measure *throughput* alongside it. Do **not** reject a config on free VRAM alone — see [the floor section](#the-15-gb-floor-is-a-margin-not-a-cliff); the >900 s collapse was ComfyUI contention, and configs at 264 MB and 1,468 MB free both measured normal |
 | `-fa` | **Setting `-fa 0` makes Qwen3's `extra_flags` invalid, not merely expensive.** llama.cpp hard-fails context creation with `V cache quantization requires flash_attn`. Verified: `-fa 0` + q8_0 K *and* V exits rc=1 in ~2 s; q8_0 K *alone* loads fine. Separately, Qwen3 does not load at `-c 32768 -fa 0` anyway — the compute buffer OOMs |
-| a model id | It must match on both sides: the key in `llama_swap_models[].id` and the `name` in `onyx_llm_models`. llama-swap advertises its config keys on `/v1/models` and routes on them |
-| `--reasoning-budget` | Reconsider `max_input_tokens` — thinking tokens come out of the same `-c` budget |
+| a model id | It must match on both sides: the key in `llama_swap_models[].id` and the model name the client sends. llama-swap advertises its config keys on `/v1/models` and routes on them |
+| `--reasoning-budget` | Reconsider the client's input limit — thinking tokens come out of the same `-c` budget |
 | any config file content | The unit does **not** restart on its own. `llama-swap.yaml.j2` is opted into `restart_service: true` in the playbook; that is what makes a config edit take effect |
 
 ---
@@ -475,7 +475,7 @@ answer:
 llama.cpp defaults to `-np -1` ("auto"), which picked **4 slots sharing one unified KV
 cache** — visible in the startup log as
 `n_slots = 4, n_ctx_slot = 32768, kv_unified = 'true'`. Wrong here: a RAG prompt is
-~25k tokens, so two concurrent Onyx requests need ~50k of a 32k cache.
+~25k tokens, so two concurrent requests need ~50k of a 32k cache.
 
 With one slot each request gets the full context and concurrent requests queue. A queued
 request is slower; a KV-exhausted one fails. This was never a deliberate choice before —
@@ -589,11 +589,10 @@ chasing the wrong bug. A trivial "Reply with exactly: OK" costs 106–120 comple
 tokens with thinking on.
 
 **Always check `finish_reason` before concluding anything from an empty `content`.**
-Onyx's 8192-token output budget is far above this, so it is not a risk in production —
+Onyx's 8192-token output budget was far above this, so it was not a risk there —
 it is a risk when hand-testing with a small `max_tokens`.
 
-Still unverified: how Onyx's UI *renders* `reasoning_content`. The API contract is
-correct; the display has not been seen.
+Never seen: how Onyx's UI *rendered* `reasoning_content`. The API contract is correct.
 
 ---
 
@@ -681,7 +680,7 @@ probe (more needles, multi-hop questions, distractors) before blaming anything e
 
 ## Onyx-side values
 
-In [docker_compose_onyx/defaults/main.yaml](../../../ansible/roles/docker_compose_onyx/defaults/main.yaml).
+As they were when Onyx ran. The reasons hold for any client with an input limit.
 
 | Value | Setting | Why |
 |---|---|---|
@@ -794,10 +793,10 @@ not throughput. Generation rate is the useful health signal at that size.
 directly. Confirm `Wake-on: g` with `ethtool` *before* suspending anything remotely —
 without it there is no way back short of walking to the machine.
 
-### The path Onyx actually uses — verified end to end
+### The path Onyx used — verified end to end
 
 Everything else in this document was measured through `podman exec` on htpc-01. These
-were run **from media-01**, cross-host through Caddy over TLS, which is what Onyx does:
+were run **from media-01**, cross-host through Caddy over TLS, which is what Onyx did:
 
 | Check | Result |
 |---|---|
@@ -867,8 +866,8 @@ Every mode but `game` also stops the Steam session and boots without it. That fr
 ~1.0–1.4 GB, so a `baseline free` measured after 2026-12-04 is not comparable with earlier rows.
 See [research/htpc-01-headless](../../htpc-01-headless/README.md).
 
-It stops the llama-swap **container**, not just the loaded model, because Onyx can
-trigger a load at any moment and would otherwise pull ~10 GiB back onto the card.
+It stops the llama-swap **container**, not just the loaded model, because
+local-deep-research can trigger a load at any moment and would otherwise pull ~10 GiB back onto the card.
 
 ### Boot persistence uses a Quadlet `[Install]` drop-in, not mask/disable
 
@@ -1158,7 +1157,7 @@ to trigger unbounded reasoning.
 | `-fa 0` | Rejected on measurement. Was the original value |
 | Qwen3 f16 KV at 32k | Works, and measured normally at 264 MB free — but q8_0 returns 2.4 GB for identical recall and ~12% slower generation, so there is no reason to run this close to the edge |
 | Qwen3 `Q6_K` quant | 11.29 GiB leaves no room for KV plus compute buffers |
-| `--cache-reuse N` | Not set. Onyx sends different retrieved context per query, so prefix reuse has little to work with. Reuse still happens automatically for identical prefixes — visible in the needle test, where consecutive prompts sharing a prefix reported ~12.5k processed tokens instead of ~24.8k |
+| `--cache-reuse N` | Not set. Each query brings different retrieved context, so prefix reuse has little to work with. Reuse still happens automatically for identical prefixes — visible in the needle test, where consecutive prompts sharing a prefix reported ~12.5k processed tokens instead of ~24.8k |
 | `-ub` (physical batch) | **Left at the default 512 — measured, not assumed.** Both review docs ranked a `-ub` sweep as the highest-value untested lever. It is a no-op on this hardware: at a 21,828-token prompt, prefill was 1151.2 / 1163.9 / 1136.8 tok/s for `-ub` 512 / 1024 / 2048 — a ~2% non-monotonic spread, i.e. noise. The VRAM cost is real though: free VRAM fell 3,622 → 3,306 → 2,672 MB, so `-ub 2048` gives up 950 MB for nothing |
 | **MTP drafter** | **No longer rejected — now a planned measurement.** Speculative decoding matters here because a many-call research pipeline makes *generation* the binding constraint (E1: 98% of wall time). `--spec-type draft-mtp --spec-draft-n-max 6` is supported by this build (`llama-server --help` lists `draft-mtp`) and needs **no separate draft model** — the head ships inside `unsloth/Qwen3.5-9B-MTP-GGUF`. See [current-work.md](current-work.md) → Part 0 |
 | `mmproj` vision | Out of scope — spec §6.4. Both Gemma 4 and Qwen3.5 are multimodal, but our GGUFs ship no `mmproj`, so they run text-only. Deliberate, not accidental |
@@ -1208,7 +1207,7 @@ Estimate ~16.5 tokens per line of generated filler text, not 10 — that error m
 ### Reading the transcripts — what the llama.cpp log cannot tell you
 
 The upstream log gives token counts; it cannot say whether an answer was *sourced*. That
-lives in Onyx's database, and reading it is a `SELECT` — **never anything else.** Guard
+lived in Onyx's database (kept on media-01, without a server), and reading it is a `SELECT` — **never anything else.** Guard
 the session structurally rather than by intention:
 
 ```bash
@@ -1258,8 +1257,6 @@ false miss.
   model is not obviously safe and **has not been measured**. This is the most likely
   remaining quality win.
 - **q8_0 KV ceiling effect** — see caveat above.
-- **`reasoning_content` rendering in Onyx's UI** — the API contract is verified correct
-  for both models; how Onyx *displays* the reasoning block has not been seen.
 - **A 16k-token prompt once failed with an HTTPError** while 8k and 24k succeeded either
   side of it. One data point, no explanation, recorded under `-fa 0`; may not reproduce
   now that the flags have changed.

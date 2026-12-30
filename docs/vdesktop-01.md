@@ -574,7 +574,7 @@ There is **no always-on host in this fleet with a spare GPU**:
 | host | GPU | why not |
 | --- | --- | --- |
 | htpc-01 | RX 9070 XT | not always on |
-| media-01 | RTX A4000 | Tdarr node, Immich ML, Whisper |
+| media-01 | RTX A4000 | Strata, the Tdarr node |
 | media-01 | Arc B580 | QSV for jellyfin/plex/tdarr |
 | vm-host-01 | UHD 630 | a VM reaches it only by exclusive passthrough of the host's own primary VGA — which is why this is a container |
 

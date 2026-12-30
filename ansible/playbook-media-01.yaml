@@ -176,33 +176,10 @@
       tags: tsdproxy
     - docker_compose_dashboard_services_manager_provider
     - docker_compose_diun
-    - role: docker_compose_immich
-      vars:
-        immich_only_machine_learning: true
-        immich_machine_learning_hwaccel: cuda
-        immich_machine_learning_model_cache_directory: "{{ (docker_compose_dst_data_directory_path, 'immich/model_cache') | path_join }}"
-    - role: docker_compose_obico
-      vars:
-        obico_only_machine_learning: true
-        obico_machine_learning_cuda: true
-        docker_compose_envs:
-          OBICO_ML_API_TOKEN: "{{ obico_ml_api_token }}"
-      tags: obico
     - role: docker_compose
       vars:
         docker_compose_src_file_path: files/media-01/docker-compose-ai.yml
-    # Speech-to-text for Home Assistant's Assist pipeline, over the Wyoming TCP protocol
-    # on 10300.
-    - role: docker_compose_wyoming_faster_whisper
-      vars:
-        wyoming_faster_whisper_model: turbo
-        # compute-type is pinned rather than left at upstream's `default`, which resolves
-        # per-device: the A4000 is shared with Immich ML, the Onyx model servers and Tdarr,
-        # so the smaller int8_float16 footprint matters more than the marginal accuracy.
-        # --language pins English so faster-whisper skips per-utterance detection.
-        wyoming_faster_whisper_extra_params: >-
-          --compute-type int8_float16 --language en --beam-size 5 --vad-filter
-      tags: whisper
+      tags: ai
     # Strata, the model server behind Hermes Agent, at strata.<domain_name> through Traefik. The host choice, sizing and
     # context length are argued in research/strata-host/README.md, and Qwen4 in research/strata-host/qwen4.md.
     #
@@ -217,7 +194,7 @@
     #   IQ3_S variant is ~84 GB, Unsloth's Q8_0 188 GB. Deleting one frees the pool but not the host until a trim.
     #
     # It takes the whole A4000: ~5 GB for dense weights and buffers, ~1 GB for the MTP draft layer, and an expert cache in
-    # the rest. The card's other workloads are stopped while it runs, and nothing here reserves VRAM for them.
+    # the rest. Nothing here reserves VRAM for the card's other users, the Tdarr node and the encoder sweep.
     #
     # RAM: 50.3 GB of experts page-locked, 3.1 GiB of KV at 256K, ~1 GiB for the picture reader and a conversation cache
     # of up to 13 GiB. That is ~62 GiB once loaded, and ~75 GiB when the cache is full. The ARC note above has the VM's
@@ -267,11 +244,6 @@
         hermes_agent_model_supports_vision: true
         hermes_agent_searxng_url: "https://searxng.{{ domain_name }}"
       tags: hermes
-    # Retrieval layer in front of llama-swap on htpc-01. Lives here rather than
-    # docker-01 for the A4000: a GPU turns on multipass indexing, which indexes at two
-    # chunk granularities and is the retrieval-quality lever this deployment is about.
-    - role: docker_compose_onyx
-      tags: onyx
     # Tdarr runs the jellyfin-ffmpeg fork build installed above, not the 7.1.4-3 bundled in
     # its image, so this host and htpc-01 encode on one build instead of two.
     #
@@ -352,36 +324,13 @@
         # storage_media_data_disks. Not repeated here: a role var would outrank the host var
         # and the test could no longer see the value this play uses.
       tags: tdarr
-    # Commented out — competes with kohya_ss for the A4000; enable one at a time.
-    #
-    # swarmui MUST come before comfyui: comfyui_extra_custom_nodes below points into
-    # swarmui's git clone, and Compose resolves those paths relative to the compose
-    # directory both roles deploy into.
-    # - role: docker_compose_swarmui
+    # Commented out: kohya_ss wants the whole A4000, and Strata holds it. Stop Strata before you deploy this. Until then its compose file
+    # sits on the host as docker-compose-kohya-ss.yml.disabled, where dcup doesn't see it.
+    # - role: docker_compose_kohya_ss
     #   vars:
-    #     swarmui_extra_networks: [openwebui]
-    #     # Share comfyui's model store rather than downloading a second copy.
-    #     swarmui_models_path: "{{ docker_compose_dst_data_directory_path }}/comfyui/models"
-    # - role: docker_compose_comfyui
-    #   vars:
-    #     comfyui_extra_networks: [openwebui]
-    #     comfyui_output_share: "//nas-01.{{ domain_name }}/{{ nas_01_ai_image_path }}"
-    #     comfyui_output_volume_name: nas-01_ai_images
-    #     comfyui_smb_username: "{{ smb_nas_01_username }}"
-    #     comfyui_smb_password: "{{ smb_nas_01_password }}"
-    #     comfyui_smb_uid: "{{ smb_nas_01_uid }}"
-    #     comfyui_smb_gid: "{{ smb_nas_01_gid }}"
-    #     # Compose-relative paths into swarmui's clone; see the ordering note above.
-    #     comfyui_extra_custom_nodes:
-    #       - source: ./swarmui/src/BuiltinExtensions/ComfyUIBackend/ExtraNodes/SwarmComfyCommon
-    #         name: SwarmComfyCommon
-    #       - source: ./swarmui/src/BuiltinExtensions/ComfyUIBackend/ExtraNodes/SwarmComfyExtra
-    #         name: SwarmComfyExtra
-    - role: docker_compose_kohya_ss
-      vars:
-        # Share comfyui's model store rather than keeping a second copy.
-        kohya_ss_models_path: "{{ docker_compose_dst_data_directory_path }}/comfyui/models"
-      tags: kohya_ss
+    #     # ComfyUI used to run here and shared its models. Only checkpoints/ is left, with kohya_ss's base model.
+    #     kohya_ss_models_path: "{{ docker_compose_dst_data_directory_path }}/comfyui/models"
+    #   tags: kohya_ss
 
     # The gpu-encoder-sweep encode agent. One container reaching BOTH cards: the Arc through the
     # whole /dev/dri and the A4000 through the NVIDIA runtime, because which card a run uses comes

@@ -169,7 +169,7 @@ def test_no_row_combines_quantised_kv_with_fa_0():
 # ------------------------------------------------------- container wiring
 
 def test_bench_container_is_isolated_from_the_network():
-    """--network none is what makes 'Onyx or LDR must be stopped' structural rather
+    """--network none is what makes 'LDR must be stopped' structural rather
     than procedural: nothing can reach the container to trigger a model load."""
     assert "none" in rm.container_argv("rocm")
 

@@ -209,7 +209,7 @@ search, which is exactly the Onyx failure. Running it as-shipped measures nothin
 
 ## Onyx
 
-Driven over its HTTP API with a session cookie (API keys are paywalled). See the
+Removed on 2026-12-29. It was driven over its HTTP API with a session cookie (API keys are paywalled). See the
 methodology doc for the login flow and the read-only SQL that extracts tool-call and
 citation counts. Sessions expire — re-login on 403.
 

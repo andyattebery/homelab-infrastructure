@@ -284,7 +284,7 @@ services:
     build:
       context: ../../backend
       dockerfile: Dockerfile.model_server
-    # GPU enabled: media-01 has an RTX A4000 and nvidia-container-toolkit.
+    # GPU enabled: this needs an NVIDIA GPU and nvidia-container-toolkit on the host.
     # This is what turns on multipass indexing (large chunks at LARGE_CHUNK_RATIO=4)
     # via setup.py's gpu_status_request check on a fresh install.
     deploy:
@@ -333,7 +333,7 @@ services:
     build:
       context: ../../backend
       dockerfile: Dockerfile.model_server
-    # GPU enabled: media-01 has an RTX A4000 and nvidia-container-toolkit.
+    # GPU enabled: this needs an NVIDIA GPU and nvidia-container-toolkit on the host.
     # This is what turns on multipass indexing (large chunks at LARGE_CHUNK_RATIO=4)
     # via setup.py's gpu_status_request check on a fresh install.
     deploy:

@@ -232,7 +232,7 @@ off by the sleep-inhibitor", or let a headless host stay on?
 **(a) Nothing; a headless host stays on.**
 - For: no new config.
 - For: a workload mode stays reachable. Today, `llm` with no model loaded sleeps after Steam's
-  timer, and Onyx gets a connection error until the host is woken.
+  timer, and local-deep-research has no model until the host is woken.
 - Against: power. In every non-game mode the host stays on indefinitely.
 
 **(b) logind `IdleAction=suspend`, with `IdleActionSec=` equal to Steam's timer,** as an
@@ -267,8 +267,8 @@ Ansible-managed `logind.conf.d` drop-in.
 
 **Recommendation: (b).** The host behaves as it does today; headless only takes the VRAM.
 
-**What would change it:** wanting the workload modes reachable without a wake, such as Onyx at any
-hour.
+**What would change it:** wanting the workload modes reachable without a wake, such as
+local-deep-research at any hour.
 
 ## Why Plasma was up after the update
 

@@ -324,9 +324,9 @@ def container_argv(backend: str, extra_env: dict[str, str] | None = None) -> lis
     three deliberate deviations:
 
     --network none      the quadlet joins caddy.network. Detaching the bench container
-                        means Onyx and LDR CANNOT reach it, so neither can trigger a
+                        means LDR CANNOT reach it, so it can't trigger a
                         model load that steals ~10 GiB mid-row. That turns a procedural
-                        "remember to stop the harnesses" into a structural guarantee.
+                        "remember to stop the harness" into a structural guarantee.
                         bench.py only ever curls localhost inside the container.
     --entrypoint sleep  we want the image's llama-server binary, not its llama-swap
                         supervisor. Nothing listens; nothing loads unprompted.

@@ -20,7 +20,8 @@ Chosen to span the range of `n`, because `n` is what multiplies `W`.
 ## Protocol
 
 The preconditions below apply to **any** harness, because they are about the shared GPU
-host. The recording table that follows is the **Onyx** procedure; local-deep-research
+host. The recording table that follows is the **Onyx** procedure, kept as the record of how
+E1 was run: Onyx was removed on 2026-12-29. local-deep-research
 needs its own equivalent — finding where it records "did this answer come from a search"
 is a prerequisite to trialling it, not an afterthought. See
 [../research/local-llm/docs/harness-comparison.md](../docs/harness-comparison.md).

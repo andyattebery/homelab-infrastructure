@@ -215,7 +215,6 @@
     - role: docker_compose_immich
       vars:
         immich_no_machine_learning: true
-        immich_machine_learning_host: "http://media-01.{{ domain_name }}:3003"
         immich_photos_directory: "/mnt/tank/immich/photos"
         immich_db_directory: "/mnt/tank/immich/db"
       tags: immich

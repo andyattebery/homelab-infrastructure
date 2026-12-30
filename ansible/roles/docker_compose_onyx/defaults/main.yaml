@@ -11,13 +11,12 @@ onyx_web_domain: "https://{{ onyx_domain_name }}"
 # alternative to the default s3/MinIO backend.
 onyx_file_store_backend: postgres
 
-# Reached cross-host through docker-01's Traefik: SearXNG runs there, Onyx here, so
-# there is no shared Docker network. Consumed when registering the web-search
+# Reached through Traefik, for a SearXNG on another host than Onyx, where there is no
+# shared Docker network. Consumed when registering the web-search
 # provider, which is a database row rather than an env var.
 onyx_searxng_base_url: "https://searxng.{{ domain_name }}"
 
-# OpenSearch JVM heap. Upstream's own value; media-01 has ample RAM so there is no
-# reason to trim it.
+# OpenSearch JVM heap. Upstream's own value.
 onyx_opensearch_heap: 2g
 
 # Seconds Onyx will wait between response chunks from the LLM before giving up.
@@ -32,7 +31,7 @@ onyx_llm_socket_read_timeout: 300
 # overrides whatever llama-swap put on llama-server's command line — so leaving it
 # unset means the model runs greedy no matter what the per-model sampler_flags say.
 # 1.0 is Google's recommendation for Gemma 4 and matches llama_swap_models[].sampler_flags
-# in playbook-htpc-01.yaml. If the default model changes, change this to match that
+# in the model host's playbook. If the default model changes, change this to match that
 # publisher's recommendation (Qwen3 wants 0.6, and its model card warns against greedy).
 onyx_gen_ai_temperature: 1.0
 
@@ -84,7 +83,7 @@ onyx_llm_api_base: ""
 #
 #     max_input_tokens = ctx - 8192 out - 2048 reserve
 #
-# Each value MUST be recomputed when that model's ctx changes in playbook-htpc-01.yaml —
+# Each value MUST be recomputed when that model's ctx changes on the model host —
 # they are two halves of one setting in two files.
 #
 # The reserve is not padding-by-feel: it covers what neither number accounts for — the chat

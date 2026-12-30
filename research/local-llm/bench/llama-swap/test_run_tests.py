@@ -121,7 +121,7 @@ def test_sync_stage_copies_exactly_the_sync_list():
 def test_only_the_gpu_stage_stops_the_service():
     """The non-GPU integration stage must be safe to run against a live deployment: it
     uses its own container name and loads no model. If it stopped llama-swap, running the
-    cheap checks would take Onyx and LDR down for no reason."""
+    cheap checks would take LDR down for no reason."""
     for s in _remote_stages():
         assert ("--stop-service" in s.remote) == s.gpu, s.remote
 

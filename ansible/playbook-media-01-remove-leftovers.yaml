@@ -1,0 +1,192 @@
+---
+# Deletes what retired services left on media-01: ComfyUI, SwarmUI, Onyx, Immich ML, Obico ML, Whisper, and some older ones. Their
+# containers are gone already. Open WebUI's isn't, so this removes it too. A second run skips what is gone. If one of these services comes
+# back, take it off the lists first: this would delete its data again.
+#
+# First `playbook-media-01.yaml --tags ai`, which takes Open WebUI out of the compose file. Otherwise the next dcup starts it again.
+#
+#   .venv/bin/ansible-playbook playbook-media-01-remove-leftovers.yaml                              # shows what would go, as "changed"
+#   .venv/bin/ansible-playbook playbook-media-01-remove-leftovers.yaml -e remove_leftovers=true     # deletes it
+#
+# Kept on purpose:
+#   comfyui/models/checkpoints            kohya_ss reads its base model there
+#   comfyui/user, comfyui/custom_nodes    workflows and nodes
+#   onyx/postgres, onyx/opensearch        Onyx's data, each a ZFS dataset
+#   swarmui/Data                          SwarmUI's settings
+#   open-webui                            Open WebUI's chats and settings
+- name: Delete what retired services left on media-01
+  hosts: media-01
+  become: true
+  gather_facts: false
+
+  vars:
+    remove_leftovers: false
+    compose_dir: /opt/docker-compose
+    data_dir: /mnt/data
+
+    leftover_container: open-webui
+    leftover_network: openwebui
+
+    leftover_paths:
+      - "{{ compose_dir }}/docker-compose-comfyui.yml.disabled"
+      - "{{ compose_dir }}/docker-compose-immich-machine-learning.yaml.disabled"
+      - "{{ compose_dir }}/docker-compose-obico-ml.yaml.disabled"
+      - "{{ compose_dir }}/docker-compose-onyx.yml.disabled"
+      - "{{ compose_dir }}/docker-compose-wyoming-faster-whisper.yaml.disabled"
+      - "{{ compose_dir }}/docker-compose-wyoming.yaml.disabled"
+      - "{{ compose_dir }}/comfyui"
+      - "{{ compose_dir }}/faster-whisper-cuda-docker"
+      - "{{ compose_dir }}/install-agent.sh"
+      - "{{ compose_dir }}/old"
+      - "{{ compose_dir }}/swarmui"
+      - "{{ data_dir }}/comfyui/models/controlnet"
+      - "{{ data_dir }}/comfyui/models/loras"
+      - "{{ data_dir }}/comfyui/models/sams"
+      - "{{ data_dir }}/comfyui/models/seedvr2"
+      - "{{ data_dir }}/comfyui/models/ultralytics"
+      - "{{ data_dir }}/comfyui/models/upscale_models"
+      - "{{ data_dir }}/immich"
+      - "{{ data_dir }}/jellystat"
+      - "{{ data_dir }}/jellystat-db"
+      - "{{ data_dir }}/local-ai"
+      - "{{ data_dir }}/ollama"
+      - "{{ data_dir }}/onyx/indexing-model-cache"
+      - "{{ data_dir }}/onyx/inference-model-cache"
+      - "{{ data_dir }}/swarmui/dlbackend"
+      - "{{ data_dir }}/wyoming-faster-whisper"
+      - "{{ data_dir }}/wyoming-whisper"
+
+    leftover_images:
+      # ComfyUI and SwarmUI
+      - docker-compose-comfyui:latest
+      - docker-compose-swarmui:latest
+      - ghcr.io/lecode-official/comfyui-docker:latest
+      # Onyx
+      - nginx:1.25.5-alpine
+      - onyxdotapp/code-interpreter:latest
+      - onyxdotapp/onyx-backend:latest
+      - onyxdotapp/onyx-model-server:latest
+      - onyxdotapp/onyx-web-server:latest
+      - onyxdotapp/python-executor-sci:latest
+      - opensearchproject/opensearch:3.6.0
+      - postgres:15.2-alpine
+      - redis:7.4-alpine
+      # Immich ML, Obico ML
+      - ghcr.io/immich-app/immich-machine-learning:release-cuda
+      - ghcr.io/gabe565/obico/ml-api:latest
+      # Whisper
+      - docker-compose-wyoming-whisper:latest
+      - ghcr.io/andyattebery/faster-whisper-cuda-docker:latest
+      # Open WebUI
+      - ghcr.io/open-webui/open-webui:main
+      # Older services: cAdvisor, llama.cpp, LocalAI, Ollama
+      - gcr.io/cadvisor/cadvisor:latest
+      - ghcr.io/ggml-org/llama.cpp:full-cuda
+      - ghcr.io/ggml-org/llama.cpp:server-cuda
+      - ghcr.io/google/cadvisor:latest
+      - ollama/ollama:latest
+      - quay.io/go-skynet/local-ai:latest-gpu-nvidia-cuda-13
+
+    # The names these stacks' roles write into the shared .env. No stack that is left on media-01 reads one of them.
+    leftover_env_names:
+      - AUTH_TYPE
+      - COMFYUI_BASE_TAG
+      - ENCRYPTION_KEY_SECRET
+      - ENV_SEED_CONFIGURATION
+      - FILE_STORE_BACKEND
+      - GEN_AI_TEMPERATURE
+      - IMAGE_TAG
+      - IMMICH_MACHINE_LEARNING_MODEL_CACHE_DIRECTORY
+      - IMMICH_VERSION
+      - LLM_SOCKET_READ_TIMEOUT
+      - OBICO_ML_API_TOKEN
+      - ONYX_API_SERVER_MEM_LIMIT
+      - ONYX_BACKGROUND_MEM_LIMIT
+      - ONYX_DOMAIN_NAME
+      - ONYX_MODEL_SERVER_MEM_LIMIT
+      - ONYX_OPENSEARCH_MEM_LIMIT
+      - ONYX_POSTGRES_MEM_LIMIT
+      - OPENSEARCH_ADMIN_PASSWORD
+      - OPENSEARCH_JAVA_OPTS
+      - POSTGRES_PASSWORD
+      - SWARMUI_MODELS_PATH
+      - USER_AUTH_SECRET
+      - WEB_DOMAIN
+      - WYOMING_FASTER_WHISPER_EXTRA_PARAMS
+      - WYOMING_FASTER_WHISPER_IMAGE
+      - WYOMING_FASTER_WHISPER_IMAGE_TAG
+      - WYOMING_FASTER_WHISPER_MODEL
+      - WYOMING_FASTER_WHISPER_PORT
+
+  tasks:
+    - name: Get this host's containers, stopped ones included
+      community.docker.docker_host_info:
+        containers: true
+        containers_all: true
+        verbose_output: true
+      register: docker_host
+
+    - name: Stop if another container still uses one of the folders or images
+      vars:
+        others: "{{ docker_host.containers | rejectattr('Names', 'contains', '/' ~ leftover_container) | list }}"
+        leftover_pattern: "^({{ leftover_paths | map('regex_escape') | join('|') }})(/|$)"
+        used_paths: >-
+          {{ others | map(attribute='Mounts', default=[]) | flatten
+             | map(attribute='Source', default='') | select('match', leftover_pattern) | list }}
+        used_images: "{{ others | map(attribute='Image') | list | intersect(leftover_images) }}"
+      ansible.builtin.assert:
+        that:
+          - used_paths | length == 0
+          - used_images | length == 0
+        fail_msg: "Still in use, so nothing was deleted: {{ used_paths + used_images }}"
+        quiet: true
+
+    # du exits 1 for a path that is gone already.
+    - name: Measure the files and folders
+      ansible.builtin.command:
+        argv: "{{ ['du', '-xsch'] + leftover_paths }}"
+      register: sizes
+      changed_when: false
+      failed_when: sizes.rc not in [0, 1]
+
+    - name: Say how big they are
+      ansible.builtin.debug:
+        var: sizes.stdout_lines
+
+    - name: Remove Open WebUI's container
+      community.docker.docker_container:
+        name: "{{ leftover_container }}"
+        state: absent
+      check_mode: "{{ not (remove_leftovers | bool) }}"
+
+    - name: Remove its network
+      community.docker.docker_network:
+        name: "{{ leftover_network }}"
+        state: absent
+      check_mode: "{{ not (remove_leftovers | bool) }}"
+
+    - name: Delete the files and folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ leftover_paths }}"
+      check_mode: "{{ not (remove_leftovers | bool) }}"
+
+    # Without force, Docker refuses an image that a container uses.
+    - name: Delete the Docker images
+      community.docker.docker_image_remove:
+        name: "{{ item }}"
+        # The default of 60 s may be too short for the largest ones, up to 13 GB.
+        timeout: 300
+      loop: "{{ leftover_images }}"
+      check_mode: "{{ not (remove_leftovers | bool) }}"
+
+    # diff: false, because a diff would print the values.
+    - name: Take their lines out of the shared .env
+      ansible.builtin.lineinfile:
+        path: "{{ compose_dir }}/.env"
+        regexp: "^{{ item }}="
+        state: absent
+      loop: "{{ leftover_env_names }}"
+      diff: false
+      check_mode: "{{ not (remove_leftovers | bool) }}"

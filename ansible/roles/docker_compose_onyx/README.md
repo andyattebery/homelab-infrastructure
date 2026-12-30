@@ -7,7 +7,9 @@ OpenAI-compatible LLM endpoint.
 The compose file is vendored from upstream rather than pulled, so this role owns the
 service topology; see "Re-vendoring" before bumping it.
 
-## Status: Production
+## Status: Not deployed
+
+No playbook uses this role.
 
 ## Inputs
 
@@ -52,7 +54,7 @@ with the host config in `host_vars/<host>/vars.yaml`:
 
 ```yaml
 onyx_zfs_parent_dataset: data
-onyx_llm_api_base: "https://llama-swap.htpc-01.{{ domain_name }}/v1"
+onyx_llm_api_base: "https://llama-swap.<host>.{{ domain_name }}/v1"
 onyx_llm_models:
   - { name: gemma-4-12b-it, is_visible: true, max_input_tokens: 55296 }  # ctx 65536
 ```

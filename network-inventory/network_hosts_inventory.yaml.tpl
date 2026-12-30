@@ -195,10 +195,6 @@ services:
     hostname: nas-01
   netbootxyz-assets:
     hostname: nas-01
-  obico-ml:
-    hostname: media-01
-  ollama:
-    hostname: media-01
   plex:
     hostname: media-01
   s3:

@@ -166,9 +166,7 @@ suits small collections that change slowly: a 100-page PDF is roughly half an ho
 | An MCP client such as Claude searches the bookmarks | Karakeep's own MCP server: `search-bookmarks` with `searchMode` `semantic` or `hybrid` (default `fts`). Needs a Karakeep API key | What it finds goes to the client's model |
 | Search a folder of Markdown notes from an MCP client | `knowledge-base-mcp-server`, `EMBEDDING_PROVIDER=openai` and `OPENAI_BASE_URL` | Slow once: about 4 h per 400,000 tokens |
 | Long-term memory for Hermes Agent | Its Mem0 plugin in `oss` mode: Strata picks out the facts, this server embeds them (`openai_base_url` in the embedder's settings) | Hermes's egress fence needs an opening, and Mem0 sends telemetry unless `MEM0_TELEMETRY=false` |
-| Documents in Open WebUI | Settings, Documents: engine OpenAI, or `RAG_OPENAI_API_BASE_URL` | Changing the model means indexing again |
 | Local Deep Research's library | Library, Embedding Settings: an OpenAI-compatible address | Its default, `gte-modernbert-base`, is smaller and already built in |
-| Onyx | Its LiteLLM provider, in Index Settings | It runs its own model servers already |
 
 - **One text at a time, in order.** An app that sends a whole batch fills the queue, and Karakeep's Hybrid searches wait behind it, for
   minutes if the batch is large [I]. Index large things when nobody is searching.
@@ -211,7 +209,6 @@ suits small collections that change slowly: a 100-page PDF is roughly half an ho
   [knowledge-base-mcp-server](https://github.com/jeanibarz/knowledge-base-mcp-server); Hermes Agent's
   [memory providers](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/memory-providers.md)
   and [Mem0's plugin](https://github.com/mem0ai/mem0/tree/main/integrations/hermes-plugin-mem0);
-  [Open WebUI's settings](https://github.com/open-webui/docs/blob/main/docs/reference/env-configuration.mdx); Local Deep Research's
-  [library guide](https://github.com/LearningCircuit/local-deep-research/blob/main/docs/library-and-rag.md);
-  [Onyx's index settings](https://docs.onyx.app/admins/advanced_configs/search_configs)
+  Local Deep Research's
+  [library guide](https://github.com/LearningCircuit/local-deep-research/blob/main/docs/library-and-rag.md)
 - **llama.cpp v1.1.1:** `tools/server/README.md`, `tools/server/server-context.cpp`, `common/common.cpp`
