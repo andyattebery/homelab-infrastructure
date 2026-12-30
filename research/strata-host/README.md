@@ -39,6 +39,9 @@ cited.
     unmeasured.
   - Without an iGPU, the 9070 XT also has to drive the desktop. Strata then keeps 3 GB of VRAM free, costing "a few %".
   - It is end-of-life and has to be bought.
+- **Since then (2026-12-29):** htpc-01 has 64 GB, the user owns a 5600X3D, and the board is a B550 Taichi (PCIe 4.0). The
+  display already runs on the 9070 XT, so the swap costs no VRAM. For Qwen4 on htpc-01, see
+  [qwen4-htpc-01.md](qwen4-htpc-01.md).
 - **The differences that do matter are not speed.**
   - At 64 GB, htpc-01 realistically runs IQ3_XXS: IQ3_S is Strata's "64 GB PC with little else running" case
     (`setup.py:440-441`).
@@ -572,10 +575,10 @@ rows mean nothing.
 | | media-01 | htpc-01, 5600GE (today) | htpc-01, 5600X3D |
 | --- | --- | --- | --- |
 | GPU | RTX A4000 16 GB, 448 GB/s | RX 9070 XT 16 GB, 640 GB/s | same |
-| Link to the GPU | PCIe 4.0 **x16** in PCIE4 since 2026-12-07 (`hardware/nas-host-01.md`, "PCIE4"), ~31.5 GB/s. The runs above were at **x8**, set by PCIE2's jumpers, ~15.75 GB/s: experts copied over it cost the GPU ~9% of a decode window with 12 workers (22-24% with 22; measured above). At x16 the engine's probe reads 26.3 GB/s, against 13.5, and with engine 0.1.73 that wait is ~21% of a window ("After the move to x16") | PCIe 3.0 x16 (AMD spec), ≈ the 14.1 GB/s of the best 16 GB row | PCIe 4.0 **on a B550/X570 board**; 3.0 on B450/A520. The board is not recorded |
+| Link to the GPU | PCIe 4.0 **x16** in PCIE4 since 2026-12-07 (`hardware/nas-host-01.md`, "PCIE4"), ~31.5 GB/s. The runs above were at **x8**, set by PCIE2's jumpers, ~15.75 GB/s: experts copied over it cost the GPU ~9% of a decode window with 12 workers (22-24% with 22; measured above). At x16 the engine's probe reads 26.3 GB/s, against 13.5, and with engine 0.1.73 that wait is ~21% of a window ("After the move to x16") | PCIe 3.0 x16 (AMD spec), ≈ the 14.1 GB/s of the best 16 GB row | PCIe 4.0: the board is a B550 Taichi (read 2026-12-29) |
 | CPU pool | 12 workers on guest CPUs 1-12 of a 24-vCPU VM, on an EPYC 7282 (Zen 2) shared with nas-01 (40 vCPU on 32 threads); compute-bound | 6C/12T Zen 3 at 35 W: enough threads to saturate its RAM (5600X row above); the 35 W cap's effect on a compute-bound pool and on the host thread is unmeasured | 6C/12T Zen 3 at 105 W, 96 MB L3 |
 | Memory bandwidth | 43-46 GB/s measured read (85.3 GB/s AMD rating), shared | 2-channel DDR4-3200, 51.2 GB/s theoretical | same |
-| Display | none | the iGPU can carry it | **the 9070 XT**, so Strata reserves 3,072 MiB: "~2.3 GB less [cache], a few % of speed" (`setup.py:8083-8101`) |
+| Display | none | the 9070 XT (DP-1, read 2026-12-29), so the same reserve applies as with the 5600X3D; the iGPU could carry it | **the 9070 XT**, so Strata reserves 3,072 MiB: "~2.3 GB less [cache], a few % of speed" (`setup.py:8083-8101`) |
 | RAM for Strata | ~104 GiB VM: IQ3_S with ~14 GiB spare over the 22.8 GiB measured peak of everything else | 64 GB minus the iGPU carve-out and the desktop: IQ3_XXS in practice | 64 GB minus the desktop: IQ3_XXS in practice. IQ3_S at ≥ 96 GB (max 128 GB [I: aggregator spec]) |
 | n-gram table (28.8 GB of random 90-byte rows) | guest ZFS dataset `data`: 64K records, lz4 (the table is incompressible), `direct=standard`, on a zvol with 16K volblocks on the Optane 905P. Strata reads 4 KiB pages directly, 16 in flight, and each read costs a whole 64K record, 70-73 KiB from the Optane (measured above). Probe: 6,077-19,405 rows/s | SK hynix P41 NVMe, Gen3 lanes | P41 on Gen4 lanes (board permitting) |
 | Up | 24/7 VM | HTPC that sleeps (Wake-on-LAN ~12 s) | same |
@@ -637,7 +640,7 @@ costs nothing.
 
 - htpc-01's speed with engine 0.2.13. media-01 is measured above, and every published row is 0.1.26-0.1.45; later
   engines are faster (AMD_HIP.md:438).
-- htpc-01: the board's chipset and DIMM slots, the desktop's RAM use, and whether the 5600GE's 35 W cap slows the host
+- htpc-01: the desktop's RAM use, and whether the 5600GE's 35 W cap slows the host
   thread.
 - media-01: `--pool-tasks`, the pool's tasks per phase (automatic: 39 at 12 workers). Half of each pool run is spent
   waiting for its last task, so a finer split might help, by ~1% **[I]**.
@@ -653,6 +656,7 @@ costs nothing.
 | --- | --- |
 | [iq3_s-variants.md](iq3_s-variants.md) | The IQ3_S variants of Qwen3.8-Flash-Next on Hugging Face, and which of them this deployment's Strata can load (2026-11-30) |
 | [qwen4.md](qwen4.md) | Qwen4-35B-A3B on media-01's A4000 against Flash-Next: speed, quality, its 1M window, which build, and how to switch (2026-12-10) |
+| [qwen4-htpc-01.md](qwen4-htpc-01.md) | Qwen4-35B-A3B on htpc-01's RX 9070 XT: which build and engine, the expected speed, and what a 5600X3D would change (2026-12-29) |
 
 ## Sources
 

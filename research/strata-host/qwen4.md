@@ -106,7 +106,8 @@ exact build only in ISTA-DASLab's. The rest are other builds, or the full-size m
 ## Lost tool calls
 
 Qwen4 sometimes writes a tool call inside its thinking. Strata takes it for thinking, so the client gets an empty reply
-and no call ([#8057]). The fix, [PR #8073], is open and not in 0.2.29.
+and no call ([#8057]). 0.2.29 has no fix. Strata 0.2.35 and later recover these calls ([#10174]), and media-01 has run 0.2.35
+since 2026-12-22. [PR #8073] was closed unmerged.
 
 - **How often:** 17 of 80 turns when one 170K-token agent prompt was replayed on 0.2.29. 0 of 40 short turns on 0.2.28.
   Very long chats don't look worse: on an earlier release it was 4 of 40 turns at 49K tokens, and 6 of 40 at 170K.
@@ -168,7 +169,8 @@ closer to the full-size model's. None of these fits the card whole, so they all 
 
 ## What would change this
 
-- **Qwen4 as the everyday model:** PR #8073 ships, and Flash-Next isn't missed in Hermes.
+- **Qwen4 as the everyday model:** Flash-Next isn't missed in Hermes. The other condition, a fix for the
+  lost tool calls, is met.
 - **Dropping Qwen4:** the re-asks for lost tool calls eat the speed.
 
 ## Open questions
@@ -193,6 +195,7 @@ Artificial Analysis, Qwen and Mercor scores via [eesel.ai](https://www.eesel.ai/
 [#8710]: https://github.com/Niko1221/Strata/issues/8710
 [#8814]: https://github.com/Niko1221/Strata/issues/8814
 [#9243]: https://github.com/Niko1221/Strata/pull/9243
+[#10174]: https://github.com/Niko1221/Strata/issues/10174
 [PR #8073]: https://github.com/Niko1221/Strata/pull/8073
 [RTX 3090 report]: https://github.com/Niko1221/Strata/tree/main/docs/bench-results/2026-12-04-community-rtx-3090-qwen4-35b-a3b-ud-q4-k-xl
 [RX 9070 XT report]: https://github.com/Niko1221/Strata/tree/main/docs/bench-results/2026-12-05-community-rx-9070-xt-linux-hip
