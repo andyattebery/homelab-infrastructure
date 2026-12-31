@@ -10,9 +10,8 @@ set -uo pipefail
 #   - an epoch second, the moment the hold expires; or
 #   - the literal `indefinite`, a hold with no expiry.
 #
-# A deadline is the default and the better choice. An open-ended lock is the failure
-# llama-bench.sh's PID check exists to prevent — nothing invalidates it, and the person who
-# set it has by then forgotten, so the host never sleeps again.
+# A deadline is the default and the better choice. Nothing invalidates an open-ended lock, and
+# the person who set it has by then forgotten, so the host never sleeps again.
 #
 # `indefinite` is nonetheless allowed, because the alternative was worse: without it the
 # operator reaches for a hand-rolled `systemd-run … systemd-inhibit … sleep infinity`, which

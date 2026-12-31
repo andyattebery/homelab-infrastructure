@@ -1,0 +1,43 @@
+# llama-swap answers in ZINC's place and gives it what it lacks: a key, an end after an idle hour, a start by the next request, and thinking
+# by default. It reads this file once, when it starts. Every key is explained in its docs/config.example.yaml.
+apiKeys: ["${env.API_KEY}"]
+# Loading takes about half a minute, and longer after ComfyUI has pushed the model's files out of the RAM.
+healthCheckTimeout: 300
+# gpu-mode asks ZINC itself how far it is, at this port.
+startPort: 10001
+# ZINC's own messages go to the journal too, not only to llama-swap's page. They hold no text of a chat.
+logToStdout: proxy,upstream
+# By default, llama-swap keeps the last chats in its memory and shows them on its page.
+captureBuffer: 0
+
+hooks:
+  on_startup:
+    # `gpu-mode llm` loads Qwen4 at once, not at the first request.
+    preload: [qwen4-35b-a3b]
+
+models:
+  qwen4-35b-a3b:
+    # The full window is why Qwen4 is here at all. Given by hand, ZINC refuses to start if the RAM is too short for it. Its own default
+    # is the same, but gets shorter then, with one line in the log.
+    cmd: /usr/local/bin/zinc serve --model-id qwen4-35b-a3b-q4k-m --parallel 1 -c 1048576 -p ${PORT}
+    env: {{ zinc_env | to_json }}
+    useModelName: qwen4-35b-a3b-q4k-m
+    # The PC can't sleep while the model is on the card (sleep-inhibitor.d/zinc.sh).
+    ttl: 3600
+    filters:
+      setParams:
+        # What ZINC does otherwise if a request doesn't say: it leaves thinking off, and always takes the likeliest word (temperature 0). These
+        # are Qwen's own defaults, by its template and its generation_config.json. The question mark means: only if the request doesn't say.
+        # Hermes and Karakeep turn thinking off with `"reasoning_effort": "none"`, so the default is that field.
+        reasoning_effort?: high
+        temperature?: 1.0
+        top_p?: 0.95
+        top_k?: 20
+      # The same model under a second name, without thinking. It is for programs that can't say it, and for those that say
+      # `"enable_thinking": false`: ZINC refuses that under the first name, because the default above contradicts it.
+      setParamsByID:
+        qwen4-35b-a3b-no-thinking:
+          reasoning_effort: "none"
+          chat_template_kwargs.enable_thinking: false
+    # What /v1/models tells a program about it.
+    capabilities: {in: [text, image], out: [text], tools: true, reasoning: true, context: 1048576}

@@ -1,0 +1,44 @@
+[Unit]
+Description=ZINC (Qwen4-35B-A3B / RX 9070 XT) behind llama-swap
+RequiresMountsFor={{ htpc_data_mount_path }}
+
+[Container]
+# Why this engine and model: research/strata-host/qwen4-htpc-01.md. Built on this PC from files/htpc-01/zinc/Containerfile, so there is
+# nothing to pull and no AutoUpdate=.
+Image={{ zinc_image }}
+Pull=never
+ContainerName=zinc
+Exec=-config /config/llama-swap.yaml -listen 0.0.0.0:8080
+
+# The card, and RAM that stays in place: ZINC pins 17 GiB of experts, and up to 8.4 more as a conversation grows.
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+SecurityLabelDisable=true
+Ulimit=memlock=-1:-1
+RunInit=true
+DropCapability=all
+NoNewPrivileges=true
+
+# API_KEY, in a file that only root and the user in this container can read, so it isn't in this unit.
+EnvironmentFile={{ zinc_dir }}/zinc.env
+Volume={{ zinc_dir }}/config:/config:ro
+Volume={{ zinc_dir }}/models:/cache:ro
+
+# Caddy reaches it over the network. The port is for playbook-htpc-01-zinc-bench.yaml on this PC; Steam holds 8080.
+Network=caddy.network
+PublishPort=127.0.0.1:8090:8080
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+# Fedora has systemd-oomd end what strains the memory in system.slice, and loading the model does. The first line exempts this
+# service. The second makes that count: the container runs in a cgroup below the service's, and systemd-oomd would judge that one
+# by itself. With OOMPolicy=kill it takes the service as a whole.
+ManagedOOMPreference=omit
+OOMPolicy=kill
+# No way out to the internet: ZINC is one developer's program, reads every chat, and needs nothing from outside. What is left is this
+# PC itself and the network it shares with Caddy.
+IPAddressDeny=any
+IPAddressAllow=localhost 10.89.0.0/16
+
+# No [Install] here on purpose: gpu-mode decides what starts at boot. See the note in comfyui.container.j2.

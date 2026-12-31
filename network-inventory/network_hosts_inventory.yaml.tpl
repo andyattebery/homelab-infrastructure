@@ -173,7 +173,7 @@ services:
     hostname: nas-01
   comfyui.htpc-01:
     hostname: htpc-01
-  llama-swap.htpc-01:
+  llm.htpc-01:
     hostname: htpc-01
   dashboard-services-manager:
     hostname: docker-01

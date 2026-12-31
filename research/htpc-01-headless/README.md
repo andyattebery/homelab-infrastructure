@@ -152,7 +152,7 @@ These are from times when the session was up:
 
 - **llama-swap's margin.** The deployment keeps 1.5 GB free.
   - `gemma-4-26b-a4b` at `-c 65536` measured 1,468 MB free, which is under the margin. Source: the
-    `llama_swap_models` comments in `ansible/playbook-htpc-01.yaml`.
+    `llama_swap_models` comments in `ansible/playbook-htpc-01.yaml` at `c8cf98f`, since removed.
   - Qwen3-14B's KV cache costs ~88 MB per 1k of context, and Qwen3-14B caps near 48k.
   - Headless adds the session's ~1.0–1.4 GB to every free figure. For Qwen3-14B that is about
     11–16k more context **[I]**, by arithmetic.

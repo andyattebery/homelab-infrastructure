@@ -331,7 +331,7 @@ scrape_configs:
       renewed_by: tailscale-app
   - targets:
       - comfyui.htpc-01.{{ domain_name }}:443
-      - llama-swap.htpc-01.{{ domain_name }}:443
+      - llm.htpc-01.{{ domain_name }}:443
     labels:
       host: htpc-01
       renewed_by: caddy

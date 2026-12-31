@@ -1,0 +1,40 @@
+# ZINC 0.7.0 for the RX 9070 XT, with llama-swap 287 in front of it. playbook-htpc-01.yaml builds it on htpc-01, because ZINC's project
+# publishes no container. A new version of either: change its two lines here (address and SHA-256, from the release page) and the tag
+# in the playbook's `zinc_image`. Read ZINC's release notes first, and measure with playbook-htpc-01-zinc-bench.yaml after it.
+#
+# The Ubuntu 24.04 that ZINC's release policy names for its ROCm archive, and from AMD's own packages only what the program links to, for
+# this one card (gfx1201): 2 GB in place of the 9 GB that ZINC's docs/ROCM.md installs. Its kernels are built into the archive, so
+# the compiler's headers aren't here. If one has to be compiled after all, ZINC says so and doesn't start. The link is where ZINC looks
+# for the libraries.
+FROM docker.io/library/ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+
+RUN set -eu; \
+    apt-get update; \
+    apt-get install --yes --no-install-recommends ca-certificates curl; \
+    mkdir -p /etc/apt/keyrings; \
+    curl -fsSL https://stable.repo.amd.com/rocm/gpg/packages.gpg -o /etc/apt/keyrings/amdrocm.asc; \
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/amdrocm.asc] https://stable.repo.amd.com/rocm/core/packages/ubuntu2404 stable main" \
+      > /etc/apt/sources.list.d/amdrocm.list; \
+    apt-get update; \
+    apt-get install --yes --no-install-recommends amdrocm-blas10.2-gfx1201=10.2.0-2 amdrocm-runtime10.2=10.2.0-2; \
+    ln -s core-10.2/lib /opt/rocm/lib; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    cd /tmp; \
+    curl -fsSL -o zinc.tar.gz https://github.com/zolotukhin/zinc/releases/download/v0.7.0/zinc-v0.7.0-linux-x86_64-rocm.tar.gz; \
+    echo "f51e5668c415c2894b6a053ab141e04c807fac2bb5f88e2295b89f33d17bf4ef  zinc.tar.gz" | sha256sum --check; \
+    tar --extract --gzip --no-same-owner --strip-components=1 --directory /usr/local --file zinc.tar.gz; \
+    rm zinc.tar.gz
+
+RUN set -eu; \
+    cd /tmp; \
+    curl -fsSL -o llama-swap.tar.gz https://github.com/mostlygeek/llama-swap/releases/download/v287/llama-swap_287_linux_amd64.tar.gz; \
+    echo "925c5e968328aecf528eaf6a418e928119f6e821b709b328f953d1896dc325ac  llama-swap.tar.gz" | sha256sum --check; \
+    tar --extract --gzip --no-same-owner --directory /usr/local/bin --file llama-swap.tar.gz llama-swap; \
+    rm llama-swap.tar.gz
+
+# ZINC looks for its models in $XDG_CACHE_HOME/zinc/models.
+ENV HOME=/tmp XDG_CACHE_HOME=/cache
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/llama-swap"]

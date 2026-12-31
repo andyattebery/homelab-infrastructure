@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# run.sh installs this as /usr/bin/podman, which the unit that Podman's real generator writes calls. `run` of ZINC's image starts the real llama-swap
+# with the config from the disk. ZINC's own download leaves files of the sizes in /state/zinc-files; /state/zinc-pull says how it goes wrong.
+echo "$*" >> /state/podman
+D=/run/media/system/data/zinc
+image=$(sed -n 's/^Image=//p' /etc/containers/systemd/zinc.container 2> /dev/null)
+has() { grep -qxF "$1" /state/images; }
+case "$*" in
+  "image exists localhost/zinc:"*) has "$3"; exit ;;
+  "build --tag localhost/zinc:"*" --file $D/image/Containerfile $D/image") grep -q '^ENTRYPOINT' $D/image/Containerfile && echo "$3" >> /state/images; exit ;;
+  "image ls --noheading --filter reference=localhost/zinc --format {{.Repository}}:{{.Tag}}") cat /state/images; exit ;;
+  "image rm localhost/zinc:"*) has "$3" && sed -i "\\|^$3\$|d" /state/images; exit ;;
+  "exec zinc curl "*) shift 2; systemctl is-active --quiet zinc.service || exit 125; exec "$@" ;;
+  "rm "*|"network create --ignore systemd-caddy") exit ;;
+  "run --rm --name zinc-once --entrypoint /usr/local/bin/zinc "*" --volume $D/models:/cache localhost/zinc:"*)
+    # As the real one, for the check and for the download.
+    [[ "$*" == *" --device /dev/kfd --device /dev/dri "* ]] || { echo "err(zinc): Model command failed: CudaNoDevice" >&2; exit 1; }
+    case "$*" in
+      *" --check") [ -f /state/zinc-no-card ] && { echo "  ROCm: too old [FAIL]"; exit 1; }; echo "  Compute target: gfx1201 [OK]"; exit ;;
+      *" model pull qwen4-35b-a3b-q4k-m") ;;
+      *) exit 64 ;;
+    esac
+    to=$D/models/zinc/models/models/qwen4-35b-a3b-q4k-m; mkdir -p $to
+    printf 'Resolving model\nDownloading [====    ]  50.0%%\rDownloading [========] 100.0%%\n'
+    while read -r name bytes; do head -c "$bytes" /dev/zero > "$to/$name"; done < /state/zinc-files
+    case "$(cat /state/zinc-pull 2> /dev/null)" in
+      broken) : > $to/model.gguf; echo "error: ChecksumMismatch" >&2; exit 1 ;;
+      flipped) printf x | dd of=$to/model.gguf conv=notrunc status=none ;;
+    esac
+    echo "sha256 verified"; exit ;;
+  "run "*" $image -config /config/llama-swap.yaml -listen 0.0.0.0:8080")
+    has "$image" || { echo "Error: $image: image not known" >&2; exit 125; }
+    set -a; . $D/zinc.env; set +a
+    systemd-notify --ready
+    exec /usr/local/bin/llama-swap -config $D/config/llama-swap.yaml -listen 127.0.0.1:8090 ;;
+  "pull "*) [[ "$2" == localhost/* ]] && { echo "Error: initializing source docker://$2: connection refused" >&2; exit 125; }; exit ;;
+  auto-update|"system prune -f") exit ;;
+esac
+echo "podman stub: no answer for: $*" >&2; exit 64

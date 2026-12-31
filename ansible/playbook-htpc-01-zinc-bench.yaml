@@ -1,0 +1,106 @@
+---
+# Measures Qwen4 on htpc-01: before and after a new ZINC, a new CPU or a new RAM speed.
+#   cd ansible
+#   .venv/bin/ansible-playbook playbook-htpc-01-zinc-bench.yaml -e bench_label=zinc-080 -e '{"bench_parts": ["speed", "needles"]}'
+# Inputs:
+#   bench_label   a-z, 0-9 and hyphens, new each time. The results go to bench_fetch_to/<label>/ on the machine that runs this.
+#   bench_parts   a list of the parts of files/htpc-01/zinc/engine-bench.py, which explains them.
+#
+# It needs `gpu-mode llm`, and asks at the same address and with the same key as any other program. A chat that ZINC holds loses its place.
+# Run it under `caffeinate -i` on the Mac.
+#
+# Test it with tests/htpc-zinc/run.sh before running a changed one on htpc-01.
+- name: Measure Qwen4 on htpc-01
+  hosts: htpc-01
+  become: true
+  gather_facts: false
+  vars:
+    zinc_dir: /run/media/system/data/zinc
+    bench_parts: [speed]
+    # After this long, a measurement counts as lost.
+    bench_minutes: 60
+    bench_fetch_to: "{{ playbook_dir }}/../tasks/htpc-01-zinc-bench"
+    bench_out: "{{ zinc_dir }}/bench/{{ bench_label }}"
+
+  tasks:
+    - name: Assert the inputs
+      ansible.builtin.assert:
+        that:
+          - bench_label is defined and bench_label is match('^[a-z0-9-]+$')
+          - bench_parts is not string and bench_parts | reject('match', '^[a-z]+(=[0-9.]+)?$') | length == 0
+        fail_msg: >-
+          It takes -e bench_label=<a-z, 0-9 and hyphens> and -e '{"bench_parts": ["speed", ...]}'.
+        quiet: true
+
+    - name: Look up ZINC
+      ansible.builtin.systemd:
+        name: zinc.service
+      register: bench_zinc
+
+    - name: Assert ZINC has the card
+      ansible.builtin.assert:
+        that: bench_zinc.status.ActiveState == 'active'
+        fail_msg: ZINC isn't running on htpc-01. `gpu-mode llm` starts it, and stops ComfyUI.
+        quiet: true
+
+    - name: Look for results under this label
+      ansible.builtin.stat:
+        path: "{{ bench_out }}.log"
+      register: bench_there
+
+    - name: Assert the label is new
+      ansible.builtin.assert:
+        that: not bench_there.stat.exists
+        fail_msg: "{{ bench_label }} has been used. Pick another label."
+        quiet: true
+
+    - name: Create the folder for the results
+      ansible.builtin.file:
+        path: "{{ zinc_dir }}/bench"
+        state: directory
+        mode: "0755"
+
+    - name: Install the benchmark client
+      ansible.builtin.copy:
+        src: files/htpc-01/zinc/engine-bench.py
+        dest: "{{ zinc_dir }}/bench/engine-bench.py"
+        mode: "0644"
+
+    # As a unit of its own, so that a lost connection doesn't end it. The sleep check knows ZINC, so the PC stays awake.
+    - name: Measure
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: >-
+          systemd-run --quiet --wait --collect --unit=engine-bench /bin/bash -c '
+          set -a; . {{ zinc_dir }}/zinc.env;
+          /usr/bin/python3 -u {{ zinc_dir }}/bench/engine-bench.py http://127.0.0.1:8090 {{ bench_out }}.json
+          {{ bench_parts | join(' ') }} > {{ bench_out }}.log 2>&1'
+      async: "{{ bench_minutes | int * 60 }}"
+      poll: 10
+      register: bench_run
+      changed_when: true
+      failed_when: false
+
+    - name: Bring the results back
+      ansible.builtin.fetch:
+        src: "{{ bench_out }}.{{ item }}"
+        dest: "{{ bench_fetch_to }}/{{ bench_label }}/{{ bench_label }}.{{ item }}"
+        flat: true
+        fail_on_missing: false
+      loop: [log, json]
+
+    - name: Read the results
+      ansible.builtin.command: "cat {{ bench_out }}.log"
+      register: bench_results
+      changed_when: false
+      failed_when: false
+
+    - name: Report the results
+      ansible.builtin.debug:
+        msg: "{{ bench_results.stdout_lines }}"
+
+    - name: Assert every request was answered
+      ansible.builtin.assert:
+        that: bench_run.rc | default(1) == 0
+        fail_msg: "A request failed, or the client did. The results so far are in {{ bench_fetch_to }}/{{ bench_label }}/."
+        quiet: true

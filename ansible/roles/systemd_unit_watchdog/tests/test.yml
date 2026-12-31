@@ -7,7 +7,7 @@
 # The states are the live case set from that host:
 #   failed + WantedBy=multi-user.target   the CIFS mounts, after the storage host rebooted
 #   inactive + WantedBy=multi-user.target tdarr-node.service, after gpu-mode selected tdarr
-#   inactive + WantedBy=<empty>           comfyui.service / llama-swap.service, gpu-mode off
+#   inactive + WantedBy=<empty>           comfyui.service / zinc.service, gpu-mode off
 #   active + WantedBy=<empty>             /run/media/system/data, a udisks automount
 #
 # Run:

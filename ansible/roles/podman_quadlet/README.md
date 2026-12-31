@@ -36,20 +36,21 @@ Optional:
 ## Example
 
 ```yaml
-- name: Deploy llama-swap quadlet
-  tags: llama-swap
+- name: Deploy ZINC quadlet
+  tags: zinc
   ansible.builtin.include_role:
     name: podman_quadlet
     apply:
-      tags: llama-swap
+      tags: zinc
   vars:
-    podman_quadlet_src: files/<host>/llama-swap.container.j2
+    podman_quadlet_src: files/<host>/zinc/zinc.container.j2
     podman_quadlet_volume_owner: root
     podman_quadlet_volume_group: root
     podman_quadlet_config_files:
-      - src: files/<host>/llama-swap.yaml.j2
-        dest: /var/data/llamacpp/config/llama-swap.yaml
-        # Read once at startup, so a changed config does nothing until the unit restarts.
+      - src: files/<host>/zinc/zinc.env.j2
+        dest: /var/data/zinc/zinc.env
+        mode: "0600"
+        # Podman reads it only when it creates the container, so a changed key needs a restart.
         restart_service: true
 ```
 
@@ -111,6 +112,13 @@ order the restart comes first and Quadlet pulls the new image inside the unit's 
 
 This pull does not run under `podman_quadlet_pqup_wrapper`, so on a host that autosuspends a
 long pull during a playbook run is not covered by a sleep hold.
+
+## Images built on the machine
+
+A unit whose `Image=` starts with `localhost/` uses an image that was built there, and no registry has it. The role and `pqup` don't
+pull those. Build it before this role is called, and set `Pull=never` in the unit: without the image, its start then fails and says so, where
+Podman would look for a registry named localhost. An update is a new build under a new tag, because a changed `Image=` is what
+restarts the unit.
 
 ## `pqup`
 

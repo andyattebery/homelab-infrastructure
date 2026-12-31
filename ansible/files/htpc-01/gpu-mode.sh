@@ -2,16 +2,15 @@
 #
 # gpu-mode — give exactly one consumer the GPU.
 #
-# The RX 9070 XT has 16 GB and five consumers that each want most of it: ComfyUI,
-# llama-server (via llama-swap), the Tdarr transcode node, the gpu-encoder-sweep agent, and
-# gaming (Steam/gamescope). They cannot share. Measured: the same 8k-token prompt took >900 s
-# with ComfyUI resident vs 45 s without, with EVICTED_TIME going 772,000 ms -> 52 ms. It is not
-# a throughput problem — the amdgpu driver thrashes allocations between VRAM and GTT once free
-# VRAM approaches zero.
+# The RX 9070 XT has 16 GB and five consumers that each want most of it: ComfyUI, ZINC
+# (Qwen4), the Tdarr transcode node, the gpu-encoder-sweep agent, and gaming (Steam/gamescope).
+# They cannot share. Measured with llama-server, before ZINC: the same 8k-token prompt took
+# >900 s with ComfyUI resident vs 45 s without, with EVICTED_TIME going 772,000 ms -> 52 ms. It
+# is not a throughput problem — the amdgpu driver thrashes allocations between VRAM and GTT once
+# free VRAM approaches zero.
 #
-# This stops the llama-swap CONTAINER rather than just unloading the model, because
-# Onyx can trigger a load at any time and would otherwise pull ~10 GiB back onto the
-# card mid-game.
+# This stops the ZINC CONTAINER rather than just unloading the model, because any request
+# loads it again, and would pull it back onto the card mid-game.
 #
 # Gaming means the Steam session: SDDM's autologin into gamescope and Steam. It holds ~1.0-1.4 GB
 # even with nothing running in it (measured 2026-12-04), so `game` starts it and every other mode
@@ -38,11 +37,11 @@ set -euo pipefail
 
 # `card` only reads world-readable sysfs, so it does not need root — which is what makes
 # the card selector testable against a fixture tree (see GPU_MODE_SYSFS_DRM below).
-# `status` still re-execs: its model line runs `podman exec` against ROOTFUL podman.
+# Everything else runs as root, which a mode switch needs.
 [ "${1:-}" = card ] || [ "$(id -u)" -eq 0 ] || exec sudo -- "$0" "$@"
 
 COMFY_UNIT=comfyui.service
-LLM_UNIT=llama-swap.service
+LLM_UNIT=zinc.service
 TDARR_UNIT=tdarr-node.service
 SWEEP_UNIT=gpu-encoder-sweep-node.service
 
@@ -141,7 +140,7 @@ boot_enabled() { [ -n "$(systemctl show -p WantedBy --value "$1" 2>/dev/null)" ]
 # The documented idiom: "The Install section can be part of the main file, or it can
 # be in a separate drop-in file ... The latter allows you to install an non-enabled
 # unit and then later enabling it by installing the drop-in." So comfyui.container and
-# llama-swap.container carry NO [Install]; installing this drop-in is what makes a
+# zinc.container carry NO [Install]; installing this drop-in is what makes a
 # container start at boot, and removing it is what stops that.
 #
 # Verified with the documented dry-run generator rather than by mutating /etc:
@@ -178,6 +177,9 @@ stop_unit() {
     systemctl stop "$unit"
   else
     echo "  $unit already stopped"
+    # A unit that failed is not active, and Restart= is about to start it again. This stop keeps it
+    # off. It fails for a unit that systemd hasn't loaded.
+    systemctl stop "$unit" 2>/dev/null || true
   fi
   set_boot "$unit" off
 }
@@ -189,7 +191,20 @@ start_unit() {
     echo "  $unit already running"
   else
     echo "  starting $unit"
+    # A start by hand counts towards the unit's start limit too, so a unit that has failed its way
+    # to that limit would refuse this one. reset-failed clears the count. It fails for a unit that
+    # systemd hasn't loaded, which has no count.
+    systemctl reset-failed "$unit" 2>/dev/null || true
     systemctl start "$unit"
+  fi
+}
+
+# llama-swap starts ZINC for a request and ends it after an idle hour, so without that process Qwen4 isn't there. ZINC listens
+# once Qwen4 is loaded. Its own port has no key, and is only reachable inside the container.
+qwen4_state() {
+  if ! pgrep -f '^/usr/local/bin/zinc serve ' >/dev/null; then echo unloaded
+  elif timeout 6 podman exec zinc curl -sf --max-time 4 -o /dev/null http://127.0.0.1:10001/health 2>/dev/null; then echo loaded
+  else echo starting
   fi
 }
 
@@ -256,7 +271,7 @@ status() {
   # whether the container comes back after a reboot.
   printf 'ComfyUI:    %-10s boot=%s\n' "$(systemctl is-active $COMFY_UNIT)" \
     "$(boot_enabled $COMFY_UNIT && echo yes || echo no)"
-  printf 'llama-swap: %-10s boot=%s\n' "$(systemctl is-active $LLM_UNIT)" \
+  printf 'ZINC:       %-10s boot=%s\n' "$(systemctl is-active $LLM_UNIT)" \
     "$(boot_enabled $LLM_UNIT && echo yes || echo no)"
   printf 'Tdarr:      %-10s boot=%s\n' "$(systemctl is-active $TDARR_UNIT)" \
     "$(boot_enabled $TDARR_UNIT && echo yes || echo no)"
@@ -264,9 +279,7 @@ status() {
     "$(boot_enabled $SWEEP_UNIT && echo yes || echo no)"
   printf 'Session:    %-10s boot=%s\n' "$(systemctl is-active $DM_UNIT)" "$(systemctl get-default)"
   if is_active "$LLM_UNIT"; then
-    local running
-    running="$(podman exec llama-swap curl -sf --max-time 5 localhost:8080/running 2>/dev/null || true)"
-    printf 'models:     %s\n' "${running:-<llama-swap not answering>}"
+    printf 'Qwen4:      %s\n' "$(qwen4_state)"
   fi
   # Name the current mode only when it is unambiguous. Counted rather than nested, so
   # adding a fifth consumer does not need a new branch. if/then rather than `cmd && n=$((n+1))`
@@ -314,8 +327,8 @@ case "${1:-}" in
     stop_unit "$COMFY_UNIT"
     wait_for_release
     start_unit "$LLM_UNIT"
-    # llama-swap loads a model only on the first request, so the card stays free
-    # until something actually asks for one.
+    # llama-swap has ZINC load Qwen4 at once (preload in files/htpc-01/zinc/llama-swap.yaml.j2).
+    # `gpu-mode status` says "Qwen4: loaded" when it is ready.
     ;;
   tdarr)
     echo "gpu-mode: tdarr"
@@ -325,8 +338,8 @@ case "${1:-}" in
     stop_unit "$LLM_UNIT"
     wait_for_release
     start_unit "$TDARR_UNIT"
-    # Unlike ComfyUI and llama-swap this starts working immediately, as soon as the server has
-    # a queued file to hand it.
+    # Unlike ComfyUI and ZINC this starts working by itself, as soon as the server has a
+    # queued file to hand it.
     ;;
   sweep)
     echo "gpu-mode: sweep"
@@ -354,13 +367,13 @@ case "${1:-}" in
 Usage: gpu-mode {game|comfy|llm|tdarr|sweep|status|card}
 
   game    stop all four containers, then start the Steam session
-  comfy   stop the Steam session, llama-swap, Tdarr and the sweep agent, start ComfyUI
-  llm     stop the Steam session, ComfyUI, Tdarr and the sweep agent, start llama-swap
-  tdarr   stop the Steam session, ComfyUI, llama-swap and the sweep agent, start the Tdarr
+  comfy   stop the Steam session, ZINC, Tdarr and the sweep agent, start ComfyUI
+  llm     stop the Steam session, ComfyUI, Tdarr and the sweep agent, start ZINC (Qwen4)
+  tdarr   stop the Steam session, ComfyUI, ZINC and the sweep agent, start the Tdarr
           transcode node
   sweep   stop the Steam session and the other three containers, start the gpu-encoder-sweep
           encode agent
-  status  show VRAM, unit and Steam session states, and any loaded model
+  status  show VRAM, unit and Steam session states, and in 'llm' whether Qwen4 is loaded
   card    print which GPU this script is driving, and nothing else
 
 Every mode but game stops the Steam session (the display manager) and makes the host boot
@@ -372,9 +385,9 @@ This host has two amdgpu devices — the RX 9070 XT and the Cezanne iGPU. The ca
 by PCI ID rather than discovered, so 'card' should always name the 16 GB one. If it names
 the iGPU, or the script refuses to start, the pin no longer matches the hardware.
 
-While not in 'llm' mode, Onyx cannot generate — retrieval, indexing, web search and
-the UI are unaffected, but chat returns a connection error. That is the intended
-trade, not a fault.
+Outside 'llm', nothing answers at Qwen4's address. In 'llm', Qwen4 loads at once, unloads an
+hour after the last request, and loads again at the next one. Unloading it or leaving 'llm'
+loses a chat's place, so its next message reads the whole chat again.
 
 Switching away from 'tdarr' kills any in-flight transcode. The server re-queues the
 file, so nothing is lost permanently, but the partial output in /temp is wasted work.

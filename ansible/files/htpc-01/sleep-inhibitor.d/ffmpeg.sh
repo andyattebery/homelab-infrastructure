@@ -11,14 +11,14 @@ set -uo pipefail
 # which saw exactly one container and reported idle for everything else — another container,
 # or a plain `ffmpeg` in a terminal, and the host would suspend mid-encode. Container
 # processes appear in the host's own /proc with host-side PIDs, so one match covers all of
-# them. Verified on this host: llama-swap's in-container PID 1 is host PID 2330 with the same
+# them. Verified on this host: a container's PID 1 showed up as host PID 2330 with the same
 # cmdline. That also drops the podman dependency — no `podman top`, no per-container loop,
 # and rootless containers are covered for free.
 #
 # -x, NOT -f. -x matches the process NAME; -f matches the whole command line, which here
 # would also match `conmon` (its argv carries `-n <container>`, so any container named
 # *ffmpeg* would trip it), any shell whose command line merely mentions ffmpeg, and parts of
-# this check's own pipeline. Verified: `pgrep -f llama-swap` returns conmon as well as the
+# this check's own pipeline. Verified: `pgrep -f <container>` returned conmon as well as the
 # process itself.
 #
 # ffmpeg only, not ffprobe: Tdarr probes finish in seconds, so suspending across one costs

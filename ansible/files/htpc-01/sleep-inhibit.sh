@@ -38,7 +38,7 @@ Timing, so it is not a surprise:
   - after it expires or is released, the inhibitor drops up to 300s later (the grace period)
 Both lag towards staying awake, never towards sleeping early.
 
-This is one voice among several. Other checks (ffmpeg, llama-swap, ...) hold the inhibitor
+This is one voice among several. Other checks (ffmpeg, zinc, ...) hold the inhibitor
 on their own, so `off` does not guarantee the host may sleep — only that you are no longer
 the reason it cannot.
 

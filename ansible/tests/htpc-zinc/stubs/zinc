@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# run.sh installs this as /usr/local/bin/zinc. /state/loads says how many seconds loading takes, and /state/zinc how it goes: right, error (each
+# answer breaks off) or crash (it ends as soon as it starts). The name that `ps` shows is the real program's, which gpu-mode and the
+# sleep check look for.
+[ "$*" = "serve --model-id qwen4-35b-a3b-q4k-m --parallel 1 -c 1048576 -p 10001" ] || { echo "zinc stub: no answer for: $*" >&2; exit 64; }
+how=$(cat /state/zinc); [ "$how" = crash ] && { echo "err(cuda): no room" >&2; exit 1; }
+export SEEN=/state/seen
+echo "info(zinc): a message of its own"
+exec -a "/usr/local/bin/zinc $*" python3 -c 'import runpy, sys, time; time.sleep(float(open("/state/loads").read())); sys.argv = sys.argv[1:]; sys.path.insert(0, "/test"); runpy.run_path(sys.argv[0], run_name="__main__")' /test/stand_in_server.py 10001 "$how"

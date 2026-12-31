@@ -72,8 +72,9 @@
 # handler; flushed first, that restart makes Quadlet pull the new image inside the unit's start,
 # bounded by its TimeoutStartSec, and a multi-GB image fails the restart and the run before this
 # task is reached. Pulled here, the restart finds the image local.
+# An image named localhost/ was built on this machine, and no registry has it.
 - name: Pull image
-  when: __podman_quadlet_type in __podman_quadlet_pullable_types
+  when: __podman_quadlet_type in __podman_quadlet_pullable_types and not __image.startswith('localhost/')
   vars:
     __image: "{{ __podman_quadlet_content | regex_search('^Image=(.+)$', '\\1', multiline=True) | first }}"
   ansible.builtin.command:

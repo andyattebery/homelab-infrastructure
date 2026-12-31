@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# A stand-in for systemctl that remembers which units run. State: $STATE/active/<unit>, and $STATE/limit/<unit> for a unit
+# whose start limit was hit, which refuses a start until reset-failed. $STATE/restarting/<unit> is a unit that failed and that
+# systemd is about to start again: it isn't active, and only a stop keeps it from coming back.
+args=()
+for a in "$@"; do case "$a" in --quiet|--user|--machine=*|--value|-p) ;; *) args+=("$a") ;; esac; done
+unit="${args[-1]}"
+case " $* " in *" --user "*) exit 3 ;; esac   # no session outlives the display manager here
+case "${args[0]}" in
+  is-active)
+    if [ -e "$STATE/active/$unit" ]; then [[ " $* " == *" --quiet "* ]] || echo active; exit 0; fi
+    [ -e "$STATE/restarting/$unit" ] && state=activating || state=inactive
+    [[ " $* " == *" --quiet "* ]] || echo "$state"; exit 3 ;;
+  start)
+    if [ -e "$STATE/limit/$unit" ]; then
+      echo "Job for $unit failed: start of the service was attempted too often." >&2; exit 1
+    fi
+    touch "$STATE/active/$unit" ;;
+  stop) rm -f "$STATE/active/$unit" "$STATE/restarting/$unit" ;;
+  reset-failed)
+    # The real one fails for a unit that isn't loaded, and so does this one.
+    [ -e "$STATE/limit/$unit" ] || { echo "Failed to reset failed state of unit $unit: Unit $unit not loaded." >&2; exit 1; }
+    rm -f "$STATE/limit/$unit" ;;
+  show) [ -f "/etc/containers/systemd/${unit%.service}.container.d/50-gpu-mode.conf" ] && echo multi-user.target ;;
+  get-default) cat "$STATE/default" ;;
+  set-default) echo "$unit" > "$STATE/default" ;;
+  daemon-reload) ;;
+  *) echo "systemctl stub: no answer for: $*" >&2; exit 64 ;;
+esac
+exit 0

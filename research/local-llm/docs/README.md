@@ -1,5 +1,9 @@
 # Self-hosted web research
 
+> **Since 2026-12-31, htpc-01 has one model: Qwen4, by ZINC** ([qwen4-htpc-01.md](../../strata-host/qwen4-htpc-01.md)), with llama-swap in front of
+> it. The llama.cpp models and the address `llama-swap.htpc-01` are gone. Local-deep-research still runs on docker-01 and still points there, so it
+> has no model and can't answer. What this file says about htpc-01's models, `gpu-mode llm` and llama-swap describes how it was.
+
 **Goal:** a self-hosted research assistant that answers questions from the live web —
 search, crawl the results, synthesise a cited answer — running entirely on hardware
 already owned.

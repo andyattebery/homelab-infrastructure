@@ -656,7 +656,7 @@ costs nothing.
 | --- | --- |
 | [iq3_s-variants.md](iq3_s-variants.md) | The IQ3_S variants of Qwen3.8-Flash-Next on Hugging Face, and which of them this deployment's Strata can load (2026-11-30) |
 | [qwen4.md](qwen4.md) | Qwen4-35B-A3B on media-01's A4000 against Flash-Next: speed, quality, its 1M window, which build, and how to switch (2026-12-10) |
-| [qwen4-htpc-01.md](qwen4-htpc-01.md) | Qwen4-35B-A3B on htpc-01's RX 9070 XT: which build and engine, the expected speed, and what a 5600X3D would change (2026-12-29) |
+| [qwen4-htpc-01.md](qwen4-htpc-01.md) | Qwen4-35B-A3B on htpc-01's RX 9070 XT: ZINC, Radiance and Strata measured against each other, which one runs there and how, and what a 5600X3D would change (2026-12-29 to 2026-12-31) |
 
 ## Sources
 

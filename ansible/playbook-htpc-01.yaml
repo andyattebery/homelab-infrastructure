@@ -31,189 +31,25 @@
     # longer or indefinite operator hold is left alone and a shorter one restored afterwards.
     podman_quadlet_pqup_wrapper: "sleep-inhibit run 2h --"
 
-    # llama-swap / llama.cpp. Sizes and checksums verified against the HuggingFace
-    # repo listings, not estimated.
-    #
-    # Quants are chosen so the weights are comparable — Gemma 9.95 GiB, Qwen3
-    # 9.82 GiB — so an A/B comparison isolates the model rather than the
-    # quantisation. Qwen3-14B at Q6_K would be 11.29 GiB, which does not leave room
-    # for its KV cache and compute buffers.
-    #
-    # The two no longer share a context size: Gemma is at 65536 for experiment E1 and
-    # Qwen3 is at 32768, so a Gemma-vs-Qwen3 comparison is NOT like-for-like until
-    # both are settled. Qwen3 cannot follow — measured at 88 MB of VRAM per 1k of
-    # context, it hits the 1.5 GB free-VRAM floor at ~48k.
-    #
-    # Note that comparable weight sizes do NOT imply comparable VRAM footprints:
-    # Gemma 4 uses sliding-window attention on most layers while Qwen3-14B is dense
-    # over 40 layers, so at the same context Qwen3's KV cache is far larger. That is
-    # why the two need different flags below despite the near-identical file sizes.
-    #
-    # Sampler flags differ per model because each publisher recommends its own:
-    # Google's for Gemma 4, and Qwen's thinking-mode defaults for Qwen3 (whose model
-    # card explicitly warns against greedy decoding).
-    #
-    # extra_flags is optional. Omitted means the llama.cpp defaults apply — in
-    # practice an f16 KV cache. It exists because Qwen3 needs a quantised KV cache to
-    # keep a safe VRAM margin and Gemma does not; see the measurements below.
-    llama_swap_models:
-      - id: gemma-4-12b-it
-        repo: unsloth/gemma-4-12b-it-GGUF
-        file: gemma-4-12b-it-UD-Q6_K_XL.gguf
-        # 65536, raised from 32768 for experiment E1 and KEPT on its results
-        # (research/local-llm/docs/llm-tuning.md). E1 measured real Onyx research traffic: the peak
-        # turn reached a 25,316-token prompt and 30,349 tokens total, with zero
-        # truncation across 21 agent calls. 32768 could not have run that set — it
-        # clears the peak by only 2,419 tokens, and the largest input budget it allows
-        # (22528, after the 8192 output and 2048 reserve) was exceeded by two calls.
-        # Cost measured on this card: 12,815 MB used, 3,489 MB free — well clear of
-        # the 1.5 GB floor. Gemma costs only ~17 MB per 1k of context because most of
-        # its layers use sliding-window attention.
-        # Onyx's gemma max_input_tokens is 55296 to match, in
-        # roles/docker_compose_onyx/defaults/main.yaml. Change one and you must change
-        # the other: max_input_tokens = ctx - 8192 out - 2048 reserve.
-        ctx: 65536
-        sampler_flags: "--temp 1.0 --top-p 0.95 --top-k 64"
-      - id: qwen3-14b
-        repo: unsloth/Qwen3-14B-GGUF
-        file: Qwen3-14B-UD-Q5_K_XL.gguf
-        ctx: 32768
-        sampler_flags: "--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0"
-        # Measured on this card at -c 32768 -fa 1: an f16 KV cache leaves only 264 MB
-        # of VRAM free, which is the same near-zero margin that was measured to cause
-        # amdgpu to thrash allocations between VRAM and GTT (EVICTED_TIME ~772,000 ms).
-        # q8_0 leaves 2624 MB free at the same speed — 1853 vs 1884 tok/s prefill,
-        # 41.2 vs 44.3 tok/s generation. Gemma needs no equivalent: it already leaves
-        # 2807 MB free, because Gemma 4 uses sliding-window attention on most layers
-        # and so has a far smaller KV cache than Qwen3's dense 40 layers.
-        extra_flags: "--cache-type-k q8_0 --cache-type-v q8_0"
-      # Added for the local-deep-research harness comparison (research/local-llm/docs/harness-comparison.md).
-      # Chosen over Qwen3-14B because it is the only candidate with a published number in
-      # THAT harness (91.2% SimpleQA, 59.0% xbench-DeepSearch, upstream's own figures),
-      # and because a many-call research pipeline makes generation speed a primary
-      # metric -- Qwen3-14B measured the slowest of anything here, 28 tok/s at 25k with
-      # a q8_0 KV cache.
-      #
-      # Q8_0 from the MTP repo, replacing base-repo UD-Q6_K_XL (8.16 GiB) on 2026-08-01.
-      # Two decisions collapse into one download:
-      #   - Q8_0 over Q6_K_XL because the metric for this deployment is factual
-      #     correctness, and there were 5,933 MB free to spend on precision. The old
-      #     tier-matching-with-Gemma argument was about keeping a model comparison
-      #     unconfounded, which is not a quality argument.
-      #   - The MTP repo rather than the base one because it costs only +0.24 GiB over
-      #     the base Q8_0 and makes speculative decoding an extra_flags toggle instead
-      #     of a second ~9 GiB download later. config.json: mtp_num_hidden_layers 1,
-      #     mtp_use_dedicated_embeddings false -- one extra layer reusing the embedding
-      #     table, which is exactly why the delta is that small.
-      #
-      # NO extra_flags: --spec-type stays UNSET here. The MTP head is inert until it is
-      # passed, so this is the plain-Q8_0 baseline. Enabling it is
-      # `--spec-type draft-mtp --spec-draft-n-max 6` (llama.cpp renamed `mtp` ->
-      # `draft-mtp` on 2026-05-13), and the on/off speedup is a Phase 0 measurement.
-      - id: qwen3.5-9b
-        repo: unsloth/Qwen3.5-9B-MTP-GGUF
-        file: Qwen3.5-9B-Q8_0.gguf
-        # 65536 to match Gemma so context is not a confound in the comparison.
-        # MEASURED at UD-Q6_K_XL on 2026-07-31: 10,371 MB used, 5,933 MB free at a
-        # 15,657 MB baseline (research/local-llm/bench/llama-swap/results.md) -- 2.4 GB more headroom
-        # than Gemma at the same context, because its hybrid attention caches only
-        # 8 of 32 layers (~33 MB per 1k, vs ~88 for dense Qwen3-14B).
-        # Q8_0 is ~1 GB larger, so expect ~4,900 MB free. TO BE RE-MEASURED.
-        ctx: 65536
-        # Qwen3.5's recommendation is NOT Qwen3's. Its model card gives, for thinking
-        # mode on general tasks: temperature=1.0, top_p=0.95, top_k=20, min_p=0.0,
-        # presence_penalty=1.5. Qwen3 wanted temperature 0.6 -- do not copy that here.
-        sampler_flags: "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.5"
-      # Added 2026-08-01 for the Vulkan-vs-ROCm backend A/B, and as the candidate for
-      # the "is an MoE the bigger lever" question (research/local-llm/docs/current-work.md
-      # step 3). Every other model here is dense, so every generated token reads all
-      # ~10 GiB of weights; this one activates 3.8B of 25.2B (8 of 128 experts + 1
-      # shared). At a 83-98% generation share of wall time that is potentially a larger
-      # speedup than any backend or parameter change.
-      #
-      # It also decides whether the backend result generalises: llama.cpp discussion
-      # #21043 reports ROCm winning for dense >20B but Vulkan winning for MoE with <20B
-      # active, which puts this model and the dense ones on opposite sides of the rule.
-      #
-      # UD-Q3_K_XL (12.9 GB) not UD-IQ4_XS (13.6 GB) or UD-Q4_K_XL (17 GB, does not
-      # fit): it is the variant most likely to leave the 1.5 GB VRAM floor free. Low-bit
-      # quants degrade factual accuracy, so this is a THROUGHPUT probe -- quality is
-      # judged separately in step 3, where the QAT repo is the better starting point.
-      #
-      # config.json: Gemma4ForConditionalGeneration, 30 layers with full attention at
-      # only 6/12/18/24 (the other 26 are sliding-window 1024), 16 heads / 8 KV heads,
-      # head_dim 256, 262144 trained context. Half the 12B's 8 full-attention layers,
-      # so its growing KV cache should be CHEAPER than the 12B's at equal context --
-      # direction only; read `KV self size` from the load log for the magnitude.
-      #
-      # NOTE: this repo ships `mtp-gemma-4-26B-A4B-it.gguf` at its root and recent
-      # llama.cpp auto-discovers a drafter via the -hf integration. We fetch one named
-      # file to a local dir, so it is not downloaded and cannot be picked up -- but
-      # confirm "no draft model loaded" in the startup log before trusting a benchmark.
-      - id: gemma-4-26b-a4b
-        repo: unsloth/gemma-4-26B-A4B-it-GGUF
-        file: gemma-4-26B-A4B-it-UD-Q3_K_XL.gguf
-        # 65536, matching the other two models. An earlier revision set 49152 to avoid
-        # eviction seen at 65536 during the fit search; the backend A/B (2026-08-01,
-        # n=5 per row, both backends) contradicts that reasoning outright:
-        #
-        #   -c 65536  1,468 MB free  EVICTED 216  prefill 2,357.7  gen 67.4
-        #   -c 49152  1,804 MB free  EVICTED 271  prefill 2,362.1  gen 67.4
-        #
-        # Eviction was HIGHER at the smaller context, and throughput is identical to
-        # within noise. So the larger context is free, and 49152 bought nothing — it only
-        # made the MoE incomparable to gemma and qwen3.5, which run at 65536, and to
-        # ldr-tuning-methodology.md's held-constant -c 65536.
-        #
-        # More generally: EVICTED is not a function of headroom. The row with the least
-        # free VRAM in the entire matrix (-ub 2048, 1,060 MB) recorded 0 ms.
-        #
-        # KV shape from the load log, which is why the arithmetic from config.json missed:
-        # 5 full-attention layers grow with -c (1,280 MiB at 65536), while the other 25
-        # are sliding-window and stay pinned at 1,536 cells / 300 MiB regardless.
-        ctx: 65536
-        # Its model card's recommendation, which is identical to the 12B's.
-        sampler_flags: "--temp 1.0 --top-p 0.95 --top-k 64"
-
-    # Seconds idle before a model is unloaded and its VRAM released.
-    llama_swap_ttl: 900
-
-    # One server slot. llama.cpp's default is -1 ("auto"), which picked 4 slots
-    # sharing a single unified KV cache of -c tokens. That is wrong for this
-    # workload: a RAG prompt is ~25k tokens, so two concurrent Onyx requests would
-    # need ~50k of a 32k cache. With one slot each request gets the full context and
-    # concurrent requests queue, which is the right trade for a single-user research
-    # assistant — a queued request is slower, a KV-exhausted one fails.
-    llama_swap_parallel_slots: 1
-
-    # Thinking budget, in tokens. -1 is unrestricted, 0 ends thinking immediately, and
-    # a positive value caps it (verified: the parser is stoi, so 4096 is accepted and
-    # only non-numeric values are rejected).
-    #
-    # This was -1, and that broke a real Onyx query. One call generated 17,534+ tokens
-    # of reasoning at 38 tok/s for 472 s, hit the -c 32768 ceiling
-    # (`n_tokens = 32767, truncated = 1`) and returned with no content and no tool
-    # call, so Onyx raised EmptyLLMResponseError. The prompt was only 11,173 tokens —
-    # the input budget was never the constraint; unbounded thinking was.
-    #
-    # 4096 sits above the measured reasoning length (1,764-1,921 typical, one outlier
-    # past 3,000) and still leaves ~17.5k of the ~21.6k output allowance for the answer.
-    # Note --no-context-shift does NOT protect this case: it returns a clean 400 when
-    # the *prompt* is too long, but generation filling the context just stops with
-    # truncated=1 inside a normal 200 stream.
-    llama_swap_reasoning_budget: 4096
-    llama_swap_health_check_timeout: 900
-    llama_swap_log_level: info
-    # Flash attention ON. An earlier value of 0 came from the llama.cpp ROCm
-    # scoreboard's pp512 figure (5055 -> 4903), which does not transfer to these
-    # models on this card. Measured here with a 4.1-4.5k-token prompt, -fa 1 wins on
-    # every axis:
-    #   Gemma 32k: prefill 151.7 -> 1264.9 tok/s, VRAM 15266 -> 13497 MB
-    #   Qwen3 32k: does not load at all with -fa 0 (the 2668 MiB compute buffer OOMs);
-    #              loads and runs at 1853 tok/s prefill with -fa 1
-    # Flash attention also removes the materialised attention matrix, which is what
-    # made the compute buffer the binding constraint rather than the KV cache.
-    llama_swap_flash_attn: 1
+    # ZINC, which serves Qwen4 (research/strata-host/qwen4-htpc-01.md). The image is built here, and its tag names the versions of
+    # ZINC and llama-swap in files/htpc-01/zinc/Containerfile: change both together.
+    zinc_image: localhost/zinc:0.7.0-llama-swap-287
+    zinc_dir: "{{ htpc_data_mount_path }}/zinc"
+    # ZINC's name for ggml-org's Q4_K_M with its two drafters and the picture reader. Its catalog pins the commits and SHA-256s
+    # (src/model/catalog.zig), and `zinc model pull` checks them. These are the sizes there.
+    zinc_model: qwen4-35b-a3b-q4k-m
+    zinc_model_files: {model.gguf: 32897838240, mtp.gguf: 2006806176, dflash.gguf: 431124512, vision.gguf: 899283200}
+    zinc_model_sha256: ba9bb68792a0fbe7217234c00dd7b81bd7254da29b19d282a0641cffbbf163a0
+    zinc_model_dir: "{{ zinc_dir }}/models/zinc/models/models/{{ zinc_model }}"
+    # The disk compresses every file, and the model is read from it at every load. C is chattr's "no copy on write", which switches that off,
+    # and btrfs's checksums too. So the file is read back once, after the download.
+    zinc_models_attributes: +C
+    # Settings for ZINC itself, such as ZINC_DFLASH=off, which has its other drafter guess the next words (docs/ROCM.md).
+    zinc_env: []
+    # For what runs in ZINC's image beside its unit. `zinc model pull` looks for the card too, and downloads nothing without it.
+    zinc_run: >-
+      podman run --rm --name zinc-once --entrypoint /usr/local/bin/zinc --cap-drop all --security-opt no-new-privileges
+      --security-opt label=disable --device /dev/kfd --device /dev/dri --volume {{ zinc_dir }}/models:/cache {{ zinc_image }}
 
   handlers:
     - name: Reload systemd
@@ -246,6 +82,36 @@
     - name: Reboot if kernel parameters were staged
       when: kernel_parameters_reboot_required | default(false)
       ansible.builtin.reboot:
+
+    # A stopgap until memtest86+ has passed: block-faulty-ram.service says what and why. Before anything below writes a file.
+    - name: Install the block on the faulty RAM
+      tags: faulty-ram
+      ansible.builtin.copy:
+        src: files/htpc-01/block-faulty-ram.service
+        dest: /etc/systemd/system/block-faulty-ram.service
+        mode: "0644"
+      register: __faulty_ram_unit
+
+    - name: Block the faulty RAM, now and at every start
+      tags: faulty-ram
+      ansible.builtin.systemd:
+        name: block-faulty-ram.service
+        enabled: true
+        state: "{{ 'restarted' if __faulty_ram_unit is changed else 'started' }}"
+        daemon_reload: true
+
+    - name: Read how much RAM is blocked
+      tags: faulty-ram
+      ansible.builtin.command: awk '/^HardwareCorrupted:/ { print $2 }' /proc/meminfo
+      register: __faulty_ram_blocked
+      changed_when: false
+
+    - name: Assert the faulty spot is blocked
+      tags: faulty-ram
+      ansible.builtin.assert:
+        that: __faulty_ram_blocked.stdout | int >= 256
+        fail_msg: "Only {{ __faulty_ram_blocked.stdout }} kB of the 256 kB are blocked. `journalctl -k | grep -i offline` says why."
+        quiet: true
 
     - name: Create journald conf.d directory
       ansible.builtin.file:
@@ -382,8 +248,8 @@
         podman_quadlet_caddy_sites:
           - host: "comfyui.htpc-01.{{ domain_name }}"
             upstream: "comfyui:8188"
-          - host: "llama-swap.htpc-01.{{ domain_name }}"
-            upstream: "llama-swap:8080"
+          - host: "llm.htpc-01.{{ domain_name }}"
+            upstream: "zinc:8080"
 
     # `apply` puts the tag on the role's tasks too: tags on include_role apply only to the include
     # itself, so `--tags comfyui` without it would run the include and then nothing.
@@ -531,108 +397,181 @@
         __comfyui_local_patches_copied is changed or __comfyui_local_patches_removed is changed
       ansible.builtin.command: systemctl try-restart comfyui.service
 
-    # Tagging, so tuning iterations do not need a full playbook run:
-    #   --tags llama-swap          config + restart only. This is the tuning loop.
-    #   --tags models              install the hf CLI + token, then download any missing
-    #                              GGUFs. Fast when there is nothing to do: `hf` compares
-    #                              metadata rather than hashing ~30 GB like get_url did.
-    #   --tags llama-swap,models   both
-    # An untagged run still does everything, so a fresh host is unaffected.
-    - name: Create llama.cpp model directory
+    - name: Assert ZINC's API key is set
+      tags: zinc
+      ansible.builtin.assert:
+        that: zinc_api_key is match('^[A-Za-z0-9]{16,}$')
+        fail_msg: zinc_api_key must be 16 or more letters and digits (its value is not printed).
+        quiet: true
+
+    - name: Create ZINC's folders
+      tags: zinc
       ansible.builtin.file:
-        path: "{{ htpc_data_mount_path }}/llamacpp/models"
+        path: "{{ zinc_dir }}/{{ item }}"
         state: directory
         owner: root
         group: root
         mode: "0755"
-      tags: [llama-swap, models]
+      loop: ["", image]
 
-    # The HuggingFace CLI, used instead of get_url for two reasons: unauthenticated pulls
-    # are rate-limited hard, and get_url's `checksum:` (its only idempotency mechanism)
-    # re-hashed ~30 GB of local GGUFs on every run. `hf` decides freshness from metadata.
-    #
-    # Homebrew is the supported package path on Bazzite: rpm-ostree makes /usr read-only,
-    # so the role's dnf-based Fedora path cannot work here (see roles/mise/README.md for
-    # the same trap). become: false because Homebrew refuses to run as root — the install
-    # tree is owned by ansible_user.
-    - name: Install the HuggingFace CLI
-      become: false
-      community.general.homebrew:
-        name: hf
-        state: present
-      tags: [llama-swap, models]
-
-    # `copy` does not create parent directories, and root has never run `hf` on a fresh
-    # host, so this will not exist. HF_TOKEN_PATH defaults to $HF_HOME/token and root's
-    # home is /root (verified with getent).
-    - name: Create HuggingFace config directory
+    # What ZINC creates in it gets the same attribute. The user is the one ZINC runs as.
+    - name: Create the folder for ZINC's model, without compression
+      tags: zinc
       ansible.builtin.file:
-        path: /root/.cache/huggingface
+        path: "{{ zinc_dir }}/models"
         state: directory
-        owner: root
-        group: root
-        mode: "0700"
-      tags: [llama-swap, models]
+        owner: "65532"
+        group: "65532"
+        mode: "0755"
+        attributes: "{{ zinc_models_attributes or omit }}"
 
-    # The CLI reads a token file; HF_TOKEN would merely override it. A file avoids putting
-    # the secret in any task's environment. no_log is scoped HERE, so it hides the token
-    # without hiding download failures on the task below.
-    - name: Install HuggingFace token
-      no_log: true
+    - name: Install the recipe of ZINC's image
+      tags: zinc
       ansible.builtin.copy:
-        content: "{{ hugging_face_access_token }}"
-        dest: /root/.cache/huggingface/token
+        src: files/htpc-01/zinc/Containerfile
+        dest: "{{ zinc_dir }}/image/Containerfile"
         owner: root
         group: root
-        mode: "0600"
-      tags: [llama-swap, models]
+        mode: "0644"
+      register: __zinc_recipe
 
-    # ~8-10 GiB each. Runs as root: the models directory is root-owned because the
-    # llama-swap quadlet deploys with podman_quadlet_volume_owner: root, and root holds
-    # the token. `hf` itself lives under the brew user, hence the absolute path.
-    #
-    # --local-dir writes real files (plus a .cache/huggingface metadata directory that
-    # prevents re-downloading), so the container's bind mount sees ordinary files.
-    #
-    # No HF_XET_* tuning: this formula is built `without: "hf-xet"`, so the Xet backend
-    # is not present and HF_XET_HIGH_PERFORMANCE would be a no-op.
-    - name: Download GGUF models
-      environment:
-        HF_HUB_DISABLE_UPDATE_CHECK: "1"
-        HF_HUB_DISABLE_TELEMETRY: "1"
-      ansible.builtin.command:
-        cmd: >-
-          /home/linuxbrew/.linuxbrew/bin/hf download {{ item.repo }} {{ item.file }}
-          --local-dir {{ htpc_data_mount_path }}/llamacpp/models
-        creates: "{{ htpc_data_mount_path }}/llamacpp/models/{{ item.file }}"
-      loop: "{{ llama_swap_models }}"
+    - name: Look for ZINC's image
+      tags: zinc
+      ansible.builtin.command: "podman image exists {{ zinc_image }}"
+      register: __zinc_image_there
+      changed_when: false
+      failed_when: __zinc_image_there.rc not in [0, 1]
+
+    - name: Build ZINC's image
+      tags: zinc
+      when: __zinc_recipe is changed or __zinc_image_there.rc == 1
+      ansible.builtin.command: "podman build --tag {{ zinc_image }} --file {{ zinc_dir }}/image/Containerfile {{ zinc_dir }}/image"
+      async: 3600
+      poll: 10
+      changed_when: true
+
+    - name: Look for ZINC's model
+      tags: zinc
+      ansible.builtin.stat:
+        path: "{{ zinc_model_dir }}/{{ item.key }}"
+        get_checksum: false
+      loop: "{{ zinc_model_files | dict2items }}"
       loop_control:
-        label: "{{ item.id }} ({{ item.file }})"
-      register: __llama_swap_model_download
-      retries: 3
-      delay: 10
-      until: __llama_swap_model_download is succeeded
-      tags: [llama-swap, models]
+        label: "{{ item.key }}"
+      register: __zinc_files
 
-    # `apply` is required, not decorative: a tag on include_role selects the include
-    # task itself, and the role's own tasks carry no tags, so `--tags llama-swap`
-    # without this runs the include and then nothing (ok=3, changed=0).
-    - name: Deploy llama-swap quadlet
-      tags: llama-swap
+    - name: Look for the mark of a model that was read back
+      tags: zinc
+      ansible.builtin.stat:
+        path: "{{ zinc_dir }}/model-is-right"
+      register: __zinc_mark
+
+    - name: Get ZINC's model
+      tags: zinc
+      when: not __zinc_mark.stat.exists or __zinc_files.results | rejectattr('stat.exists') | length > 0 or
+        __zinc_files.results | map(attribute='stat.size') | list != __zinc_files.results | map(attribute='item.value') | list
+      block:
+        # Before the download: whether ROCm and ZINC work on this PC's card and kernel. It takes about 300 MiB of the card for a moment.
+        - name: Let ZINC check the card
+          ansible.builtin.command: "{{ zinc_run }} --check"
+          register: __zinc_check
+          changed_when: false
+          failed_when: false
+
+        - name: Report what ZINC says about the card
+          ansible.builtin.debug:
+            msg: "{{ __zinc_check.stdout_lines + __zinc_check.stderr_lines }}"
+
+        - name: Assert ZINC can use the card
+          ansible.builtin.assert:
+            that: __zinc_check.rc == 0
+            fail_msg: ZINC can't use the card, so its model isn't downloaded.
+            quiet: true
+
+        # ZINC joins the three parts, and checks every file's SHA-256. A run that was cut off starts anew.
+        - name: Download ZINC's model
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -o pipefail
+              {{ zinc_run }} model pull {{ zinc_model }} 2>&1 | tr '\r' '\n' | grep -v '^Downloading \['
+          async: 10800
+          poll: 20
+          changed_when: true
+
+        # ZINC checks the joined file as it arrives, not as it lies on the disk, and btrfs keeps no checksum of it. dd reads the disk
+        # itself, past Linux's cache.
+        - name: Read ZINC's model back
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -o pipefail
+              dd if={{ zinc_model_dir }}/model.gguf iflag=direct bs=4M status=none | sha256sum | cut -d' ' -f1
+          async: 1800
+          poll: 10
+          register: __zinc_read_back
+          changed_when: false
+
+        # Without the mark, the next run does all of this again, and ZINC replaces what is damaged.
+        - name: Assert it is what ZINC's catalog names
+          ansible.builtin.assert:
+            that: __zinc_read_back.stdout == zinc_model_sha256
+            fail_msg: "{{ zinc_model_dir }}/model.gguf is damaged on the disk. Its checksum is {{ __zinc_read_back.stdout }}."
+            quiet: true
+
+        - name: Mark ZINC's model as read back
+          ansible.builtin.copy:
+            content: "{{ zinc_model_sha256 }}\n"
+            dest: "{{ zinc_dir }}/model-is-right"
+            owner: root
+            group: root
+            mode: "0644"
+
+    # podman_quadlet starts a unit it has never seen, whatever gpu-mode has on the card. So a new ZINC is
+    # deployed stopped, and gpu-mode starts it. A unit that exists is left as gpu-mode has it.
+    - name: Look up ZINC's unit
+      tags: zinc
+      ansible.builtin.systemd:
+        name: zinc.service
+      register: __zinc_unit
+      failed_when: false
+      changed_when: false
+
+    - name: Deploy ZINC quadlet
+      tags: zinc
       ansible.builtin.include_role:
         name: podman_quadlet
         apply:
-          tags: llama-swap
+          tags: zinc
       vars:
-        podman_quadlet_src: files/htpc-01/llama-swap/llama-swap.container.j2
-        podman_quadlet_volume_owner: root
-        podman_quadlet_volume_group: root
+        podman_quadlet_src: files/htpc-01/zinc/zinc.container.j2
+        # The user ZINC runs as, who has to be able to write the models. No account on this PC has this number.
+        podman_quadlet_volume_owner: "65532"
+        podman_quadlet_volume_group: "65532"
+        podman_quadlet_service_state: >-
+          {{ 'stopped' if (__zinc_unit.status.LoadState | default('not-found')) == 'not-found' else 'started' }}
         podman_quadlet_config_files:
-          - src: files/htpc-01/llama-swap/llama-swap.yaml.j2
-            dest: "{{ htpc_data_mount_path }}/llamacpp/config/llama-swap.yaml"
-            # llama-swap reads this once at startup; without this the container keeps
-            # serving the model list it booted with.
+          # Podman and llama-swap read these only when they start.
+          - src: files/htpc-01/zinc/zinc.env.j2
+            dest: "{{ zinc_dir }}/zinc.env"
+            mode: "0600"
             restart_service: true
+          - src: files/htpc-01/zinc/llama-swap.yaml.j2
+            dest: "{{ zinc_dir }}/config/llama-swap.yaml"
+            restart_service: true
+
+    # 2.4 GB each. pqup only removes images without a tag.
+    - name: Look for ZINC's earlier images
+      tags: zinc
+      ansible.builtin.command: podman image ls --noheading --filter reference=localhost/zinc --format '{% raw %}{{.Repository}}:{{.Tag}}{% endraw %}'
+      register: __zinc_images
+      changed_when: false
+
+    - name: Delete ZINC's earlier images
+      tags: zinc
+      ansible.builtin.command: "podman image rm {{ item }}"
+      loop: "{{ __zinc_images.stdout_lines | difference([zinc_image]) }}"
+      changed_when: true
 
     # A jellyfin-ffmpeg build with the AMD encoders this card has. Despite the release tag
     # naming nvenc (that is the nv-codec-headers pin the fork carries), the binary is a full
@@ -781,7 +720,7 @@
         # only), and libplacebo on Vulkan works but benchmarked slower and is a different
         # tone curve, so it would not match what media-01 produces.
         #
-        # keep-groups is carried over from llama-swap and is probably inert here: rootful
+        # keep-groups is probably inert here: rootful
         # Podman's caller is root, whose supplementary groups do not include render/video,
         # and root opens /dev/dri via DAC_OVERRIDE anyway. /dev/kfd is crw-rw-rw- on this
         # host, so it does not depend on group membership either. Drop it if the node is
@@ -807,7 +746,7 @@
         # question, not a reason to hold the worker type down.
         #
         # ⚠ A GPU worker here means kids transcodes contend for the same 16 GB card as
-        # ComfyUI and llama-server. See the gpu-mode arbitration below.
+        # ComfyUI and ZINC. See the gpu-mode arbitration below.
         podman_quadlet_tdarr_transcode_gpu_workers: 1
         podman_quadlet_tdarr_transcode_cpu_workers: 0
 
@@ -820,7 +759,7 @@
         podman_quadlet_tdarr_extra_env:
           AMD_DEBUG: noefc
 
-        # No Network=, unlike comfyui and llama-swap: nothing proxies a Tdarr node. It has
+        # No Network=, unlike comfyui and zinc: nothing proxies a Tdarr node. It has
         # no web UI, listens on nothing (nodeIP/nodePort have been legacy since 2.00.17),
         # and only needs egress to reach the server. Joining caddy.network would add an
         # ordering constraint on podman_quadlet_caddy for no benefit.
@@ -828,7 +767,7 @@
 
         # Empty on purpose: boot policy for the GPU containers here belongs to gpu-mode,
         # which adds and removes a <unit>.container.d/50-gpu-mode.conf drop-in. Same reason
-        # comfyui.container and llama-swap.container carry no [Install]. Consequence: on a
+        # comfyui.container and zinc.container carry no [Install]. Consequence: on a
         # freshly provisioned host the node does not start until gpu-mode has run once.
         podman_quadlet_tdarr_install_wanted_by: ""
 
@@ -872,7 +811,7 @@
 
         # Empty on purpose: boot policy for the GPU containers here belongs to gpu-mode, which adds
         # and removes a <unit>.container.d/50-gpu-mode.conf drop-in. Same reason tdarr-node.container,
-        # comfyui.container and llama-swap.container carry no [Install]. Consequence: on a freshly
+        # comfyui.container and zinc.container carry no [Install]. Consequence: on a freshly
         # provisioned host this agent does not start until gpu-mode has run once.
         podman_quadlet_gpu_encoder_sweep_node_install_wanted_by: ""
 
@@ -889,8 +828,8 @@
     # Placed after the Tdarr role for readability, not dependency — it reads host_vars, so it
     # would work anywhere in the play.
     #
-    # comfyui.service is listed and llama-swap.service is not, because ComfyUI is the other
-    # consumer of a nas-01 share (RequiresMountsFor=.../nas_01_ai_images) while llama-swap only
+    # comfyui.service is listed and zinc.service is not, because ComfyUI is the other
+    # consumer of a nas-01 share (RequiresMountsFor=.../nas_01_ai_images) while ZINC only
     # needs the local data disk. Listing a GPU container is safe: the role never starts a unit
     # whose WantedBy is empty, which is exactly how gpu-mode marks the modes it turned off.
     - name: Keep the storage mounts and their consumers up
@@ -911,9 +850,9 @@
           # a StartLimitBurst it has hit stays failed until something clears it.
           - gpu-encoder-sweep-node.service
 
-    # Manual GPU arbitration. ComfyUI, llama-server, the Tdarr node and gaming cannot share
-    # the 16 GB card — measured: the same 8k prompt took >900 s with ComfyUI resident vs
-    # 45 s without. There is no automatic fix here; this is a script the operator runs.
+    # Manual GPU arbitration. ComfyUI, ZINC, the Tdarr node and gaming cannot share
+    # the 16 GB card — measured with llama-server: the same 8k prompt took >900 s with ComfyUI
+    # resident vs 45 s without. There is no automatic fix here; this is a script the operator runs.
     # Outside `game` it also stops the Steam session, whose ~1.0–1.4 GB is the rest of the card.
     # The idle-suspend tasks above take over that session's other job.
     - name: Install gpu-mode script
@@ -924,8 +863,8 @@
         mode: "0755"
 
     # The runner and its unit are generic; only the checks are about this host — they
-    # probe ComfyUI's queue, llama-swap's loaded model, the Tdarr node's running ffmpeg,
-    # the benchmark lock, and Ansible's own temp files.
+    # probe ComfyUI's queue, whether ZINC has its model loaded, any running ffmpeg, a hold
+    # that a person took, and Ansible's own temp files.
     - name: Inhibit sleep while GPU work is running
       tags: sleep-inhibitor
       ansible.builtin.include_role:

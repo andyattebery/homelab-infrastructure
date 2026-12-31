@@ -38,9 +38,15 @@ Optional:
     podman_quadlet_caddy_sites:
       - host: "comfyui.{{ inventory_hostname }}.{{ domain_name }}"
         upstream: "comfyui:8188"
-      - host: "llama-swap.{{ inventory_hostname }}.{{ domain_name }}"
-        upstream: "llama-swap:8080"
+      - host: "llm.{{ inventory_hostname }}.{{ domain_name }}"
+        upstream: "zinc:8080"
 ```
+
+## A changed site or token restarts Caddy
+
+Caddy reads the Caddyfile and the token only when it starts, so the role restarts it when either file changes. Every page
+behind it is gone for a few seconds. Without the restart, a new site would not be served, and a Caddy that still has a
+deleted Cloudflare token could not renew any certificate.
 
 ## Invoke it before the containers it proxies
 

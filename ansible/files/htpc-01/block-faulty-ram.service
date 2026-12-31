@@ -1,0 +1,21 @@
+# A stopgap, since 2026-12-30: with XMP on, this PC's RAM flipped bits, worst in one 256 KB spot, physical 0x63c640000 to 0x63c67ffff.
+# It damaged files as they were read, and kept Strata from loading its model (tasks/2026-12-29-htpc-01-strata.md). XMP is off since,
+# and the rest of the RAM tests clean, but this spot can't be tested from Linux. This makes Linux move what is there and never use
+# those 64 pages again. That lasts until the next start, so it runs at every start, early, while little RAM is in use.
+#
+# It fails if the kernel won't give up a page, and then tries again: a page can be busy for a moment (seen on 2026-12-30).
+# When memtest86+ has run for a night without an error, take this out, together with its tasks in playbook-htpc-01.yaml.
+[Unit]
+Description=Keep Linux off the faulty spot in this PC's RAM
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=1
+ExecStart=/bin/bash -c 'bad=0; for ((page = 0x63c640000; page < 0x63c680000; page += 4096)); do echo "$$page" > /sys/devices/system/memory/soft_offline_page || bad=1; done; exit $$bad'
+
+[Install]
+WantedBy=sysinit.target

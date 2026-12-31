@@ -21,8 +21,8 @@ fi
 # compares the running container's image against the registry, not the local tag.
 #
 # Before auto-update, not after: its rollback re-tags the previous image, and a pull
-# afterwards would undo that.
-for image in $(grep -h '^Image=' /etc/containers/systemd/*.container | cut -d= -f2- | sort -u); do
+# afterwards would undo that. An image named localhost/ was built on this machine, and no registry has it.
+for image in $(grep -h '^Image=' /etc/containers/systemd/*.container | cut -d= -f2- | grep -v '^localhost/' | sort -u); do
   podman pull "$image"
 done
 
