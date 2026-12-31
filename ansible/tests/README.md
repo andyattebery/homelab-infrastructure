@@ -11,7 +11,7 @@ one that can actually fail for the right reason.**
 | --- | --- | --- | --- |
 | Invariant check | `tests/test-*.yml` | nothing (`connection: local`) | facts that must hold repo-wide — inventory, `host_vars`, vault wiring, and rules about the roles' own source |
 | Role fixture test | `roles/<role>/tests/test.yml` | nothing (localhost + tempdir) | a role's decision logic, with its paths pointed at a scratch directory. First look for a path written in a task that the test runs: from here, that task changes this machine's own file |
-| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Fourteen subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/`, `sync-project-notes/`, `traefik-certificates/`, `restic-maintenance/`, `ssh-config/`, `claude-desktop/`, `default-locale/`, `pbs-tailscale-certificate/` and `grafana-service-account/` |
+| Container integration | `tests/<subject>/` | throwaway containers | anything whose result depends on a real distro — apt, packages, service config, services under systemd — and a playbook that changes a live service, run unchanged against a container named as its host, with stubs for the machine's boundaries. Fifteen subjects today: `apt-sources/`, `vdesktop/`, `strata-bench/`, `strata-model/`, `nvfd/`, `service-roles/`, `sync-project-notes/`, `traefik-certificates/`, `restic-maintenance/`, `ssh-config/`, `claude-desktop/`, `default-locale/`, `pbs-tailscale-certificate/`, `grafana-service-account/` and `distro-iso-feed-copy/` |
 | pytest | `roles/<role>/tests/*.py`; `tests/<subject>/` for Python a playbook ships | nothing (I/O injected) | vendored Python that ships inside a role or from `files/` |
 
 ## Running them
@@ -53,6 +53,9 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_vm_hostpci/tests/inventory \
   roles/pve_vm_hostpci/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i roles/pve_vm_usb/tests/inventory \
+  roles/pve_vm_usb/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i roles/pve_backup_job_exclude_templates/tests/inventory \
   roles/pve_backup_job_exclude_templates/tests/test.yml
@@ -256,6 +259,9 @@ tests/nvfd/run-all.sh
 # the exporters, the Beszel agent, the Scrutiny collector and power_saving on a Debian 13 stand-in, run twice. It installs their newest
 # releases from GitHub
 tests/service-roles/run.sh setup.yml verify.yml
+# the real role distro_iso_feed_copy on an Ubuntu 22.04 stand-in, run twice, with a drive that isn't there. It installs the script's newest
+# release from GitHub
+tests/distro-iso-feed-copy/run.sh setup.yml verify.yml
 # the real playbook-sync-project-notes.yaml against three Syncthings that stand in for the Mac, nas-01 and claude-01
 tests/sync-project-notes/run.sh
 # the real playbook-traefik-remove-certificates.yaml against machines with a Docker of their own, the role's Traefik and made-up certificates

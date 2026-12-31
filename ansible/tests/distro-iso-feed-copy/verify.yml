@@ -1,0 +1,123 @@
+---
+# Runs the role twice, asks for a copy in both ways that work without a drive, and checks everything at the end in one go, so that one
+# run lists every fault. Start from setup.yml: the first run has to meet a host without the role.
+#
+#   cd ansible
+#   tests/distro-iso-feed-copy/run.sh setup.yml verify.yml
+- name: Verify distro_iso_feed_copy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    device_unit: 'dev-disk-by\x2did-usb\x2dExample_Drive_0123456789\x2d0:0\x2dpart1.device'
+    # A task's name, for each time a line that starts with "changed:" follows its header before the next header does.
+    changed_tasks: '(?:TASK|HANDLER) \[([^\]]+)\][^\n]*\n(?:(?!(?:TASK|RUNNING HANDLER) \[)[^\n]*\n)*?changed: '
+
+  tasks:
+    - name: Run the role twice
+      ansible.builtin.command:
+        argv: [.venv/bin/ansible-playbook, -i, tests/distro-iso-feed-copy/inventory.ini, tests/distro-iso-feed-copy/role.yml]
+        chdir: "{{ (playbook_dir ~ '/../..') | realpath }}"
+      register: runs
+      changed_when: true
+      failed_when: false
+      loop: [first, second]
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/out"
+        state: directory
+        mode: "0755"
+
+    - name: Save what the runs printed
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/out/{{ item.item }}.log"
+        content: "{{ item.stdout }}\n{{ item.stderr }}\n"
+        mode: "0644"
+      loop: "{{ runs.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # Use what the role left behind, as root in the container.
+    - name: Ask systemd what the drive starts
+      delegate_to: distro-iso-feed-copy-test
+      ansible.builtin.command:
+        argv: [systemctl, show, "{{ device_unit }}", --property, Wants]
+      register: wants
+      changed_when: false
+      failed_when: false
+
+    - name: Ask for a copy, as the downloader's hook does
+      delegate_to: distro-iso-feed-copy-test
+      ansible.builtin.command:
+        argv: [touch, /srv/hook/request]
+      changed_when: true
+
+    - name: Wait for its service to end
+      delegate_to: distro-iso-feed-copy-test
+      ansible.builtin.command:
+        argv: [systemctl, show, distro-iso-feed-copy-after-download.service, --property, "ActiveState,Result,ExecMainStatus"]
+      register: requested
+      until: "requested.stdout_lines | sort == ['ActiveState=inactive', 'ExecMainStatus=3', 'Result=success']"
+      retries: 10
+      delay: 1
+      changed_when: false
+      failed_when: false
+
+    - name: Look for the request, and whether systemd still watches for the next one
+      delegate_to: distro-iso-feed-copy-test
+      ansible.builtin.shell:
+        cmd: ls /srv/hook; systemctl show distro-iso-feed-copy-after-download.path --property SubState
+      register: watch
+      changed_when: false
+
+    - name: Start a copy by hand
+      delegate_to: distro-iso-feed-copy-test
+      ansible.builtin.command:
+        argv: [systemctl, start, distro-iso-feed-copy]
+      register: by_hand
+      changed_when: true
+      failed_when: false
+
+    - name: Read how it ended
+      delegate_to: distro-iso-feed-copy-test
+      ansible.builtin.command:
+        argv: [systemctl, show, distro-iso-feed-copy.service, --property, "Result,ExecMainStatus"]
+      register: by_hand_end
+      changed_when: false
+
+    - name: Read what the services said
+      delegate_to: distro-iso-feed-copy-test
+      ansible.builtin.command:
+        argv: [journalctl, --unit, "distro-iso-feed-copy*", --output, cat]
+      register: journal
+      changed_when: false
+      failed_when: false
+
+    - name: What must hold
+      vars:
+        checks:
+          - name: The first run works
+            ok: "{{ runs.results[0].rc == 0 }}"
+            got: "{{ runs.results[0].stdout[-1500:] }}"
+          - name: A second run changes nothing
+            ok: "{{ runs.results[1].rc == 0 and runs.results[1].stdout | regex_findall(changed_tasks) == [] }}"
+            got: "{{ runs.results[1].stdout | regex_findall(changed_tasks) }}, exit code {{ runs.results[1].rc }}"
+          - name: The drive's unit starts the service
+            ok: "{{ 'distro-iso-feed-copy.service' in wants.stdout | regex_replace('^Wants=') | split(' ') }}"
+            got: "{{ wants.stdout }}{{ wants.stderr }}"
+          - name: The request starts the other service, which ends well without a drive and deletes the request
+            ok: >-
+              {{ requested.stdout_lines | sort == ['ActiveState=inactive', 'ExecMainStatus=3', 'Result=success']
+                 and watch.stdout_lines == ['SubState=waiting'] }}
+            got: "{{ requested.stdout_lines }}; {{ watch.stdout_lines }}; {{ journal.stdout_lines[-8:] }}"
+          - name: Started by hand without a drive, the copy fails for that reason, and not over its config
+            ok: "{{ by_hand.rc != 0 and by_hand_end.stdout_lines | sort == ['ExecMainStatus=3', 'Result=exit-code'] }}"
+            got: "exit code {{ by_hand.rc }}; {{ by_hand_end.stdout_lines }}; {{ journal.stdout_lines[-8:] }}"
+      ansible.builtin.assert:
+        that: item.ok
+        fail_msg: "{{ item.name }}. Got: {{ item.got }}"
+        success_msg: "{{ item.name }}"
+      loop: "{{ checks }}"
+      loop_control:
+        label: "{{ item.name }}"

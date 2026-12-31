@@ -1,0 +1,16 @@
+---
+# The role under test, with a made-up drive. verify.yml runs this file as a command of its own, twice.
+- name: Run the role
+  hosts: distro_iso_feed_copy
+  roles:
+    - role: distro_iso_feed_copy
+      vars:
+        distro_iso_feed_copy_source_directory_path: /srv/isos
+        distro_iso_feed_copy_drive: /dev/disk/by-id/usb-Example_Drive_0123456789-0:0-part1
+        distro_iso_feed_copy_packages: [exfat-fuse]
+        distro_iso_feed_copy_file_system: exfat-fuse
+        distro_iso_feed_copy_request_file_path: /srv/hook/request
+        # The config is a file of shell variables. Without the role's quotes, the shell would trip over this one.
+        distro_iso_feed_copy_pushover_token: "it's $(not) a token"
+        distro_iso_feed_copy_pushover_user_key: not-a-key
+        distro_iso_feed_copy_distros: [arch:iso, debian:netinst]

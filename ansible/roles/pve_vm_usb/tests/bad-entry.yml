@@ -1,0 +1,20 @@
+---
+# One case of test.yml: the role has to refuse `_bad` as the only usb entry of VM 200, before any qm call.
+- name: "Refuse {{ _bad }}"
+  block:
+    - name: Should fail
+      vars:
+        pve_vm_usb_qm_command: "{{ _tmp.path }}/no-qm-here"
+        pve_vm_usb_vms:
+          - vmid: 200
+            usb: ["{{ _bad }}"]
+      ansible.builtin.include_role:
+        name: pve_vm_usb
+    - name: The entry should not have been accepted
+      ansible.builtin.fail:
+        msg: "role accepted {{ _bad }}"
+  rescue:
+    - name: Failed in the validation, naming the VM
+      ansible.builtin.assert:
+        that:
+          - (ansible_failed_result.results | default([ansible_failed_result])) | map(attribute='msg') | join(' ') is search('Bad pve_vm_usb_vms entry for vmid 200')

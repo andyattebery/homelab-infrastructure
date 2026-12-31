@@ -169,6 +169,8 @@
     - role: docker_compose_distro_iso_feed_downloader
       vars:
         distro_iso_feed_downloader_output_dir: "/mnt/storage/Software/Linux"
+        # Asks for a copy to the Ventoy drive: distro_iso_feed_copy, below, watches for this file.
+        distro_iso_feed_downloader_hook: [touch, /hook/request]
         distro_iso_feed_downloader_select:
           - almalinux:minimal
           - arch:iso
@@ -195,6 +197,35 @@
           - truenas:scale
           - ubuntu:desktop-lts
           - ubuntu:live-server-lts
+      tags: distro_iso
+    # Keeps the Ventoy drive in nas-host-01 current. Proxmox passes it to this VM (pve_vm_usb_vms in host_vars/nas-host-01).
+    - role: distro_iso_feed_copy
+      vars:
+        distro_iso_feed_copy_source_directory_path: /mnt/storage/Software/Linux
+        distro_iso_feed_copy_drive: /dev/disk/by-id/usb-SanDisk_Extreme_AA010730141448193321-0:0-part1
+        # This VM doesn't have linux-modules-extra, the package with the kernel's exFAT driver, which every new kernel would need again.
+        distro_iso_feed_copy_packages: [exfat-fuse]
+        distro_iso_feed_copy_file_system: exfat-fuse
+        # The downloader's hook makes this file, and systemd then starts a copy.
+        distro_iso_feed_copy_request_file_path: "{{ docker_compose_dst_data_directory_path }}/distro-iso-feed-downloader/hook/request"
+        distro_iso_feed_copy_pushover_user_key: "{{ pushover_user_key }}"
+        distro_iso_feed_copy_distros:
+          - arch:iso
+          - clonezilla:default
+          - debian:live-standard
+          - debian:netinst
+          - fedora:workstation
+          - memtest:iso
+          - mint:cinnamon
+          - nixos:graphical
+          - nixos:minimal
+          - pop-os:intel
+          - proxmox:backup-server
+          - proxmox:ve
+          - tails:iso
+          - ubuntu:desktop-lts
+          - ubuntu:live-server-lts
+      tags: distro_iso
     # Runs here rather than on docker-01 so it can bind-mount /mnt/storage directly. The pool is
     # local to this host; from docker-01 it was only reachable over SMB, where Calibre's rename
     # and hardlink operations do not work.

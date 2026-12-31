@@ -10,5 +10,7 @@
       - src_file_path: templates/downloader.yaml.j2
         dst_relative_file_path: distro-iso-feed-downloader/downloader.yaml
         service_name_to_restart: distro-iso-feed-downloader
+    docker_compose_data_dirs:
+      - dst_relative_dir_path: distro-iso-feed-downloader/hook
   ansible.builtin.include_role:
     name: docker_compose

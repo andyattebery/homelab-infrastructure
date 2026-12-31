@@ -1,0 +1,112 @@
+---
+- name: Check the inputs
+  vars:
+    # Neither systemd nor a shell may read anything into them.
+    plain_path: '^/[A-Za-z0-9/._-]+$'
+  ansible.builtin.assert:
+    that:
+      - distro_iso_feed_copy_source_directory_path | default('') is match(plain_path)
+      - distro_iso_feed_copy_drive | default('') is match('^/dev/disk/by-id/[A-Za-z0-9#+.:=@_-]+$')
+      - distro_iso_feed_copy_distros | default([]) | length > 0
+      - distro_iso_feed_copy_distros | default([]) | reject('match', '^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._-]*$') | list | length == 0
+      - distro_iso_feed_copy_folder is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
+      - distro_iso_feed_copy_binary_path is match(plain_path)
+      - distro_iso_feed_copy_config_file_path is match(plain_path)
+      - distro_iso_feed_copy_request_file_path | length == 0 or distro_iso_feed_copy_request_file_path is match(plain_path)
+      # The services can't write there, so they couldn't delete the file, and one copy would follow the other.
+      - not distro_iso_feed_copy_request_file_path.startswith(distro_iso_feed_copy_source_directory_path ~ '/')
+    fail_msg: >-
+      distro_iso_feed_copy needs distro_iso_feed_copy_source_directory_path, distro_iso_feed_copy_drive (a name in
+      /dev/disk/by-id/) and distro_iso_feed_copy_distros (a list of names such as debian:netinst). Paths are absolute and
+      plain, the folder on the drive is a plain name, and the request file isn't in the source folder (README).
+    quiet: true
+
+- name: Install what the script needs
+  ansible.builtin.apt:
+    name: "{{ ['rsync', 'jq', 'curl', 'unzip', 'bzip2', 'xz-utils'] + distro_iso_feed_copy_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Install the script
+  ansible.builtin.include_role:
+    name: github_release_install
+  vars:
+    github_release_install_repo: "{{ distro_iso_feed_copy_repo }}"
+    # One bash script for every architecture. The role keys its patterns on the architecture fact.
+    github_release_install_asset_patterns:
+      x86_64: distro-iso-feed-copy
+      aarch64: distro-iso-feed-copy
+    github_release_install_archive_type: binary
+    github_release_install_binary_path: "{{ distro_iso_feed_copy_binary_path }}"
+
+- name: Write its config
+  # Root only, and never shown as a diff: it has the Pushover token in it.
+  ansible.builtin.template:
+    src: distro-iso-feed-copy.env.j2
+    dest: "{{ distro_iso_feed_copy_config_file_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+
+- name: Get the name of the drive's unit
+  ansible.builtin.command:
+    argv: [systemd-escape, --path, --suffix=device, "{{ distro_iso_feed_copy_drive }}"]
+  register: _distro_iso_feed_copy_device
+  changed_when: false
+
+- name: Write the service for the drive
+  vars:
+    after_download: false
+  ansible.builtin.template:
+    src: distro-iso-feed-copy.service.j2
+    dest: /etc/systemd/system/distro-iso-feed-copy.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write the service for a new ISO
+  when: distro_iso_feed_copy_request_file_path | length > 0
+  vars:
+    after_download: true
+  ansible.builtin.template:
+    src: distro-iso-feed-copy.service.j2
+    dest: /etc/systemd/system/distro-iso-feed-copy-after-download.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write its path unit
+  when: distro_iso_feed_copy_request_file_path | length > 0
+  ansible.builtin.template:
+    src: distro-iso-feed-copy-after-download.path.j2
+    dest: /etc/systemd/system/distro-iso-feed-copy-after-download.path
+    owner: root
+    group: root
+    mode: "0644"
+  register: _distro_iso_feed_copy_path_unit
+
+- name: Have systemd read the units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# The link makes systemd start the service each time the drive appears. It's looked for here, because "is it enabled?" is also yes
+# with only the link at a former drive.
+- name: Look for the service's link at the drive
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ _distro_iso_feed_copy_device.stdout }}.wants/distro-iso-feed-copy.service"
+  register: _distro_iso_feed_copy_link
+
+- name: Enable the service, and take away its link at a former drive
+  when: not _distro_iso_feed_copy_link.stat.exists
+  ansible.builtin.command:
+    argv: [systemctl, reenable, distro-iso-feed-copy.service]
+  changed_when: true
+
+- name: Watch for the file that asks for a copy
+  when: distro_iso_feed_copy_request_file_path | length > 0
+  ansible.builtin.systemd_service:
+    name: distro-iso-feed-copy-after-download.path
+    enabled: true
+    state: "{{ 'restarted' if _distro_iso_feed_copy_path_unit is changed else 'started' }}"

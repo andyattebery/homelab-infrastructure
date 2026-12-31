@@ -1,0 +1,49 @@
+---
+# One time, 2026-12-30. The Ventoy drive in nas-host-01 got its ISOs by hand. This moves the ones that distro-iso-feed-copy looks after from now
+# on into its folder, where its first run on nas-01 replaces the old ones (roles/distro_iso_feed_copy). It deletes nothing, and a second run
+# finds nothing to do. It has to run before nas-01 gets the drive (pve_vm_usb_vms).
+- name: Sort the ISOs on the Ventoy drive
+  hosts: nas-host-01
+  become: true
+  gather_facts: false
+  vars:
+    top: /run/ventoy-drive
+    isos:
+      - archlinux-2025.08.01-x86_64.iso
+      - clonezilla-live-3.2.2-15-amd64.iso
+      - debian-live-12.11.0-amd64-standard.iso
+      - debian-12.11.0-amd64-netinst.iso
+      - Fedora-Workstation-Live-42-1.1.x86_64.iso
+      - mt86plus_7.20_64.grub.iso
+      - linuxmint-22.1-cinnamon-64bit.iso
+      - nixos-graphical-25.05.807449.ce01daebf848-x86_64-linux.iso
+      - nixos-minimal-25.05.807449.ce01daebf848-x86_64-linux.iso
+      - pop-os_24.04_amd64_intel_17.iso
+      - tails-amd64-6.18.img
+      - proxmox-backup-server_4.2-1.iso
+      - proxmox-ve_9.3-1.iso
+      - ubuntu-26.04.1-desktop-amd64.iso
+      - ubuntu-26.04.1-live-server-amd64.iso
+  tasks:
+    - name: Mount the drive
+      ansible.posix.mount:
+        src: /dev/disk/by-id/usb-SanDisk_Extreme_AA010730141448193321-0:0-part1
+        path: "{{ top }}"
+        fstype: exfat
+        state: ephemeral
+    - name: Move the ISOs
+      block:
+        - name: Create the script's folder
+          ansible.builtin.file:
+            path: "{{ top }}/distro-iso-feed"
+            state: directory
+        - name: Move each ISO and macOS's companion file
+          ansible.builtin.command:
+            argv: [mv, --no-clobber, "--target-directory={{ top }}/distro-iso-feed", "{{ top }}/{{ item }}"]
+            removes: "{{ top }}/{{ item }}"
+          loop: "{{ isos + (isos | map('regex_replace', '^', '._') | list) }}"
+      always:
+        - name: Unmount the drive
+          ansible.posix.mount:
+            path: "{{ top }}"
+            state: unmounted

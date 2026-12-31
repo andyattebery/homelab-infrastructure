@@ -1,4 +1,8 @@
 output_dir: /isos
+{% if distro_iso_feed_downloader_hook | length > 0 %}
+
+hook: {{ distro_iso_feed_downloader_hook | to_json }}
+{% endif %}
 
 defaults:
   preferred_download_method: {{ distro_iso_feed_downloader_preferred_download_method }}

@@ -516,6 +516,12 @@ All conventional PCI passthrough — no `pcie=1`.
 `rombar=0` hides the HBA's SAS boot BIOS from the guest. nas-01 boots from a virtual
 disk, never from the HBA.
 
+`usb0` is `host=0781:5580`: the 64 GB SanDisk Extreme USB drive with Ventoy, by USB ID, so it works in
+any port and comes back each time it is plugged in. nas-01 keeps its ISOs current
+(`distro_iso_feed_copy`). While nas-01 runs, the host can't use this drive, or another one with the same
+ID. `pve_vm_usb` owns the line; the declaration is in `ansible/host_vars/nas-host-01/vars.yaml`, the tag is
+`vm_usb`.
+
 - ZFS Mirror Pool (tank) - 16 TB
     - 4x WD shucked white-label 8 TB (`WD80EMAZ` x2, `WD80EZAZ` x2)
     - 2x Intel Optane P1600X - 118 GB as [ZFS mirrored metadata special device](https://forum.level1techs.com/t/zfs-metadata-special-device-z/159954)

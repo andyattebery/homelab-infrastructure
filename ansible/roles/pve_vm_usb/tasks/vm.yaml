@@ -1,0 +1,70 @@
+---
+# One VM. `_vm` is { vmid, usb: [...] }.
+- name: "VM {{ _vm.vmid }}: read the config (pending changes applied)"
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_usb_qm_command }}", config, "{{ _vm.vmid }}"]
+  register: _pve_vm_usb_config
+  changed_when: false
+
+# usbN lines -> {N: {key: value}}. A value part without '=' is the default key `host`.
+- name: "VM {{ _vm.vmid }}: parse usb lines"
+  ansible.builtin.set_fact:
+    _pve_vm_usb_current: >-
+      {%- set lines = {} -%}
+      {%- for line in _pve_vm_usb_config.stdout_lines if line is match('^usb[0-9]+:') -%}
+        {%- set key, val = line.split(':', 1) -%}
+        {%- set d = {} -%}
+        {%- for part in val.strip().split(',') -%}
+          {%- set k, v = part.split('=', 1) if '=' in part else ('host', part) -%}
+          {%- set _ = d.update({k: v}) -%}
+        {%- endfor -%}
+        {%- set _ = lines.update({key[3:]: d}) -%}
+      {%- endfor -%}
+      {{ lines }}
+
+- name: "VM {{ _vm.vmid }}: fail on a usb line the declaration does not mention"
+  vars:
+    _declared: "{{ _vm.usb | map(attribute='index') | map('string') | list }}"
+    _unlisted: "{{ _pve_vm_usb_current.keys() | difference(_declared) }}"
+  ansible.builtin.assert:
+    that:
+      - _unlisted | length == 0
+    fail_msg: >-
+      VM {{ _vm.vmid }} has usb{{ _unlisted | join(', usb') }} which the declaration does not
+      mention. This role owns every usb line on a declared VM; declare it, with state: absent if
+      it should go. Nothing was written.
+
+- name: "VM {{ _vm.vmid }}: set lines that are missing or differ"
+  when:
+    - item.state | default('present') == 'present'
+    - "_pve_vm_usb_current[item.index | string] | default({}) != {'host': item.host}"
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_usb_qm_command }}", set, "{{ _vm.vmid }}", "--usb{{ item.index }}", "host={{ item.host }}"]
+  changed_when: true
+  loop: "{{ _vm.usb }}"
+  loop_control:
+    label: "usb{{ item.index }}"
+
+- name: "VM {{ _vm.vmid }}: delete lines declared absent"
+  when:
+    - item.state | default('present') == 'absent'
+    - item.index | string in _pve_vm_usb_current
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_usb_qm_command }}", set, "{{ _vm.vmid }}", --delete, "usb{{ item.index }}"]
+  changed_when: true
+  loop: "{{ _vm.usb }}"
+  loop_control:
+    label: "usb{{ item.index }}"
+
+# A running VM takes a USB device at once if its `hotplug` has usb, which is PVE's default. What it can't take stays pending, and
+# qm pending shows it as `new`/`del`.
+- name: "VM {{ _vm.vmid }}: read pending changes"
+  ansible.builtin.command:
+    argv: ["{{ pve_vm_usb_qm_command }}", pending, "{{ _vm.vmid }}"]
+  register: _pve_vm_usb_pending
+  changed_when: false
+
+- name: "VM {{ _vm.vmid }}: record whether a usb change is pending"
+  when: _pve_vm_usb_pending.stdout_lines | select('match', '^(new|del) usb[0-9]+:') | list | length > 0
+  ansible.builtin.set_fact:
+    pve_vm_usb_restart_required: "{{ pve_vm_usb_restart_required + [_vm.vmid] }}"

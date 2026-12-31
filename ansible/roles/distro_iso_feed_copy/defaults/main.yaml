@@ -1,0 +1,23 @@
+---
+# Required, not defaulted: distro_iso_feed_copy_source_directory_path, _drive and _distros (README, "Required inputs").
+
+# For `mount -t`. Empty: mount finds the drive's file system out by itself. It never finds exfat-fuse, so that has to be named.
+distro_iso_feed_copy_file_system: ""
+
+# Installed on top of what the script itself needs, such as a driver for the drive's file system.
+distro_iso_feed_copy_packages: []
+
+# The script's folder on the drive. rsync deletes everything in it that isn't the current ISO of a name on the list.
+distro_iso_feed_copy_folder: distro-iso-feed
+
+# A file that asks for a copy. systemd watches for it, and the copy's service deletes it. Empty: nothing is watched.
+distro_iso_feed_copy_request_file_path: ""
+
+# Pushover. A message needs both.
+distro_iso_feed_copy_pushover_token: ""
+distro_iso_feed_copy_pushover_user_key: ""
+
+# owner/repo whose latest release is installed. The release must carry an asset named distro-iso-feed-copy, stamped with its tag.
+distro_iso_feed_copy_repo: andyattebery/distro-iso-feed-copy
+distro_iso_feed_copy_binary_path: /usr/local/bin/distro-iso-feed-copy
+distro_iso_feed_copy_config_file_path: /etc/distro-iso-feed-copy.env

@@ -1,0 +1,9 @@
+# Managed by the distro_iso_feed_copy Ansible role.
+[Unit]
+Description=Copy the distro ISOs to the USB drive after a download
+
+[Path]
+PathExists={{ distro_iso_feed_copy_request_file_path }}
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,51 @@
+---
+# Creates an Ubuntu 22.04 container with systemd, with the two folders that are there before the role runs on a host: the
+# downloader's ISOs, and the one its hook writes to. Recreated from scratch on every run.
+#
+#   cd ansible
+#   tests/distro-iso-feed-copy/run.sh setup.yml verify.yml
+- name: Create the container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Build its image
+      community.docker.docker_image_build:
+        name: distro-iso-feed-copy-test:22.04
+        path: "{{ playbook_dir }}"
+        rebuild: always
+
+    - name: Create the container
+      community.docker.docker_container:
+        name: distro-iso-feed-copy-test
+        image: distro-iso-feed-copy-test:22.04
+        privileged: true
+        cgroupns_mode: private
+        tmpfs: [/run, /run/lock]
+        state: started
+        recreate: true
+
+- name: Put it in a host's state
+  hosts: distro_iso_feed_copy
+  gather_facts: false
+
+  tasks:
+    - name: Wait for systemd
+      ansible.builtin.command:
+        cmd: systemctl is-system-running --wait
+      register: setup_systemd
+      changed_when: false
+      failed_when: setup_systemd.stdout not in ['running', 'degraded']
+
+    # The image has none, and to the apt module they look fresh, since they were deleted a minute ago.
+    - name: Fetch the package lists, as a host has them
+      ansible.builtin.apt:
+        update_cache: true
+
+    - name: Create the two folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [/srv/isos, /srv/hook]

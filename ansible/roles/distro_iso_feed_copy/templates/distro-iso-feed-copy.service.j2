@@ -1,0 +1,30 @@
+# Managed by the distro_iso_feed_copy Ansible role.
+[Unit]
+Description=Copy the current distro ISOs to the USB drive{{ ' after a download' if after_download else '' }}
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor={{ distro_iso_feed_copy_source_directory_path }}
+
+[Service]
+Type=oneshot
+{% if after_download %}
+ExecStartPre=/usr/bin/rm -f {{ distro_iso_feed_copy_request_file_path }}
+ExecStart={{ distro_iso_feed_copy_binary_path }} --config {{ distro_iso_feed_copy_config_file_path }} --quiet
+# The drive isn't connected: nothing to report here.
+SuccessExitStatus=3
+{% else %}
+ExecStart={{ distro_iso_feed_copy_binary_path }} --config {{ distro_iso_feed_copy_config_file_path }}
+{% endif %}
+# A drive that no longer answers must not hold the script forever.
+TimeoutStartSec=6h
+# A stop during a copy has to wait until the drive has taken what is still in memory.
+TimeoutStopSec=5min
+PrivateMounts=yes
+# The script never writes to the ISOs it copies from.
+ReadOnlyPaths={{ distro_iso_feed_copy_source_directory_path }}
+{% if not after_download %}
+
+[Install]
+# systemd starts it each time this drive appears.
+WantedBy={{ _distro_iso_feed_copy_device.stdout }}
+{% endif %}

@@ -103,6 +103,11 @@ pve_vm_hostpci_vms:
       - { index: 1, mapping: intel_arc_b580, pcie: 1 }
       - { index: 2, mapping: intel_arc_b580_audio, pcie: 1 }
 
+pve_vm_usb_vms:
+  - vmid: 200   # nas-01
+    usb:
+      - { index: 0, host: "0781:5580" }   # the SanDisk Extreme with Ventoy; distro_iso_feed_copy keeps its ISOs current
+
 # media-01's disks on iothreads. Its disk I/O ran on QEMU's main loop, where each run-time suspend or resume of the
 # passed-through B580 froze it for ~380 ms (hardware/nas-host-01.md, PCIE3). Only these options are set; the rest of each
 # drive line stays. A change on the running VM lands at the next stop/start (pve_vm_disk_options reports it).

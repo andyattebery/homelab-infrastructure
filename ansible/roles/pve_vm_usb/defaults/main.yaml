@@ -1,0 +1,8 @@
+---
+# Required, deliberately NOT defaulted here (see pve_pci_mapping/README.md, same reason):
+#   pve_vm_usb_vms — list of { vmid, usb: [ { index, host, state } ] }.
+#       index  0–13, the N in usbN.
+#       host   the device's USB ID as lsusb prints it, "vendor:product" in lowercase, in quotes.
+#       state  present (default) | absent — absent removes the usbN line.
+
+pve_vm_usb_qm_command: /usr/sbin/qm

@@ -1,0 +1,275 @@
+---
+# Exercises pve_vm_usb against the sibling role's stub qm (roles/pve_vm_hostpci/tests/). Runs entirely on localhost; nothing left
+# behind.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i roles/pve_vm_usb/tests/inventory roles/pve_vm_usb/tests/test.yml
+#
+# Guest names and USB IDs are invented.
+- name: Test pve_vm_usb
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    _sibling: "{{ playbook_dir }}/../../pve_vm_hostpci/tests"
+    _role_vars: &role_vars
+      pve_vm_usb_qm_command: "{{ _tmp.path }}/stub-qm"
+    _desired:
+      - vmid: 200
+        usb:
+          - { index: 0, host: "1111:2222" }
+      - vmid: 201
+        usb:
+          - { index: 0, host: "3333:4444" }
+          - { index: 13, host: "5555:abcd" }
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pve-vm-usb-tests
+      register: _tmp
+
+    - name: Run the suite
+      environment:
+        STUB_QM_DIR: "{{ _tmp.path }}/qm"
+        STUB_QM_LOG: "{{ _tmp.path }}/calls.log"
+      block:
+        - name: Install the stub
+          ansible.builtin.copy:
+            src: "{{ _sibling }}/stub-qm.py"
+            dest: "{{ _tmp.path }}/stub-qm"
+            mode: "0755"
+
+        - name: Create the qm state directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}/qm"
+            state: directory
+            mode: "0755"
+
+        # guest-a has no USB device. guest-b has its first one written without `host=`, which means the same, and an option
+        # nobody declared on the other.
+        - name: Seed the VM configs
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/qm/{{ item.vmid }}.conf"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - vmid: 200
+              content: |
+                hostpci0: mapping=some_hba,rombar=0
+                name: guest-a
+            - vmid: 201
+              content: |
+                name: guest-b
+                usb0: 3333:4444
+                usb13: host=5555:abcd,usb3=1
+          loop_control:
+            label: "{{ item.vmid }}"
+
+        - name: Start with an empty call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        # ---------- 1. converge two stopped VMs ----------
+        - name: Run against the seeded VMs
+          vars:
+            <<: *role_vars
+            pve_vm_usb_vms: "{{ _desired }}"
+          ansible.builtin.import_role:
+            name: pve_vm_usb
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls
+
+        - name: Added usb0, stripped the undeclared option, left the line without host= alone
+          vars:
+            _lines: "{{ (_calls.content | b64decode) | trim | split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines == ['set 200 --usb0 host=1111:2222', 'set 201 --usb13 host=5555:abcd']
+              - pve_vm_usb_restart_required == []
+            success_msg: "{{ _lines }}"
+
+        # ---------- 2. idempotency ----------
+        - name: Reset the call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        - name: Run again
+          vars:
+            <<: *role_vars
+            pve_vm_usb_vms: "{{ _desired }}"
+          ansible.builtin.import_role:
+            name: pve_vm_usb
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls2
+
+        - name: Second run is a no-op
+          ansible.builtin.assert:
+            that:
+              - (_calls2.content | b64decode) | trim | length == 0
+            success_msg: "no qm writes"
+
+        # ---------- 3. another device on a stopped VM replaces the line ----------
+        - name: Run with another USB ID
+          vars:
+            <<: *role_vars
+            pve_vm_usb_vms:
+              - vmid: 200
+                usb:
+                  - { index: 0, host: "1111:3333" }
+          ansible.builtin.import_role:
+            name: pve_vm_usb
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls3
+
+        - name: Exactly one write
+          vars:
+            _lines: "{{ (_calls3.content | b64decode) | trim | split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines == ['set 200 --usb0 host=1111:3333']
+            success_msg: "{{ _lines }}"
+
+        # ---------- 4. a running VM whose change stays pending: the role says so ----------
+        - name: Reset the call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        - name: Mark guest-a running
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/qm/200.running"
+            content: ""
+            mode: "0644"
+
+        - name: Run with a changed declaration for the running VM, twice
+          vars:
+            <<: *role_vars
+            pve_vm_usb_vms: "{{ _desired }}"
+          ansible.builtin.include_role:
+            name: pve_vm_usb
+          loop: [first, second]
+          loop_control:
+            loop_var: _run
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls4
+
+        - name: One write in the two runs, and the restart is still reported after the second
+          vars:
+            _lines: "{{ (_calls4.content | b64decode) | trim | split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines == ['set 200 --usb0 host=1111:2222']
+              - pve_vm_usb_restart_required == [200]
+            success_msg: "{{ _lines }}, restart required: {{ pve_vm_usb_restart_required }}"
+
+        # ---------- 5. state: absent on a stopped VM deletes the line ----------
+        - name: Reset the call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        - name: Run with usb13 of guest-b declared absent, twice
+          vars:
+            <<: *role_vars
+            pve_vm_usb_vms:
+              - vmid: 201
+                usb:
+                  - { index: 0, host: "3333:4444" }
+                  - { index: 13, host: "5555:abcd", state: absent }
+          ansible.builtin.include_role:
+            name: pve_vm_usb
+          loop: [first, second]
+          loop_control:
+            loop_var: _run
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls5
+
+        - name: Exactly one delete
+          vars:
+            _lines: "{{ (_calls5.content | b64decode) | trim | split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - _lines == ['set 201 --delete usb13']
+            success_msg: "{{ _lines }}"
+
+        # ---------- 6. an undeclared usb line on a managed VM fails ----------
+        - name: Reset the call log
+          ansible.builtin.copy:
+            dest: "{{ _tmp.path }}/calls.log"
+            content: ""
+            mode: "0644"
+
+        - name: A declaration that omits a line the VM has
+          block:
+            - name: Should fail
+              vars:
+                <<: *role_vars
+                pve_vm_usb_vms:
+                  - vmid: 201
+                    usb:
+                      - { index: 1, host: "1111:2222" }
+              ansible.builtin.import_role:
+                name: pve_vm_usb
+            - name: Undeclared line should not have been ignored
+              ansible.builtin.fail:
+                msg: "role accepted a VM with a usb line the declaration does not mention"
+          rescue:
+            - name: Failed naming the VM and index
+              ansible.builtin.assert:
+                that:
+                  - "'201' in ansible_failed_result.msg"
+                  - "'usb0' in ansible_failed_result.msg"
+                success_msg: "failed: {{ ansible_failed_result.msg | trim }}"
+
+        # ---------- 7. a device that isn't a plain USB ID, or an index PVE doesn't have, fails ----------
+        - name: A declaration with a bad entry
+          ansible.builtin.include_tasks: bad-entry.yml
+          loop:
+            - { index: 0, host: "1111:ABCD" }   # lines are compared as text, so there is one way to write an ID
+            - { index: 0, host: "3-1.2" }       # a port
+            - { index: 0, host: spice }
+            - { index: 0 }
+            - { index: 14, host: "1111:2222" }
+            - { index: 0, host: "1111:2222", state: gone }
+          loop_control:
+            loop_var: _bad
+
+        - name: Read the call log
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/calls.log"
+          register: _calls6
+
+        - name: None of the failing cases wrote anything
+          ansible.builtin.assert:
+            that:
+              - (_calls6.content | b64decode) | trim | length == 0
+
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

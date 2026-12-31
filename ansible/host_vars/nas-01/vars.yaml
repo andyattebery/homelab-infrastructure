@@ -17,6 +17,9 @@ karakeep_meili_master_key: "{{ vault_karakeep_meili_master_key }}"
 # second system (roles/beszel_agent/README.md).
 beszel_token: "{{ vault_beszel_token }}"
 
+# The Pushover application that says what became of a copy to the Ventoy drive (roles/distro_iso_feed_copy).
+distro_iso_feed_copy_pushover_token: "{{ vault_distro_iso_feed_copy_pushover_token }}"
+
 # One Samba share per media data disk, appended to the one-off shares in playbook-nas-01.yaml.
 # Derived from storage_media_data_disks (group_vars/all/vars.yaml) so this host, media-01 and
 # htpc-01 cannot drift: the same list creates the share here and mounts it there.

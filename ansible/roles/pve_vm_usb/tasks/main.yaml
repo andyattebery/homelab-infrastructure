@@ -1,0 +1,47 @@
+---
+- name: Require a non-empty VM declaration
+  ansible.builtin.assert:
+    that:
+      - pve_vm_usb_vms is defined
+      - pve_vm_usb_vms | length > 0
+    fail_msg: pve_vm_usb_vms is undefined or empty; call this role only from a host that declares VMs.
+
+- name: Validate pve_vm_usb_vms entries
+  vars:
+    _usb: "{{ item.usb | default([]) }}"
+    _indexes: "{{ _usb | map(attribute='index', default=-1) | map('int') | list }}"
+  ansible.builtin.assert:
+    that:
+      - item.vmid is defined
+      - _usb | length > 0
+      - _indexes | unique | length == _indexes | length
+      - _indexes | min >= 0
+      - _indexes | max <= 13
+      - _usb | map(attribute='host', default='') | map('string') | reject('match', _pve_vm_usb_host_re) | list | length == 0
+      - _usb | map(attribute='state', default='present') | reject('in', ['present', 'absent']) | list | length == 0
+    fail_msg: >-
+      Bad pve_vm_usb_vms entry for vmid {{ item.vmid | default('<none>') }}: {{ item }}.
+      Each usb entry needs a unique index 0–13, a host like "0123:abcd" ({{ _pve_vm_usb_host_re }}),
+      optional state present|absent.
+  loop: "{{ pve_vm_usb_vms }}"
+  loop_control:
+    label: "{{ item.vmid | default('<none>') }}"
+
+- name: Start with no VM needing a restart
+  ansible.builtin.set_fact:
+    pve_vm_usb_restart_required: []
+
+- name: Reconcile each VM
+  ansible.builtin.include_tasks:
+    file: vm.yaml
+  loop: "{{ pve_vm_usb_vms }}"
+  loop_control:
+    loop_var: _vm
+    label: "{{ _vm.vmid }}"
+
+- name: Report VMs whose USB change lands at the next stop/start
+  when: pve_vm_usb_restart_required | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      USB changes are pending on VM(s) {{ pve_vm_usb_restart_required }}. They apply at the next
+      stop/start; this role never restarts a VM.
