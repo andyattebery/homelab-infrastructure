@@ -1,0 +1,54 @@
+---
+# The delegation plugin first: with the backend set and no plugin, delegate_task fails for that agent.
+- name: Read the plugins of the agents that may hand work to the fast one
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, hermes, -p, "{{ item }}", config, get, --json, plugins.enabled]
+  loop: "{{ hermes_agent_fast_agent_for }}"
+  register: hermes_agent_plugins
+  changed_when: false
+  failed_when: hermes_agent_plugins.rc not in [0, 1]
+
+- name: Install Hermes's delegation plugin
+  when: "'advanced-delegation' not in (item.stdout | from_json if item.rc == 0 else [])"
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, hermes, -p, "{{ item.item }}", plugins, install, advanced-delegation, --enable]
+  loop: "{{ hermes_agent_plugins.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: hermes_agent_plugin_install
+  changed_when: true
+
+- name: Set up the fast agent
+  vars:
+    hermes_agent_settings_agent: "{{ hermes_agent_fast_agent_name }}"
+    hermes_agent_settings_wanted:
+      - {key: model.provider, value: "custom:fast-server"}
+      - {key: model.default, value: "{{ hermes_agent_fast_model }}"}
+      # The main server takes over when the fast one doesn't answer. One try before it does: Hermes's own three cost
+      # about 7 s more, and without a fallback Hermes repeats for minutes.
+      - {key: fallback_providers, value: [{provider: "custom:main-server", model: "{{ hermes_agent_model }}"}]}
+      - {key: agent.api_max_retries, value: 1}
+  ansible.builtin.include_tasks:
+    file: agent_settings.yaml
+
+- name: Let the other agents hand work to it
+  vars:
+    hermes_agent_settings_agent: "{{ agent }}"
+    hermes_agent_settings_wanted:
+      # Each agent is a route of its own, so that it can keep a delegated task on its own model.
+      - key: delegation.backends.profile_routes.profiles
+        value:
+          - name: "{{ hermes_agent_fast_agent_name }}"
+            description: "{{ hermes_agent_fast_agent_description | trim }}"
+          - name: "{{ agent }}"
+            description: "{{ hermes_agent_own_route_description | trim }}"
+      # No route has this name, on purpose. The plugin then refuses a task that names nobody and lists the names, so the model
+      # has to choose (README.md, "The fast agent").
+      - {key: delegation.backends.profile_routes.default, value: name-one}
+      # Last, because it switches the routes on.
+      - {key: delegation.backend, value: profile_routes}
+  ansible.builtin.include_tasks:
+    file: agent_settings.yaml
+  loop: "{{ hermes_agent_fast_agent_for }}"
+  loop_control:
+    loop_var: agent

@@ -26,6 +26,32 @@
       as JSON). Values are not printed.
     quiet: true
 
+# The second server is optional as a whole. Half of it would leave an agent without a server, or a key without a use.
+- name: Assert the fast model's settings are all there or all absent
+  when: >-
+    hermes_agent_fast_model is defined or hermes_agent_fast_model_base_url is defined
+    or hermes_agent_fast_model_api_key is defined
+  ansible.builtin.assert:
+    that:
+      - hermes_agent_fast_model is defined
+      - hermes_agent_fast_model | length > 0
+      - hermes_agent_fast_model_base_url is defined
+      - hermes_agent_fast_model_base_url is match('^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$')
+      - hermes_agent_fast_model_api_key is defined
+      - hermes_agent_fast_model_api_key is match('^[A-Za-z0-9]{16,}$')
+      - hermes_agent_fast_model_context_length is not defined or hermes_agent_fast_model_context_length | int >= 64000
+      - hermes_agent_fast_model_supports_vision is not defined or hermes_agent_fast_model_supports_vision is boolean
+      # Hermes's own rule for an agent's name, and `default` is the one that is always there.
+      - hermes_agent_fast_agent_name is match('^[a-z0-9][a-z0-9_-]{0,63}$')
+      - hermes_agent_fast_agent_name != 'default'
+      - hermes_agent_fast_agent_name not in hermes_agent_fast_agent_for
+    fail_msg: >-
+      hermes_agent_fast_model, hermes_agent_fast_model_base_url (an http or https URL) and hermes_agent_fast_model_api_key
+      (16 or more letters and digits) go together. hermes_agent_fast_model_context_length, where it is set, is 64000 or
+      more, and hermes_agent_fast_model_supports_vision true or false. hermes_agent_fast_agent_name is lowercase letters,
+      digits, - and _, not "default", and not in hermes_agent_fast_agent_for. Values are not printed.
+    quiet: true
+
 # The secret signs the sign-in sessions. Hermes wants 32 or more bytes of it, and 43 base64 characters decode to 32.
 - name: Assert the sign-in values are set and safe for the shared .env
   ansible.builtin.assert:
@@ -77,29 +103,21 @@
   ansible.builtin.include_role:
     name: docker_compose
 
-# Hermes seeds its own config.yaml at first boot with a block-style `model:` section, every key of which the managed
-# config pins. A bulk save in Hermes strips those keys, then writes the emptied block as a stray `{}` that leaves the
-# file unparseable. The helper removes that block, and only a block made of managed keys. README.md, "Hermes's own
-# config.yaml", has the details.
-#
-# Waiting for `_config_version:` rather than for the file: the boot migration stamps it after the seed and rewrites the
-# file, so a removal between the two could be written back. docker_compose_dst_directory_path is a fact by now
-# (docker_compose's tasks/main.yaml set_facts it), and is the data path's own default.
-- name: Wait for Hermes's boot migration to stamp its own config.yaml
+# Waiting for `_config_version:` rather than for the file: at its first boot Hermes seeds its config.yaml, and the boot
+# migration then rewrites it and stamps it, so a setting written between the two could be lost.
+# docker_compose_dst_directory_path is a fact by now (docker_compose's tasks/main.yaml set_facts it), and is the data path's
+# own default.
+- name: Set up the agents
+  when: docker_compose_should_run_up | default(true)
   vars:
     hermes_agent_data_root: "{{ docker_compose_dst_data_directory_path | default(docker_compose_dst_directory_path) }}"
-  ansible.builtin.wait_for:
-    path: "{{ (hermes_agent_data_root, 'hermes-agent/data/config.yaml') | path_join }}"
-    search_regex: "^_config_version:"
-    timeout: 300
+  block:
+    - name: Wait for Hermes's boot migration to stamp its own config.yaml
+      ansible.builtin.wait_for:
+        path: "{{ (hermes_agent_data_root, 'hermes-agent/data/config.yaml') | path_join }}"
+        search_regex: "^_config_version:"
+        timeout: 300
 
-- name: Remove a model section made only of managed keys from Hermes's own config.yaml
-  vars:
-    hermes_agent_data_root: "{{ docker_compose_dst_data_directory_path | default(docker_compose_dst_directory_path) }}"
-  ansible.builtin.script:
-    cmd: >-
-      strip_pinned_model_section.py
-      {{ (hermes_agent_data_root, 'hermes-agent/data/config.yaml') | path_join | quote }}
-      {{ (hermes_agent_data_root, 'hermes-agent/managed-config.yaml') | path_join | quote }}
-  register: hermes_agent_strip_model_section
-  changed_when: "'removed' in hermes_agent_strip_model_section.stdout_lines"
+    - name: Set the agents' models
+      ansible.builtin.include_tasks:
+        file: agents.yaml

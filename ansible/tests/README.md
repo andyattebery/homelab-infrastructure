@@ -221,6 +221,13 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
     -i roles/docker_compose_hermes_agent/tests/inventory \
     roles/docker_compose_hermes_agent/tests/test.yml
 
+# this one runs the real Hermes and Squid against stand-ins for the two model servers. It needs the daemon, the internet and
+# about 5 minutes, and 4 GB of images the first time. It stops if the machine has a container named hermes already
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/docker_compose_hermes_agent/tests/inventory \
+    roles/docker_compose_hermes_agent/tests/agents.yml
+
 # this one runs in a container with two networks: it needs two network cards whose addresses differ, and macOS
 # shows Ansible's Python one and the same address for every card of a Mac
 docker network create nic-test-1; docker network create nic-test-2
@@ -296,7 +303,6 @@ tests/htpc-zinc/run.sh
 .venv/bin/pytest roles/github_release_install/tests/ -q
 .venv/bin/pytest roles/udev_shim/tests/ -q
 .venv/bin/pytest roles/pikvm_ch9329_kvm_switch_input/tests/ -q
-.venv/bin/pytest roles/docker_compose_hermes_agent/tests/ -q
 .venv/bin/pytest roles/docker_compose_strata/tests/ -q
 .venv/bin/pytest roles/pcie_aer_cor_mask/tests/ -q
 .venv/bin/pytest roles/textfile_collector_bmc_chassis_status/tests/ -q

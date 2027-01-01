@@ -21,6 +21,9 @@ services:
       OPENAI_BASE_URL: ${HERMES_AGENT_MODEL_BASE_URL}
       OPENAI_API_KEY: ${HERMES_AGENT_MODEL_API_KEY}
       SEARXNG_URL: ${HERMES_AGENT_SEARXNG_URL}
+      # How long a model server may stay silent before Hermes drops the request, in seconds. Hermes gives a server it takes for
+      # a local one 900, and any other 180: every one with a dot in its name. README.md, "Patience".
+      HERMES_STREAM_STALE_TIMEOUT: "900"
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_AGENT_SIGN_IN_USERNAME}
       HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_AGENT_SIGN_IN_PASSWORD}
       HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_AGENT_SIGN_IN_SECRET}

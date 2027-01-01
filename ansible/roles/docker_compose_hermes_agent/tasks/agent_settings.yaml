@@ -1,0 +1,33 @@
+---
+# One agent's settings: reads each of hermes_agent_settings_wanted ({key, value}) with Hermes's own command, and sets those that
+# differ, in the order given. hermes_agent_settings_agent is the agent.
+- name: "Read the settings of {{ hermes_agent_settings_agent }}" # noqa name[template]
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, hermes, -p, "{{ hermes_agent_settings_agent }}", config, get, --json, "{{ item.key }}"]
+  loop: "{{ hermes_agent_settings_wanted }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: hermes_agent_settings
+  changed_when: false
+  failed_when: hermes_agent_settings.rc not in [0, 1]
+
+- name: "Set what differs in {{ hermes_agent_settings_agent }}" # noqa name[template]
+  vars:
+    _want: "{{ item.item.value }}"
+  when: item.rc == 1 or item.stdout | from_json != _want
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - hermes
+      - hermes
+      - -p
+      - "{{ hermes_agent_settings_agent }}"
+      - config
+      - set
+      - "{{ item.item.key }}"
+      - "{{ _want if _want is string else _want | to_json }}"
+  loop: "{{ hermes_agent_settings.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  changed_when: true

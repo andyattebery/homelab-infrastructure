@@ -9,9 +9,12 @@
 #       -i roles/docker_compose_hermes_agent/tests/inventory \
 #       roles/docker_compose_hermes_agent/tests/test.yml
 #
+# It doesn't show which server an agent uses. That takes a real Hermes: agents.yml.
+#
 # What it is for:
 # - The managed config pins Hermes's window only when the caller asks for that. Unpinned, Hermes takes the window its model
 #   server reports, so a pin left in by accident would hold it to one model's window for good.
+# - The second model server is all there or not at all, and what Squid lets through goes with it.
 # - The managed env holds what a named profile can't get any other way. Without it such a profile has no model, while the
 #   default one works, so nothing else would show it.
 # - The managed config says the model reads pictures only when the caller says so, and only as a real boolean. Hermes knows
@@ -57,13 +60,27 @@
       - OPENAI_BASE_URL=http://model-server:8080/v1
       - OPENAI_API_KEY=NotARealKey0123456789
       - SEARXNG_URL=https://search.example.test
+    _squid_expected:
+      - connect_timeout 5 seconds
+      - acl model_host dstdomain model-server
+      - acl model_port port 8080
+      - acl fast_host dstdomain quick.example.test
+      - acl fast_port port 443
+      - acl search_host dstdomain search.example.test
+      - acl search_port port 443
+      - http_access allow model_host model_port
+      - http_access allow fast_host fast_port
+      - http_access allow search_host search_port
+      - http_access deny private_dst
+      - http_access deny !Safe_ports
+      - http_access deny CONNECT !SSL_ports
+      - http_access allow all
     _compose: "{{ lookup('ansible.builtin.file', _compose_dir ~ '/docker-compose-hermes-agent.yaml') | from_yaml }}"
     _unpinned:
-      model:
-        provider: custom
-        default: some-model
-        base_url: http://model-server:8080/v1
-        key_env: OPENAI_API_KEY
+      providers:
+        main-server:
+          base_url: http://model-server:8080/v1
+          key_env: OPENAI_API_KEY
       webapp:
         enabled: true
         host: 0.0.0.0
@@ -90,25 +107,6 @@
 
     - name: Run the suite
       block:
-        # The role waits for the config.yaml Hermes writes at its first boot, then takes the model section out of it.
-        # No Hermes runs here, so the test plays that part.
-        - name: Create Hermes's data directory
-          ansible.builtin.file:
-            path: "{{ _data_dir }}/hermes-agent/data"
-            state: directory
-            mode: "0700"
-
-        - name: Leave Hermes's own config.yaml there
-          ansible.builtin.copy:
-            dest: "{{ _data_dir }}/hermes-agent/data/config.yaml"
-            content: |
-              model:
-                default: "some/model"
-                provider: "auto"
-                base_url: "https://models.example.test/v1"
-              _config_version: 1
-            mode: "0600"
-
         # ---------- 1. no window given ----------
         - name: Deploy without a window
           ansible.builtin.include_role:
@@ -137,16 +135,6 @@
               - "'${DOCKER_DATA_DIRECTORY}/hermes-agent/managed.env:/etc/hermes/.env:ro' in _compose.services.hermes.volumes"
             fail_msg: "{{ _managed_env | to_json }}"
 
-        # The helper goes by the keys the managed config pins, so it must not miss the one that is gone.
-        - name: The role still takes the model section out of Hermes's own config.yaml
-          vars:
-            _own: "{{ lookup('ansible.builtin.file', _data_dir ~ '/hermes-agent/data/config.yaml') | from_yaml }}"
-          ansible.builtin.assert:
-            that:
-              - "'model' not in _own"
-              - _own._config_version == 1
-            fail_msg: "{{ _own | to_json }}"
-
         # ---------- 2. a window ----------
         - name: Deploy with a window
           ansible.builtin.include_role:
@@ -159,7 +147,7 @@
         - name: Hermes's window is pinned
           ansible.builtin.assert:
             that:
-              - "_managed == _unpinned | combine({'model': {'context_length': 131072}}, recursive=True)"
+              - "_managed == _unpinned | combine({'providers': {'main-server': {'models': {'some-model': {'context_length': 131072}}}}}, recursive=True)"
             fail_msg: "{{ _managed | to_json }}"
 
         # ---------- 3. a window Hermes refuses ----------
@@ -185,7 +173,7 @@
           ansible.builtin.assert:
             that:
               - _refused_by == 'Assert the model and search settings'
-              - _managed.model.context_length == 131072
+              - _managed.providers['main-server'].models['some-model'].context_length == 131072
             fail_msg: "refused by: {{ _refused_by }}"
             success_msg: "refused by: {{ _refused_by }}"
 
@@ -201,7 +189,7 @@
         - name: Hermes is told the model reads pictures, and nothing else changes
           ansible.builtin.assert:
             that:
-              - "_managed == _unpinned | combine({'model': {'supports_vision': true}}, recursive=True)"
+              - "_managed == _unpinned | combine({'providers': {'main-server': {'models': {'some-model': {'supports_vision': true}}}}}, recursive=True)"
             fail_msg: "{{ _managed | to_json }}"
 
         # ---------- 5. a word where Hermes wants a boolean ----------
@@ -228,7 +216,64 @@
           ansible.builtin.assert:
             that:
               - _refused_by == 'Assert the model and search settings'
-              - _managed.model.supports_vision is sameas true
+              - _managed.providers['main-server'].models['some-model'].supports_vision is sameas true
+            fail_msg: "refused by: {{ _refused_by }}"
+            success_msg: "refused by: {{ _refused_by }}"
+
+        # ---------- 6. a second model server ----------
+        - name: Deploy with a fast model
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+          vars:
+            docker_compose_dst_directory_path: "{{ _compose_dir }}"
+            docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+            hermes_agent_fast_model: quick.model
+            hermes_agent_fast_model_base_url: https://quick.example.test/v1
+            hermes_agent_fast_model_api_key: NotARealFastKey0123456789
+            hermes_agent_fast_model_context_length: 1048576
+            hermes_agent_fast_model_supports_vision: true
+
+        - name: Hermes gets both servers and both keys, and Squid lets it reach both and no other private address
+          vars:
+            _squid: >-
+              {{ lookup('ansible.builtin.file', _data_dir ~ '/hermes-agent/squid.conf').splitlines()
+                 | select('match', '(acl .*_(host|port)|http_access|connect_timeout) ') | list }}
+            _quick:
+              base_url: https://quick.example.test/v1
+              key_env: HERMES_CUSTOM_FAST_API_KEY
+              models: {quick.model: {context_length: 1048576, supports_vision: true}}
+          ansible.builtin.assert:
+            that:
+              - "_managed == _unpinned | combine({'providers': {'fast-server': _quick}}, recursive=True)"
+              - _managed_env == _every_profile_gets + ['HERMES_CUSTOM_FAST_API_KEY=NotARealFastKey0123456789']
+              - _squid == _squid_expected
+            fail_msg: "{{ _managed | to_json }} {{ _managed_env | to_json }} {{ _squid | to_json }}"
+
+        # ---------- 7. half a second server ----------
+        - name: Try a fast model without its key
+          block:
+            - name: Deploy with it
+              ansible.builtin.include_role:
+                name: docker_compose_hermes_agent
+              vars:
+                docker_compose_dst_directory_path: "{{ _compose_dir }}"
+                docker_compose_dst_data_directory_path: "{{ _data_dir }}"
+                hermes_agent_fast_model: other.model
+                hermes_agent_fast_model_base_url: https://quick.example.test/v1
+
+            - name: Note that nothing refused the half
+              ansible.builtin.set_fact:
+                _refused_by: nothing
+          rescue:
+            - name: Note the task that refused the half
+              ansible.builtin.set_fact:
+                _refused_by: "{{ ansible_failed_task.name }}"
+
+        - name: The role refused the half before writing anything
+          ansible.builtin.assert:
+            that:
+              - _refused_by == "Assert the fast model's settings are all there or all absent"
+              - "'quick.model' in _managed.providers['fast-server'].models"
             fail_msg: "refused by: {{ _refused_by }}"
             success_msg: "refused by: {{ _refused_by }}"
 

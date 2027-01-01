@@ -1,0 +1,82 @@
+---
+# Which model server each agent uses, and which agents may hand work to the fast one. Both are in an agent's own
+# config.yaml, which Hermes owns and rewrites. So they are read and set with Hermes's own command, and only what differs is
+# set (README.md, "Agents and their models").
+#
+# `hermes config get` exits 1 for a key that isn't set, and 0 otherwise.
+#
+# The gateway has to run first: it takes in a new agent or plugin only when it is told, and refuses messages until it's up.
+# Its exit code for `gateway status` is 0 either way, but it serves the Webapp itself.
+- name: Wait until Hermes's gateway serves the Webapp
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, curl, --silent, --show-error, --output, /dev/null, "http://localhost:9120/"]
+  register: hermes_agent_gateway
+  changed_when: false
+  retries: 60
+  delay: 2
+  until: hermes_agent_gateway.rc == 0
+
+- name: Find the named agents
+  ansible.builtin.find:
+    paths: "{{ (hermes_agent_data_root, 'hermes-agent/data/profiles') | path_join }}"
+    patterns: config.yaml
+    recurse: true
+    depth: 2
+  register: hermes_agent_named_agents
+
+- name: List the agents
+  ansible.builtin.set_fact:
+    hermes_agent_agents: >-
+      {{ ['default'] + (hermes_agent_named_agents.files | map(attribute='path') | map('dirname') | map('basename') | sort) }}
+
+- name: Create the fast agent
+  when:
+    - hermes_agent_fast_model is defined
+    - hermes_agent_fast_agent_name not in hermes_agent_agents
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, hermes, profile, create, "{{ hermes_agent_fast_agent_name }}", --no-alias]
+  changed_when: true
+
+# Every other agent uses the main server. An agent that has no model yet gets it, and so does one that still has the model
+# Hermes's template seeds (provider `auto`). An agent that was given another server in the Webapp keeps it.
+- name: Read the model of every other agent
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, hermes, -p, "{{ item }}", config, get, --json, model]
+  loop: "{{ hermes_agent_agents | difference([hermes_agent_fast_agent_name] if hermes_agent_fast_model is defined else []) }}"
+  register: hermes_agent_models
+  changed_when: false
+  failed_when: hermes_agent_models.rc not in [0, 1]
+
+- name: Give an agent without a model the main one
+  vars:
+    _model: "{{ item.0.stdout | from_json if item.0.rc == 0 and item.0.stdout | trim | length > 0 else {} }}"
+    _own: "{{ _model if _model is mapping else {} }}"
+    _on_main: "{{ _own.provider | default('auto', true) in ['auto', 'custom:main-server'] }}"
+  when:
+    - _on_main | bool
+    - _own.provider | default('') != 'custom:main-server' or _own.default | default('') != hermes_agent_model
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, hermes, -p, "{{ item.0.item }}", config, set, "model.{{ item.1.key }}", "{{ item.1.value }}"]
+  loop: "{{ hermes_agent_models.results | product([{'key': 'provider', 'value': 'custom:main-server'}, {'key': 'default', 'value': hermes_agent_model}]) }}"
+  loop_control:
+    label: "{{ item.0.item }}: model.{{ item.1.key }}"
+  changed_when: true
+
+- name: Take the seeded address out of an agent that had the template's model
+  vars:
+    _model: "{{ item.stdout | from_json if item.rc == 0 and item.stdout | trim | length > 0 else {} }}"
+  when:
+    - _model is mapping
+    - _model.provider | default('') == 'auto'
+    - _model.base_url | default('') | length > 0
+  ansible.builtin.command:
+    argv: [docker, exec, hermes, hermes, -p, "{{ item.item }}", config, unset, model.base_url]
+  loop: "{{ hermes_agent_models.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: true
+
+- name: Set up the fast agent, and who may hand work to it
+  when: hermes_agent_fast_model is defined
+  ansible.builtin.include_tasks:
+    file: fast_agent.yaml

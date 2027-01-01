@@ -227,10 +227,10 @@
       tags: strata
     # Hermes Agent, a personal assistant on Strata above, at hermes.<domain_name> behind a username and password. Fenced
     # from the LAN: it sits on a Docker network with no route out, and its only exit is a Squid proxy that refuses
-    # private addresses except Strata and SearXNG. The SearXNG exception reaches everything docker-01's Traefik serves,
-    # accepted to keep search self-hosted. The role's 4 GB / 2 CPU limit matters here: Strata's 59 GB is the largest
-    # process on this VM, so the kernel's OOM killer would otherwise pick it, and its decode uses the same 24 vCPUs.
-    # Design and decisions: research/hermes-agent/README.md.
+    # private addresses except Strata, ZINC and SearXNG. The SearXNG exception reaches everything docker-01's Traefik serves,
+    # accepted to keep search self-hosted. ZINC's reaches what htpc-01's Caddy serves: ComfyUI's page, too. The role's
+    # 4 GB / 2 CPU limit matters here: Strata's 59 GB is the largest process on this VM, so the kernel's OOM killer would
+    # otherwise pick it, and its decode uses the same 24 vCPUs. Design and decisions: research/hermes-agent/README.md.
     - role: docker_compose_hermes_agent
       vars:
         # Strata's alias (strata_aliases above). It answers for whichever model strata-model loads, where a model's own
@@ -243,6 +243,18 @@
         # fails.
         hermes_agent_model_supports_vision: true
         hermes_agent_searxng_url: "https://searxng.{{ domain_name }}"
+        # The fast agent: ZINC with Qwen4-35B-A3B on htpc-01's RX 9070 XT, a smaller model than Flash-Next at four to five
+        # times the speed (research/hermes-agent/README.md, decision 11). It answers only while htpc-01 is awake and its card
+        # is ZINC's (`gpu-mode llm`). Strata takes over the rest of the time.
+        hermes_agent_fast_model: qwen4-35b-a3b
+        hermes_agent_fast_model_base_url: "https://llm.htpc-01.{{ domain_name }}/v1"
+        hermes_agent_fast_model_api_key: "{{ hostvars['htpc-01'].zinc_api_key }}"
+        # The window is given here because htpc-01 is often asleep when Hermes asks. Hermes would then take 131,072 from its
+        # own catalog.
+        hermes_agent_fast_model_context_length: 1048576
+        hermes_agent_fast_model_supports_vision: true
+        # The agents on Strata. Each decides for itself what it hands to the fast one.
+        hermes_agent_fast_agent_for: [default, igen, infrastructure]
       tags: hermes
     # Tdarr runs the jellyfin-ffmpeg fork build installed above, not the 7.1.4-3 bundled in
     # its image, so this host and htpc-01 encode on one build instead of two.

@@ -1,0 +1,337 @@
+---
+# Runs docker_compose_hermes_agent for real on this machine's Docker daemon: the real Hermes and the real Squid, with a
+# stand-in (stand_in_model_server.py) for each of the two model servers. It contacts no host of the inventory. It does need
+# the internet: Hermes gets its delegation plugin from GitHub. The first run downloads about 4 GB.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook \
+#       -i roles/docker_compose_hermes_agent/tests/inventory \
+#       roles/docker_compose_hermes_agent/tests/agents.yml
+#
+# Another Hermes: -e hermes_agent_image_tag=v1.1.2
+#
+# What it is for: which server an agent's messages reach can only be seen with a real Hermes. An agent without a model of its
+# own sends an empty model name, and nothing the role renders would show that.
+- name: Test the agents of docker_compose_hermes_agent
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_copy_scripts: false
+    docker_compose_should_pull: false
+    docker_compose_dst_directory_path: "{{ _tmp.path }}/hermes-agents-test"
+    docker_compose_dst_data_directory_path: "{{ _tmp.path }}/data"
+
+    hermes_agent_model: main-model
+    hermes_agent_model_base_url: http://main-server:8080/v1
+    hermes_agent_model_api_key: NotARealMainKey0123456789
+    hermes_agent_model_supports_vision: true
+    hermes_agent_searxng_url: https://search.example.test
+    hermes_agent_sign_in_username: tester
+    hermes_agent_sign_in_password: NotARealPassword0123456789
+    hermes_agent_sign_in_secret: NotARealSecret0123456789NotARealSecret0123456789
+
+    _second_server:
+      hermes_agent_fast_model: fast-model
+      hermes_agent_fast_model_base_url: http://fast-server.example.test:8080/v1
+      hermes_agent_fast_model_api_key: NotARealFastKey0123456789
+      hermes_agent_fast_model_context_length: 1048576
+      hermes_agent_fast_model_supports_vision: true
+
+    _servers:
+      - {name: main, alias: main-server, model: main-model, key: NotARealMainKey0123456789, window: 262144}
+      - {name: fast, alias: fast-server.example.test, model: fast-model, key: NotARealFastKey0123456789, window: 1048576}
+    # A minute at most: without a working fallback, Hermes repeats a refused request for several.
+    _hermes: [docker, exec, hermes, timeout, "60", hermes]
+    _say: [chat, -Q, -q]
+    _configs: "{{ _tmp.path }}/data/hermes-agent/data"
+
+  tasks:
+    - name: Look for containers this test would replace
+      ansible.builtin.command:
+        cmd: docker ps --all --format '{% raw %}{{.Names}}{% endraw %}'
+      register: _containers
+      changed_when: false
+
+    - name: Stop if there is a Hermes here already
+      ansible.builtin.assert:
+        that: _containers.stdout_lines | intersect(['hermes', 'hermes-proxy', 'hermes-web']) | length == 0
+        fail_msg: "This machine has containers named {{ _containers.stdout_lines | select('match', 'hermes') | join(', ') }}."
+
+    - name: Look for the network the role expects
+      ansible.builtin.command:
+        cmd: docker network ls --quiet --filter name=^traefik$
+      register: _network
+      changed_when: false
+
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: hermes-agents-tests
+      register: _tmp
+
+    - name: Run the suite
+      block:
+        - name: Create the network
+          when: _network.stdout | length == 0
+          ansible.builtin.command:
+            cmd: docker network create traefik
+          changed_when: true
+
+        - name: Create the servers' switches
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}/control"
+            state: directory
+            mode: "0755"
+
+        - name: Start the stand-in servers
+          ansible.builtin.command:
+            argv:
+              - docker
+              - run
+              - --detach
+              - --rm
+              - --name=stand-in-{{ item.name }}
+              - --network=traefik
+              - --network-alias={{ item.alias }}
+              - --env=NAME={{ item.name }}
+              - --env=MODEL={{ item.model }}
+              - --env=KEY={{ item.key }}
+              - --env=WINDOW={{ item.window }}
+              - --volume={{ playbook_dir }}/stand_in_model_server.py:/server.py:ro
+              - --volume={{ _tmp.path }}/control:/control:ro
+              - python:3-alpine
+              - python
+              - /server.py
+          loop: "{{ _servers }}"
+          loop_control:
+            label: "{{ item.name }}"
+          changed_when: true
+
+        # ---------- 1. one server, a new Hermes ----------
+        - name: Deploy with the main server only
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+
+        - name: Say something to the only agent
+          ansible.builtin.command:
+            argv: "{{ _hermes + _say + ['Hello'] }}"
+          register: _hello
+          changed_when: false
+
+        - name: It has the main server, the address of Hermes's template is gone, and there is no fast agent
+          vars:
+            _own: "{{ lookup('ansible.builtin.file', _configs ~ '/config.yaml') | from_yaml }}"
+          ansible.builtin.assert:
+            that:
+              - "'pong from main' in _hello.stdout"
+              - "_own.model == {'provider': 'custom:main-server', 'default': 'main-model'}"
+              - hermes_agent_agents == ['default']
+            fail_msg: "{{ _hello.stdout }} {{ _own.model | to_json }}"
+
+        # ---------- 2. agents without a model, as they were while the role pinned one for all ----------
+        - name: Create two more agents, one of them on a server of its own
+          ansible.builtin.command:
+            argv: "{{ _hermes + item }}"
+          loop:
+            - [profile, create, other, --no-alias]
+            - [profile, create, chosen, --no-alias]
+            - [-p, chosen, config, set, model.provider, openrouter]
+            - [-p, chosen, config, set, model.default, some/model]
+            - [-p, other, config, unset, model.provider]
+            - [-p, other, config, unset, model.default]
+            - [config, unset, model.provider]
+            - [config, unset, model.default]
+          changed_when: true
+
+        # Nobody may hand work to the fast agent yet. A first deployment can be checked that way.
+        - name: Deploy with both servers
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+          vars:
+            <<: &second_server
+              hermes_agent_fast_model: "{{ _second_server.hermes_agent_fast_model }}"
+              hermes_agent_fast_model_base_url: "{{ _second_server.hermes_agent_fast_model_base_url }}"
+              hermes_agent_fast_model_api_key: "{{ _second_server.hermes_agent_fast_model_api_key }}"
+              hermes_agent_fast_model_context_length: "{{ _second_server.hermes_agent_fast_model_context_length }}"
+              hermes_agent_fast_model_supports_vision: "{{ _second_server.hermes_agent_fast_model_supports_vision }}"
+            hermes_agent_fast_agent_for: []
+
+        - name: Say something to each agent
+          ansible.builtin.command:
+            argv: "{{ _hermes + ['-p', item] + _say + ['Hello'] }}"
+          loop: [default, other, fast]
+          register: _hellos
+          changed_when: false
+
+        - name: Read the model of the agent with its own server
+          ansible.builtin.command:
+            argv: "{{ _hermes + ['-p', 'chosen', 'config', 'get', 'model.provider'] }}"
+          register: _chosen
+          changed_when: false
+
+        - name: Each agent reaches its own server, and the one with its own choice keeps it
+          ansible.builtin.assert:
+            that:
+              - "'pong from main' in _hellos.results[0].stdout"
+              - "'pong from main' in _hellos.results[1].stdout"
+              - "'pong from fast' in _hellos.results[2].stdout"
+              - _chosen.stdout == 'openrouter'
+            fail_msg: "{{ _hellos.results | map(attribute='stdout') | list | to_json }} {{ _chosen.stdout }}"
+
+        # ---------- 3. handing work over ----------
+        - name: Deploy with two agents that may hand work over
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+          vars: &with_hand_over
+            <<: *second_server
+            hermes_agent_fast_agent_for: [default, other]
+
+        - name: Have the main server's agents hand a task to the fast agent, to nobody, and to themselves
+          ansible.builtin.command:
+            argv: "{{ _hermes + ['-p', item.agent] + _say + [item.message] }}"
+          loop:
+            - {agent: default, message: HANDOVER route=fast}
+            - {agent: other, message: HANDOVER route=fast}
+            - {agent: default, message: HANDOVER}
+            - {agent: default, message: HANDOVER route=default}
+            - {agent: other, message: HANDOVER route=other}
+          register: _handed
+          changed_when: false
+
+        - name: Whoever was named does it, and a task that names nobody is refused with the names
+          ansible.builtin.assert:
+            that:
+              - "'pong from fast' in _handed.results[0].stdout"
+              - "'pong from fast' in _handed.results[1].stdout"
+              - "'not started' in _handed.results[2].stdout and 'one of: fast, default' in _handed.results[2].stdout"
+              - "'pong from main' in _handed.results[3].stdout"
+              - "'pong from main' in _handed.results[4].stdout"
+            fail_msg: "{{ _handed.results | map(attribute='stdout') | list | to_json }}"
+
+        # ---------- 4. the keys, and the window ----------
+        - name: Have both kinds of agent list the model servers' variables
+          ansible.builtin.command:
+            argv: "{{ _hermes + ['-p', item] + _say + ['SHOWENV'] }}"
+          loop: [default, fast]
+          register: _env
+          changed_when: false
+
+        - name: Send a picture to the fast agent
+          ansible.builtin.shell:
+            cmd: >-
+              docker exec hermes sh -c 'cp $(find / -name "*.png" -size +2k -not -path "/proc/*" 2>/dev/null | head -1)
+              /tmp/picture.png; hermes -p fast chat -Q --image /tmp/picture.png -q "What is this?"'
+          register: _picture
+          changed_when: false
+
+        - name: Read what the fast server got
+          ansible.builtin.command:
+            cmd: docker logs stand-in-fast
+          register: _fast_log
+          changed_when: false
+
+        - name: No command sees a key, every key was the right one, and the picture arrived as it is
+          vars:
+            _chats: "{{ _fast_log.stdout_lines | map('from_json') | list }}"
+          ansible.builtin.assert:
+            that:
+              - _env.results | map(attribute='stdout') | select('search', 'end-of-env') | length == 2
+              - _env.results | map(attribute='stdout') | select('search', 'API_KEY|BASE_URL') | length == 0
+              - _chats | map(attribute='key') | unique == ['right']
+              - _chats | selectattr('pictures', 'gt', 0) | length > 0
+            fail_msg: "{{ _env.results | map(attribute='stdout') | list | to_json }} {{ _chats | to_json }} {{ _picture.stdout }}"
+
+        # ---------- 5. a second run ----------
+        - name: Note every agent's settings
+          ansible.builtin.command:
+            cmd: docker exec hermes sh -c 'cat /opt/data/config.yaml /opt/data/profiles/*/config.yaml | sha256sum'
+          register: _before
+          changed_when: false
+
+        - name: Deploy the same again
+          ansible.builtin.include_role:
+            name: docker_compose_hermes_agent
+          vars: *with_hand_over
+
+        - name: Note them again
+          ansible.builtin.command:
+            cmd: docker exec hermes sh -c 'cat /opt/data/config.yaml /opt/data/profiles/*/config.yaml | sha256sum'
+          register: _after
+          changed_when: false
+
+        - name: The second run set nothing
+          ansible.builtin.assert:
+            that:
+              - _before.stdout == _after.stdout
+              - hermes_agent_plugin_install.results | rejectattr('skipped', 'defined') | length == 0
+
+        # ---------- 6. the fast server is away ----------
+        - name: Switch the fast server to 502
+          ansible.builtin.copy:
+            content: "502"
+            dest: "{{ _tmp.path }}/control/fast"
+            mode: "0644"
+
+        - name: Say something to the fast agent, and hand it a task
+          ansible.builtin.command:
+            argv: "{{ _hermes + ['-p', item.agent] + _say + [item.message] }}"
+          loop:
+            - {agent: fast, message: Hello}
+            - {agent: default, message: HANDOVER route=fast}
+          register: _busy
+          changed_when: false
+
+        - name: Stop the fast server altogether
+          ansible.builtin.command:
+            cmd: docker stop --time 0 stand-in-fast
+          changed_when: true
+
+        # The name has to stay: without it, the test would measure how long Docker's DNS takes to give up on a name.
+        - name: Leave a machine at its address on which nothing listens
+          ansible.builtin.command:
+            argv: [docker, run, --detach, --rm, --name=stand-in-fast-off, --network=traefik, --network-alias=fast-server.example.test, python:3-alpine, sleep, "600"]
+          changed_when: true
+
+        - name: Say something to the fast agent again
+          ansible.builtin.command:
+            argv: "{{ _hermes + ['-p', 'fast'] + _say + ['Hello'] }}"
+          register: _gone
+          changed_when: false
+
+        - name: The main server answered in its place, within half a minute
+          ansible.builtin.assert:
+            that:
+              - "'pong from main' in _busy.results[0].stdout"
+              - "'pong from main' in _busy.results[1].stdout"
+              - "'pong from main' in _gone.stdout"
+              - (_busy.results + [_gone]) | map(attribute='delta') | map('regex_replace', '^0:00:([0-9]+).*', '\\1') | map('int') | max < 30
+            fail_msg: "{{ (_busy.results + [_gone]) | map(attribute='delta') | list }} {{ _busy.results | map(attribute='stdout') | list | to_json }} {{ _gone.stdout }}"
+
+      always:
+        - name: Remove the stack
+          ansible.builtin.command:
+            argv: [docker, rm, --force, --volumes, hermes, hermes-proxy, hermes-web, stand-in-main, stand-in-fast, stand-in-fast-off]
+          changed_when: true
+          failed_when: false
+
+        - name: Remove the networks
+          ansible.builtin.command:
+            argv: "{{ ['docker', 'network', 'rm', 'hermes-internal'] + (['traefik'] if _network.stdout | length == 0 else []) }}"
+          changed_when: true
+          failed_when: false
+
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

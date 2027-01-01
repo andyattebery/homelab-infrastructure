@@ -24,3 +24,20 @@ hermes_agent_subdomain: hermes
 # Required, with no defaults (README.md, "Required inputs"): hermes_agent_model, hermes_agent_model_base_url,
 # hermes_agent_model_api_key, hermes_agent_searxng_url, hermes_agent_sign_in_username, hermes_agent_sign_in_password
 # and hermes_agent_sign_in_secret.
+
+# A second, faster model server is optional: hermes_agent_fast_model, hermes_agent_fast_model_base_url and
+# hermes_agent_fast_model_api_key, all three or none, and for it hermes_agent_fast_model_context_length and
+# hermes_agent_fast_model_supports_vision (README.md, "The fast agent"). With it, the role creates an agent of this name on
+# that server:
+hermes_agent_fast_agent_name: fast
+
+# The agents that may hand work to the fast one. Each must exist.
+hermes_agent_fast_agent_for:
+  - default
+
+# What those agents read when they delegate a task and choose who does it: the fast agent, or a subagent on their own model.
+hermes_agent_fast_agent_description: >-
+  Fast helper on a smaller model, for easy or clearly described work: looking something up, summarizing, extracting,
+  reformatting, short scripts, checking a list item by item.
+hermes_agent_own_route_description: >-
+  Yourself, on your own bigger and slower model, for a subagent whose work needs judgement, long planning or hard debugging.

@@ -11,9 +11,9 @@ Researched 2026-11-15. **[I]** marks inference. **[source]** marks a claim read 
 
 **The question:** how should Hermes Agent run on media-01 to the owner's requirements?
 - It is a **personal assistant**: chat, research, reminders and scheduled briefings.
-- Strata is its only model.
+- Strata is its model. Since 2026-12-31 a second agent runs on ZINC (decision 11).
 - It is reached only through **Hermes's own web UI**.
-- Nothing the agent runs can reach the LAN, except Strata and the owner's SearXNG.
+- Nothing the agent runs can reach the LAN, except its model servers and the owner's SearXNG.
 
 ## Bottom line
 
@@ -138,7 +138,8 @@ Three containers, one compose file:
 - **A change needs a restart.** A bind-mounted file keeps its inode, and Ansible's `template` writes by rename, so the
   container sees the old file until it restarts **[I]**. The role restarts it whenever the file changes.
 - **Pinned:**
-  - `model.*` (provider, id, base URL, key variable, window, whether it reads pictures)
+  - `providers.*`, the model servers (base URL, key variable, and each model's window and whether it reads pictures). Until
+    2026-12-31 it was `model.*` (decision 11)
   - `webapp.*`
   - `web.search_backend` and `web.keyless_fallback`
   - `browser.chromium_args`
@@ -158,9 +159,8 @@ Three containers, one compose file:
     then emitted the emptied block as `{}` at column 0, after the block's comments, and the file stopped parsing.
   - Hermes runs on the newest good copy and refuses every later save. Only a save shows it: the first one was a
     connector install from the Webapp.
-  - The role now removes such a block after the boot migration (`files/strip_pinned_model_section.py`). Hermes then
-    writes `model: {}` inline, which parses.
-  - Hermes owning its file still holds; this one seeded section is the exception.
+  - From then until 2026-12-31 the role removed such a block after the boot migration. Since the model isn't pinned any more
+    (decision 11), no save empties the block, and the helper is gone.
 
 ## The web UI and sign-in
 
@@ -351,9 +351,50 @@ reads pictures on the CPU since then (`strata_vision: cpu`, `research/strata-hos
 - **What it costs:** tool results carry pictures too, such as the browser's screenshots, since `_accepts_tool_result_images`
   (`tools/vision_tools.py`) falls back on the same key. Strata reads pictures in tool messages (`serve/frontend.py`), each one
   a few seconds on the CPU.
-- **How:** `hermes_agent_model_supports_vision: true`, written as `model.supports_vision` in the managed config.
+- **How:** `hermes_agent_model_supports_vision: true`, written as `supports_vision` of that model in the managed config.
 - **What would change it:** Strata's reader turned off. Every message with a picture would then fail at Strata, so the two
   settings go together, and the playbook's comments say so.
+
+**11. A fast agent on ZINC, picked by the owner or handed work by the others (owner, 2026-12-31: "for when I want a faster
+one and for the strata one to use to do easier/faster tasks").** ZINC on htpc-01 writes 217-225 tok/s with Qwen4-35B-A3B, and
+Strata here 42-49 with the bigger Qwen3.8-Flash-Next. Measured in a lab with a real Squid and stand-ins for both servers, on v1.0.7, and the role's own test on v1.1.2 as well.
+- **The model left the managed config.** A managed pin holds for every agent, so while `model.*` was pinned no agent could have
+  another model. The managed config names the servers now, and each agent's own config names its server, set by the role with
+  `hermes config set`. This changes decision 4 for one section: the role writes to Hermes's own file, through Hermes.
+- **An environment default doesn't do it.** `HERMES_INFERENCE_PROVIDER` gives an agent without a model the server, and an empty
+  model name: 404.
+- **Handing over is `profile_routes`,** from Hermes's official `advanced-delegation` plugin. The delegating model picks the fast
+  agent or itself per task, and has to name one of them (measured below).
+  - `delegation.provider` with `delegation.model` needs no plugin, but then every delegated task goes to the smaller model.
+  - `model_map`, from the same plugin, names models and not agents, so ZINC would be set up twice.
+- **Strata takes over when ZINC is away,** which is whenever htpc-01 sleeps or its card is ComfyUI's or a game's. In the
+  lab it took 4 s at a 502, and 16 to 21 s with no machine at the address. With Squid's own `connect_timeout` of a minute, a machine that had just
+  gone took over a minute: hence the 5 s in `squid.conf`.
+- **Why every delegated task has to name someone.** Measured on media-01, 2026-12-31, with Strata's Qwen3.8-Flash-Next: six small
+  jobs to delegate, four easy and two hard, once for each setting of `profile_routes`. It is one run each, so a tendency.
+
+  | `default` | Easy jobs that went to `fast` | Hard jobs kept on Strata |
+  | --- | --- | --- |
+  | unset: Strata, when nobody is named | 2 of 4 | 2 of 2 |
+  | `fast` | 4 of 4 | 0 of 2 |
+  | a name that is no route: the plugin refuses, and the model names one | 4 of 4 | 2 of 2 |
+
+  In the third row the model named nobody in four of the six at first. A refusal costs it a few seconds.
+- **With the real ZINC,** on the day of the deployment: `fast` did four of five jobs with known answers right, among them one of
+  16 file reads in a row (26 s) and the repair of a script with three bugs (21 s). In the fifth it gave `searxng.org` for
+  `docs.searxng.org`. Strata's agent got the same four right, in 35-44 s each against 16-26 s. So on short jobs
+  `fast` was about twice as fast, not four to five times: a good part of both is the start of Hermes's command line, which a chat
+  in the Webapp doesn't have **[I]**. ZINC wrote at 235 tok/s on average, and a task handed over came back after 2-4 s.
+- **Four things would have gone wrong without a word:**
+  - Hermes drops a request after 180 s of silence, unless the server is local, and a name with dots isn't. ZINC needs about 71 s
+    after an unload and 212 s for a full window. `HERMES_STREAM_STALE_TIMEOUT=900` covers it.
+  - For this model name, Hermes's catalog has a window of 131,072. The role gives 1,048,576.
+  - A key in a variable of our own naming is in the environment of every command the agents run. `HERMES_CUSTOM_<NAME>_API_KEY`
+    isn't.
+  - A server entry named `main` works as an agent's own server, but not as a fallback: Hermes takes the word for whichever server
+    is in use. `hermes fallback check --live` calls such an entry ready.
+- **What it costs:** one more exception in the fence. It reaches everything that htpc-01's Caddy serves, which is ComfyUI's page
+  and ZINC.
 
 ## Ruled out
 
