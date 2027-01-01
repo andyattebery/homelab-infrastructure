@@ -153,17 +153,47 @@ A paused check stays silent if the backup never starts again, so Grafana's silen
 
 ## Getting files back
 
-On this Mac, in a terminal, start with `cd /`: resticprofile lets the shell fill in a `*` from the folder you're in, and then it searches for the wrong files. In a name with `[`, `]`, `*` or `?`, type a `?` for each of them. Otherwise restic may not find it, and says only `Restored 0 files/dirs`. Restore into a new folder, since restic overwrites files of the same name. Delete it afterwards, or the next hourly backup takes it along. On Sundays from 08:30 the cleanup locks the repository for some minutes, and a restore stops with `repository is already locked exclusively`. With `--retry-lock 1h` at the end it waits instead, and goes on within a minute of the cleanup being done with it (both seen on 2026-12-24).
+ResticBar, the owner's Mac app, has made the backups since 2026-12-28, in place of the jobs described [above](#the-mac). Its window has all of them and brings files back: click its icon in the menu bar, then "Backups…". How far back they go is under [What runs by itself](#what-runs-by-itself).
 
 | You need | What you do |
 |---|---|
-| A file, any version | `resticprofile home.find --long --ignore-case "*part of its name*"` lists every backup that has it, the newest first, with the size, date and path of each version. It reads every backup: 2 to 3 minutes for 15 of them. Then `resticprofile home.restore "<backup>:<its folder>" --include "/<its name>" --target ~/Restore`. |
-| A folder as it was on a date | `resticprofile home.snapshots` lists the backups with their times and paths. Take one of `/Users/andy`, then `resticprofile home.restore "<backup>:<folder>" --target ~/Restore`. |
-| Something in `~/Library/Containers` | The same, from a backup of that path. Until 22:25 on 2026-12-23 it's in the backups of `/Users/andy`. `find` searches both. |
+| A file or a folder, and you know where it was | Pick a backup in the sidebar and go to the folder. "On This Mac" says what is `Missing` here now, or `Different`. A click on another backup shows the same folder as it was then. |
+| A file, and you know a part of its name | Type that into the search field and press Return. It searches the picked backup, in about 7 seconds. "All Home Backups", in the line that then shows under the toolbar, searches all of them, and the sidebar keeps only the ones with results. For 115 backups that took 3 minutes. |
+| An older version of a file | Select the file and click through the backups: each shows the date and size it had then. The space bar shows what is in it. |
+| Something in `~/Library/Containers` | The same, in the backups under "Containers". Until 22:25 on 2026-12-23 it's in those of the home folder. |
 | Files on a new Mac | [Below](#on-a-new-mac). |
 | Files when backup-01 is dead | [From offsite-nas](#from-offsite-nas). It has everything up to 18:00 the evening before its last copy. |
 
-**What restored files lose:** file flags, such as locked and hidden, ACLs, and the creation date, which becomes the date of the last change. Contents, that date, permissions and Finder tags come back, and so do the other extended attributes (seen on 2026-12-24, restic 0.20.0, macOS 27.2).
+**"Restore…" brings back what is selected,** or the folder that is shown, into a new folder in `~/Restored`, and compares every file with the backup. It never writes over files that are there. To put a file back in its place, drag it there in Finder, which asks before it replaces one. Delete the folder in `~/Restored` afterwards, or the next hourly backup takes it along. On Sundays from 08:30 the cleanup locks the repository for some minutes, and a restore waits for it by itself.
+
+**What restored files lose:** file flags, such as locked and hidden, ACLs, and the creation date, which becomes the date of the last change. Contents, that date, permissions and Finder tags come back, and so do the other extended attributes (seen on 2026-12-24, restic 0.20.0, macOS 27.2). A link gets the time of the restore as its date (seen on 2026-12-29).
+
+### In a terminal
+
+For when the window doesn't open, and for what it doesn't do, such as comparing two backups. A program inside ResticBar runs any restic command with the repository and its password. It reads both from the login keychain. Over ssh that is usually locked, and the program refuses.
+
+```bash
+# The backups of the home folder, the newest last. The first column is the ID that the other commands take.
+/Applications/ResticBar.app/Contents/MacOS/resticbar-helper restic snapshots --path ~
+
+# Every backup that has a file, the newest first, with the file's size, date and path.
+/Applications/ResticBar.app/Contents/MacOS/resticbar-helper restic find --long --ignore-case "*budget*"
+
+# That file from one backup, into a new folder.
+/Applications/ResticBar.app/Contents/MacOS/resticbar-helper restic restore "0123abcd:$HOME/Documents" --include "/budget.xlsx" --target ~/Restored/budget
+
+# A whole folder as it was.
+/Applications/ResticBar.app/Contents/MacOS/resticbar-helper restic restore "0123abcd:$HOME/Documents" --target ~/Restored/documents
+
+# What is new, changed and gone from one backup to a later one.
+/Applications/ResticBar.app/Contents/MacOS/resticbar-helper restic diff 0123abcd 4567cdef
+```
+
+- **Restore into a folder that isn't there yet:** restic overwrites files of the same name.
+- **`find` reads one backup after the other,** about 6 seconds each, so a quarter of an hour for 150. With `--snapshot 0123abcd` it looks in one.
+- **In a name with `[`, `*` or `?`,** type a `\` before each of them. Otherwise restic may bring back other files, or none, and then says only `Restored 0 files/dirs`.
+- **On Sundays from 08:30,** during the cleanup, a command stops with `repository is already locked exclusively`. With `--retry-lock 1h` at its end it waits instead, and goes on within a minute of the cleanup being done with it (both seen on 2026-12-24).
+- **If this program doesn't run either,** the steps for [a new Mac](#on-a-new-mac) work on this one too.
 
 ### On a new Mac
 
@@ -203,7 +233,7 @@ For when backup-01 is dead. None of this needs backup-01.
 
 **When backup-01 is alive but its backups are damaged,** stop its nightly copies first, or the next night brings the damage to offsite-nas: `ssh backup-01 sudo systemctl stop syncoid-offsite-nas-all.timer`. That stops PBS's copy too, and `start` brings both back. offsite-nas has the two evenings before as ZFS snapshots, in `/mnt/backups/restic/.zfs/snapshot/`, and backup-01 has up to 14 of its own.
 
-**Proving it:** the first four rows were done by hand on 2026-12-24, the new Mac's on this one, with an empty cache and only the passwords from 1Password. Every file was the same as its original, or as the version in the backup, by checksum. Not tried: a Mac that's really new, and restoring everything at once, except as a dry run. The last row was done on 2026-12-25, from offsite-nas's first copy: a folder of 228 files and 205 MiB came back in 49 seconds, every file the same by checksum, with an empty cache. This Mac was on the same network as offsite-nas. From elsewhere it depends on the upload at the offsite location, which wasn't measured. The weekly test restore goes on checking backup-01's own repository. The copy on offsite-nas is checked by ZFS alone, as it arrives and at the pool's monthly scrub.
+**Proving it:** in the window, the owner made five restores on 2026-12-30 and 2026-12-31, one of them of a folder with 397 files, and one that was stopped twice and then finished. The four files that were compared have the checksum, size, date and permissions of their originals. They also searched one backup and all of them, and opened a file in Quick Look. Not tried there: something from `~/Library/Containers`. The commands for the terminal were run on 2027-01-01. An older version of a file, a folder of 11 files and a file from `~/Library/Containers` came back byte for byte. The new Mac's steps were done on 2026-12-24 on this one, with an empty cache and only the passwords from 1Password, and every file was the same as its original by checksum. Not tried: a Mac that's really new, and restoring everything at once, except as a dry run. The steps from offsite-nas were done on 2026-12-25, from its first copy: a folder of 228 files and 205 MiB came back in 49 seconds, every file the same by checksum, with an empty cache. This Mac was on the same network as offsite-nas. From elsewhere it depends on the upload at the offsite location, which wasn't measured. The weekly test restore goes on checking backup-01's own repository. The copy on offsite-nas is checked by ZFS alone, as it arrives and at the pool's monthly scrub.
 
 ## Order of work
 
