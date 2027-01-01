@@ -143,6 +143,10 @@ resticbar_exclude_files:
     patterns:
       - Library/Containers
 
+# macOS's own, and closed while the Mac is locked: a file in here that was just written failed the backup of 2026-12-31, 17:00.
+resticbar_apples_own_folders:
+  - "~/Library/Application Support/CampoUIInternal"
+
 resticbar_sets:
   - name: home
     title: Home
