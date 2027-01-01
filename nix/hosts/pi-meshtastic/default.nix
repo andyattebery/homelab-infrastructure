@@ -50,7 +50,7 @@ in {
     environmentFiles = [ config.sops.secrets."meshmonitor-env".path ];
   };
 
-  # --- HTTPS for MeshMonitor: pi-turntable's pattern, for one name ---
+  # --- HTTPS for MeshMonitor: network.nix's pattern, for one name ---
   sops.secrets."cloudflare-api-token" = { };
   security.acme = {
     acceptTerms = true;

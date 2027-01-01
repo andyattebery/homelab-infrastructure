@@ -11,7 +11,7 @@ NixOS host management for the homelab, running alongside the existing Ansible se
         base.nix                # foundation: everything every host gets (users, SSH, sops, node_exporter, beszel)
         tailscale.nix           # capability: Tailscale with routing features
         nut.nix                 # capability: NUT UPS server + its Prometheus exporter
-        owntone.nix             # capability: OwnTone, built here against libevent 2.2 (nixpkgs has no module)
+        owntone.nix             # capability: OwnTone, built here against libevent 2.2 (nixpkgs has no module); no host imports it
         docker-host.nix         # capability: services.docker-compose + Diun (imported by pi-meshtastic)
         network.nix             # stack bundle: AdGuard Home + keepalived + ACME (+ nginx)
         proxmox-guest.nix       # hardware: QEMU guest agent, grub, growPartition
@@ -26,7 +26,7 @@ NixOS host management for the homelab, running alongside the existing Ansible se
         network-03/             # AdGuard replica
         pi-meshtastic/          # Raspberry Pi 4, USB SSD root: MeshMonitor + T-Echo bridge (Docker)
         pi-rack/                # Compute Module 4: AdGuard replica + NUT server
-        pi-turntable/           # Raspberry Pi 4, Wi-Fi only: OwnTone + needledrop for the turntable
+        pi-turntable/           # Raspberry Pi 4, Wi-Fi only: needledrop for the turntable
       pkgs/                     # custom packages (adguardhome-sync, keepalived-exporter)
       docs/                     # raspberry-pi.md, proxmox-workflow.md
       secrets/
@@ -221,10 +221,6 @@ nix/scripts/deploy-host.sh pi-meshtastic
 nix/scripts/deploy-host.sh pi-rack
 nix/scripts/deploy-host.sh pi-turntable
 ```
-
-pi-turntable's OwnTone has no binary cache (`modules/owntone.nix` builds it against libevent 2.2),
-so whenever its inputs change the Pi compiles libevent and OwnTone, and that deploy takes about 12
-minutes.
 
 A deploy doesn't update pi-meshtastic's MeshMonitor or its serial bridge: both are upstream images on
 `latest`. Diun reports a new image, and `sudo dcup` on the host takes it (see "Docker Compose").

@@ -290,11 +290,6 @@ scrape_configs:
       host: pi-meshtastic
       renewed_by: nixos
   - targets:
-      - owntone.{{ domain_name }}:443
-    labels:
-      host: pi-turntable
-      renewed_by: nixos
-  - targets:
       - homeassistant.{{ domain_name }}:8123
     labels:
       host: homeassistant
