@@ -213,6 +213,33 @@ confirm that case goes red, and put it back.
 Required artifact: for any claim that something works, name which of the above produced it. "lint
 passed" is not an answer to any question worth asking.
 
+## Clean up after a test
+
+What a task makes for its tests goes when the tests are done: containers with their volumes, images, built or pulled, networks, and
+VMs, in OrbStack or on Proxmox. The tests in this repo leave their images so that the next run is quick. That is for the runs of one
+task. The next task builds or pulls them again.
+
+Triggered by: a test that starts a container, builds or pulls an image, or makes a VM, on any machine.
+Required artifact: this list, saved to a file before the first test and to a second one after the clean-up, and the output of
+`diff <before> <after> && echo clean`. No output = not done.
+
+    { docker ps --all --format 'container {{.Names}}'
+      docker image ls --format 'image {{.Repository}}:{{.Tag}} {{.ID}}'
+      docker volume ls --format 'volume {{.Name}}'
+      docker network ls --format 'network {{.Name}}'
+      ! command -v orbctl >/dev/null || orbctl list --quiet | sed 's/^/vm /'; } | sort
+
+- Remove by name. Never `docker system prune`, `docker volume prune` or `docker image prune`: other sessions use the same Docker. A
+  line in the `diff` that isn't this task's stays, and the final message names it.
+- An image can declare volumes, and they outlive the container unless the removal says otherwise: `docker rm --force --volumes`,
+  `docker compose down --volumes`, and `keep_volumes: false` for `community.docker.docker_container`.
+- A built image's layers stay in the build cache, which every project on the machine shares. This cuts it back to about 10 GB:
+  `docker builder prune --all --force --max-used-space 10gb`. `--filter until=24h` leaves most of it, however old.
+- `nixos/nix`, the `nix-store*` volumes and the OrbStack machine `armbian-build` are for builds, not tests. They stay.
+- For a VM on Proxmox, "Deleted guests and templates leave backups behind" applies too.
+
+Honest labelling: the `diff` is **structural**. Saving the first list before the first test is **exhortation**.
+
 ## Git
 
 The rule is in the user's global `CLAUDE.md`, "Git". Never commit unasked. When a unit of work is deployed and checked, offer one

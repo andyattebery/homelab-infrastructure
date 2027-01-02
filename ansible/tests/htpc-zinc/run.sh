@@ -12,7 +12,7 @@ root=$(cd "$here/../.." && pwd)
 playbook=${PLAYBOOK:-playbook-htpc-01.yaml}; bench=${BENCH:-playbook-htpc-01-zinc-bench.yaml}; files=${FILES:-$root/files/htpc-01}
 prefix=htpc-zinc-$$
 out=$(mktemp -d)
-trap 'docker ps --all --quiet --filter "name=$prefix" | xargs docker rm --force > /dev/null; rm -rf "$out"' EXIT
+trap 'docker ps --all --quiet --filter "name=$prefix" | xargs docker rm --force --volumes > /dev/null; rm -rf "$out"' EXIT
 cd "$root"
 docker build --quiet --tag htpc-zinc-test "$here" > /dev/null || exit 1
 export ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh ANSIBLE_VARS_ENABLED=""
