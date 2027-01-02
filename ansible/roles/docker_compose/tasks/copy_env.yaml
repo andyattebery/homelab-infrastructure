@@ -10,6 +10,7 @@
       ansible.builtin.slurp:
         src: "{{ docker_compose_dst_env_path }}"
       register: env_slurp_result
+    # The text after each name's =, with whatever quotes it has. The template writes it back untouched, unless this run sets the name.
     - name: Set docker_compose_existing_envs
       ansible.builtin.set_fact:
         docker_compose_existing_envs: "{{ env_slurp_result.content | b64decode | community.general.jc('env', raw=true) }}"

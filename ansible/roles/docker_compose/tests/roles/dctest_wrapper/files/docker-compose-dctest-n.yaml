@@ -1,0 +1,18 @@
+---
+# Three containers of which one's name is part of the other two's: at the front of one, at the end of the other.
+services:
+  app:
+    image: busybox:1.37
+    container_name: "{{ _project }}-app"
+    init: true
+    command: ["sleep", "3600"]
+  app-proxy:
+    image: busybox:1.37
+    container_name: "{{ _project }}-app-proxy"
+    init: true
+    command: ["sleep", "3600"]
+  old-app:
+    image: busybox:1.37
+    container_name: "old-{{ _project }}-app"
+    init: true
+    command: ["sleep", "3600"]

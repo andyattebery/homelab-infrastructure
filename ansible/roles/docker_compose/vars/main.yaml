@@ -5,3 +5,10 @@ docker_compose_dst_file_path: "{{ (docker_compose_dst_directory_path, docker_com
 docker_compose_dst_env_path: "{{ (docker_compose_dst_directory_path, '.env') | path_join }}"
 
 docker_compose_base_command: "docker compose --file {{ docker_compose_dst_file_path }} --env-file {{ docker_compose_dst_env_path }}"
+
+# The values that templates/env.j2 writes in double quotes. Without quotes, Compose cuts a value at a # after a space, puts a
+# variable in place of $name, drops spaces at the ends, takes quotes around the value away and reads a second line as another name.
+# For an open ${ it refuses the whole file, so every stack of the host. For a quote at the start it does the same, or takes all
+# lines up to the next such quote for the value. All other values are written as they are: quotes on those would rewrite every
+# host's file for nothing. So is one with nothing but a line break at its end, which Compose drops.
+docker_compose_env_quote_pattern: "^[\"'\\s]|\\s$|\\s#|\\$|[\\r\\n]"

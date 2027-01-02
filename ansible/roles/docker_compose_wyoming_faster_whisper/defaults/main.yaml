@@ -20,10 +20,6 @@ wyoming_faster_whisper_model: turbo
 # The image already supplies --uri, --data-dir and --device (and the CUDA image --download-dir
 # too). Do not repeat --data-dir: upstream declares it action="append", so a second one is added,
 # not substituted.
-#
-# No " # " anywhere in this value. It is written to the host's shared .env unquoted, and
-# Docker's env-file parser treats a space-preceded # as an inline comment and drops the rest
-# of the line.
 wyoming_faster_whisper_extra_params: ""
 
 # Host port published to 10300 in the container. The container side is fixed: both images'

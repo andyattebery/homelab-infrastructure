@@ -36,8 +36,8 @@ Optional: `tailscale_tailnet` — when defined it is added as `TAILSCALE_TAILNET
 | `docker_compose_should_prune` | `false` | `docker system prune --all --force` after `up`. |
 | `docker_compose_copy_scripts` | `true` | Installs the `dc` and `dcup` helpers into `/usr/local/bin`. |
 | `docker_compose_up_command` | `<base> up --detach` | Override to add `--build` or `--wait`. Never `--remove-orphans`: with this role's single `--file` it would remove every other stack's containers. The task counts as a change when Compose creates, recreates, starts or removes a container, not when it only waited for one. |
-| `docker_compose_envs` | `{}` | Merged over `docker_compose_default_envs` into the shared `.env`. |
-| `docker_compose_src_config_files` | `[]` | Per file, via `ansible.builtin.template` — **renders Jinja**. Keys: `src_file_path`, `dst_relative_file_path`; optional `mode`, `force`, `service_name_to_restart`, `run_command`, `command_arguments`, `changed_when`. `force` (default `true`): `false` creates the file once and then leaves it alone, for a file the app writes to itself. Without it such a file changes back and forth on every run. |
+| `docker_compose_envs` | `{}` | Merged over `docker_compose_default_envs` into the shared `.env`. Give each value as it should arrive in the container, without quotes or `$$` of your own: the role quotes what needs it (*The shared `.env`*). |
+| `docker_compose_src_config_files` | `[]` | Per file, via `ansible.builtin.template` — **renders Jinja**. Keys: `src_file_path`, `dst_relative_file_path`; optional `mode`, `force`, `service_name_to_restart`, `run_command`, `command_arguments`, `changed_when`. `service_name_to_restart` is the container's exact name (`container_name`), not the service's: when the file changed, that container is restarted if it is running, and nothing happens if there is none. `force` (default `true`): `false` creates the file once and then leaves it alone, for a file the app writes to itself. Without it such a file changes back and forth on every run. |
 | `docker_compose_src_config_dirs` | `[]` | Recursive, via `ansible.builtin.copy` — **does not render Jinja**. Use for source trees that must land verbatim. Keys: `src_dir_path`, `dst_relative_dir_path`; optional `mode`, `directory_mode`, `service_name_to_restart`. |
 | `docker_compose_data_dirs` | `[]` | Directories created, in list order, before `up` under `docker_compose_dst_data_directory_path` — bind-mount sources, and any parent whose owner/mode must differ (e.g. a root-only `0700` parent that keeps a host user sharing the container's uid out). Keys: `dst_relative_dir_path`; optional `owner` (default `docker_compose_uid`), `group` (default `docker_compose_gid`), `mode` (default `0755`). Exists because Docker creates a missing bind-mount source as **root**, which an image running as some other non-root uid cannot write. **Not recursive** — only the directory itself is chowned/chmodded; existing contents are untouched. A wrong `owner` shows up as the container failing to write its first file. |
 | `docker_compose_docker_gid` | discovered | From `getent group docker`; the role asserts the group exists before continuing. |
@@ -86,6 +86,17 @@ Two consequences worth knowing before adding variables:
 - Values **accumulate**. A variable a role stops setting is not removed from `.env`; it
   persists until the file is deleted.
 
+A value is written as it is, unless Compose would change it: one with a `$`, a `#` after a space, spaces at its ends, a quote at
+its start or a line break inside. `templates/env.j2` puts such a value in double quotes, with `\` before each `"`, `\` and `$`, and the
+container gets it unchanged. What follows:
+
+- A variable inside a value isn't replaced: `a$b` arrives as `a$b`. Put the value together in Ansible.
+- A line break at the very end is dropped. Control characters other than tabs and line breaks don't arrive.
+- A program that reads the `.env` itself, not through Compose, sees the quotes. Plain letters and digits never get any.
+
+Names that the run doesn't set keep their text as it stands, whoever wrote it. An open `${` in such a line makes Compose refuse the
+whole file, and with it every stack of the host. Comments in the file aren't kept.
+
 ## Removing a stack
 
 `docker_compose_state: absent` runs `tasks/remove.yaml` and nothing else: no facts, no `.env`,
@@ -115,8 +126,8 @@ To retire a stack, set `docker_compose_state: absent` on its playbook entry and 
 running, and `dcup` keeps restarting it, because it brings up every `docker-compose*.y*ml` in
 the directory.
 
-`tests/test.yml` checks this on real containers, and also what `up` reports as a change and `force: false`, so it needs a
-running Docker daemon.
+`tests/test.yml` checks this on real containers, and also what `up` reports as a change, `force: false`, the values that reach a
+container through the `.env`, and which container a changed config file restarts. So it needs a running Docker daemon.
 
 ## Alternate entrypoint
 

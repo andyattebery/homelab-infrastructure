@@ -31,6 +31,8 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i localhost, tests/test-until-waits.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook -i localhost, tests/test-docker-01-data-dirs.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i localhost, tests/test-github-release-update-reachable.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook -i localhost, tests/test-ansible-cfg.yml
@@ -197,8 +199,9 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
 
 # this one needs a running Docker daemon, not just the CLI: it starts a few busybox
 # containers in a throwaway Compose project and checks that docker_compose_state:
-# absent removes one stack and leaves the other, what `up` reports as a change, and
-# config files that belong to the app
+# absent removes one stack and leaves the other, what `up` reports as a change,
+# config files that belong to the app, values that Compose would change on their way
+# through the .env, and which container a changed config file restarts
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook \
     -i roles/docker_compose/tests/inventory \

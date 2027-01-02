@@ -2,8 +2,8 @@
 # Checked before anything is written, so a missing or unsafe value never reaches the host. The messages name the
 # variables, never their values.
 #
-# Every value below except the model id goes into the host's shared .env unquoted (docker_compose's templates/env.j2),
-# where a space-preceded # starts a comment, hence the narrow character sets.
+# The narrow character sets are for templates/hermes-managed.env.j2, a second env file, which Hermes reads itself. That one has no
+# quotes: docker_compose quotes only what goes into the host's shared .env.
 - name: Assert the model and search settings
   ansible.builtin.assert:
     that:
@@ -53,7 +53,7 @@
     quiet: true
 
 # The secret signs the sign-in sessions. Hermes wants 32 or more bytes of it, and 43 base64 characters decode to 32.
-- name: Assert the sign-in values are set and safe for the shared .env
+- name: Assert the sign-in values are set, letters and digits only
   ansible.builtin.assert:
     that:
       - hermes_agent_sign_in_username is defined

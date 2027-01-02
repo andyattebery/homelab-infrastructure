@@ -1,0 +1,11 @@
+---
+# Hands each name of dctest_values to the container, so `docker inspect` shows what came through the shared .env.
+services:
+  v:
+    image: busybox:1.37
+    init: true
+    command: ["sleep", "3600"]
+    environment:
+{% for name in dctest_values %}
+      {{ name }}: "${{ '{' ~ name ~ '}' }}"
+{% endfor %}

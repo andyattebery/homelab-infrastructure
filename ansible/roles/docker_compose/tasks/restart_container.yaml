@@ -1,7 +1,8 @@
 ---
+# The filter is a regular expression that matches anywhere in a name: without ^ and $, a running hermes-proxy counts as hermes.
 - name: "Check if {{ service_name_to_restart }} is running" # noqa name[template]
   ansible.builtin.command:
-    cmd: "docker ps --filter 'name={{ service_name_to_restart }}' {% raw %}--format='{{json .}}'{% endraw %}"
+    cmd: "docker ps --filter 'name=^{{ service_name_to_restart }}$' {% raw %}--format='{{json .}}'{% endraw %}"
   register: docker_service_running_result
   changed_when: false
 - name: "Restart {{ service_name_to_restart }}"

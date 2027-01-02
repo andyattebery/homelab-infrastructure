@@ -1,0 +1,29 @@
+---
+# Included by test.yml. Deploys stack n with the text `run.text` in its config file, whose change asks for a restart of <project>-app.
+# Then keeps under `run.text` whether each of the three containers runs, and since when.
+- name: "Deploy stack n ({{ run.text }})"
+  ansible.builtin.include_role:
+    name: dctest_wrapper
+  vars:
+    dctest_stack: n
+    dctest_text: "{{ run.text }}"
+    docker_compose_src_config_files:
+      - src_file_path: files/dctest-names.conf
+        dst_relative_file_path: names/names.conf
+        service_name_to_restart: "{{ _project }}-app"
+
+- name: "Read when each container was started ({{ run.text }})"
+  ansible.builtin.command:
+    cmd: "docker container inspect --format '{% raw %}{{.State.Running}} {{.State.StartedAt}}{% endraw %}' {{ container }}"
+  loop:
+    - "{{ _project }}-app"
+    - "{{ _project }}-app-proxy"
+    - "old-{{ _project }}-app"
+  loop_control:
+    loop_var: container
+  register: _n_inspect
+  changed_when: false
+
+- name: "Keep it ({{ run.text }})"
+  ansible.builtin.set_fact:
+    _n_runs: "{{ _n_runs | default({}) | combine({run.text: _n_inspect.results | map(attribute='stdout') | list}) }}"

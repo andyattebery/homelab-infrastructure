@@ -115,6 +115,11 @@
           ADGUARD_SERVERS: "https://adguardhome.{{ domain_name }},https://adguardhome-02.{{ domain_name }},https://adguardhome-03.{{ domain_name }}"
           ADGUARD_USERNAMES: "{{ network_01_adguardhome_username }},{{ network_02_adguardhome_username }},{{ network_03_adguardhome_username }}"
           ADGUARD_PASSWORDS: "{{ network_01_adguardhome_password }},{{ network_02_adguardhome_password }},{{ network_03_adguardhome_password }}"
+        # Both run as a user of their own (`user:` in the compose file). Docker would make a missing folder as root, and neither
+        # starts on a folder that it can't write.
+        docker_compose_data_dirs:
+          - { dst_relative_dir_path: grafana, owner: "472" }
+          - { dst_relative_dir_path: prometheus/data, mode: "0775" }
         docker_compose_src_config_files:
           - src_file_path: files/prometheus/prometheus.yml
             dst_relative_file_path: prometheus/config/prometheus.yml

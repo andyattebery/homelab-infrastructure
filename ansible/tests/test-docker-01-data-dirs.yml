@@ -1,0 +1,37 @@
+---
+# A docker-01 that is set up from nothing must have a working Grafana and Prometheus: the playbook makes the data folders of every
+# service that runs as a user of its own. Contacts nothing, needs no secret:
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+#     .venv/bin/ansible-playbook -i localhost, tests/test-docker-01-data-dirs.yml
+#
+# The check is tests/check-compose-data-dirs.py; its docstring says what it can't see. It reads files of the repo and writes nothing.
+- name: Services with a user of their own find their data folders
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    # failed_when: false, so that the two tasks below can show what the script printed.
+    - name: Look at docker-01's compose files
+      ansible.builtin.command:
+        cmd: "{{ ansible_playbook_python }} {{ playbook_dir }}/check-compose-data-dirs.py {{ playbook_dir }}/../playbook-docker-01.yaml"
+      register: _check
+      changed_when: false
+      failed_when: false
+
+    # Without a service and a folder to look at, "no problem" would prove nothing.
+    - name: It found compose files, services and folders
+      ansible.builtin.assert:
+        that:
+          - _check.stdout is search('read [1-9][0-9]* compose files. [1-9][0-9]* services with their own user, [1-9][0-9]* data folders')
+        fail_msg: "{{ _check.stdout }} {{ _check.stderr }}"
+        quiet: true
+
+    - name: The playbook makes every one of those folders, with the right owner
+      ansible.builtin.assert:
+        that:
+          - _check.rc == 0
+        fail_msg: "{{ _check.stdout }}"
+        success_msg: "{{ _check.stdout }}"

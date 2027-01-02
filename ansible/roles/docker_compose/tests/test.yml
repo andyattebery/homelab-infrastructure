@@ -1,6 +1,7 @@
 ---
 # Exercises the role's own logic against a throwaway directory, on this machine's Docker daemon: taking a stack off
-# (docker_compose_state: absent), what `up` reports as a change, and config files that belong to the app. Unlike the
+# (docker_compose_state: absent), what `up` reports as a change, config files that belong to the app, values that Compose would
+# change on their way through the .env, and which container a changed config file restarts. Unlike the
 # docker_compose_* fixture tests, which need only the CLI, this one needs a running daemon: which containers go, which stay and
 # what Compose prints are claims about Docker, and only real containers can show them. It pulls busybox:1.37 if missing, starts
 # a few containers in its own Compose project, and removes everything it started.
@@ -74,6 +75,35 @@
         _ps_b_running: >-
           docker ps --quiet --filter label=com.docker.compose.project={{ _project }}
           --filter label=com.docker.compose.service=b --filter status=running
+        # The container of stack v: its id and its environment.
+        _inspect_v: >-
+          docker inspect --format '{% raw %}{"id": {{json .Id}}, "env": {{json .Config.Env}}}{% endraw %}'
+          $(docker ps --quiet --filter label=com.docker.compose.project={{ _project }} --filter label=com.docker.compose.service=v)
+        _old_lines:
+          - "DCTEST_OLD_QUOTED='x y' # a note"
+          - DCTEST_OLD_DOLLAR=a$b
+        # Made up, each for something that Compose does to a value without quotes. The first three go through without them.
+        _values:
+          DCTEST_PLAIN: Abc123
+          DCTEST_SPACES_INSIDE: --one 1 --two
+          DCTEST_HASH_INSIDE: a#b
+          DCTEST_HASH: "a b #c"
+          DCTEST_DOLLAR: a$b
+          DCTEST_DOLLAR_BRACE: a${b}
+          DCTEST_DOLLAR_TWO: a$$b
+          # Without quotes, Compose refuses the whole file for this one and the next two.
+          DCTEST_DOLLAR_OPEN: a${b
+          DCTEST_QUOTE_FIRST: "'a"
+          DCTEST_DOUBLE_QUOTE_FIRST: '"a'
+          DCTEST_IN_QUOTES: '"a b"'
+          DCTEST_BOTH_QUOTES: "a'b\"c $d"
+          DCTEST_SPACE_FIRST: " a"
+          DCTEST_SPACE_LAST: "a "
+          DCTEST_BACKSLASH_DOLLAR: 'a\$b'
+          DCTEST_BACKSLASH_LAST: 'a $b\'
+          DCTEST_BACKSLASH_N: 'a\nb $c'
+          DCTEST_TWO_LINES: "a\nDCTEST_PLAIN=b"
+          DCTEST_JSON: '{"a": "$b", "c": ["d #e"]}'
       block:
         # ---------- 1. deploy a and b into one project ----------
         - name: Deploy stack a
@@ -289,6 +319,127 @@
             that:
               - _seed_replaced.content | b64decode | trim == 'written by ansible'
               - copy_config_files_result is changed
+
+        # ---------- 7. a value reaches the container as it is ----------
+        # Two names that no role sets any more. Their lines are left alone: whoever wrote them chose what Compose makes of them.
+        - name: Leave two lines in the .env, as an older run or a person would
+          ansible.builtin.lineinfile:
+            path: "{{ _env_file }}"
+            line: "{{ item }}"
+          loop: "{{ _old_lines }}"
+
+        - name: Deploy stack v with values that Compose would change
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars: &values
+            dctest_stack: v
+            dctest_values: "{{ _values }}"
+            # The last one has a line break at its end and nothing else, as a pasted key can have. It is dropped.
+            docker_compose_envs: "{{ _values | combine({'DCTEST_LINE_BREAK_LAST': 'Abc123\n'}) }}"
+
+        - name: Read what the container got
+          ansible.builtin.shell:
+            cmd: "{{ _inspect_v }}"
+          register: _v_first
+          changed_when: false
+
+        - name: Read the .env
+          ansible.builtin.slurp:
+            src: "{{ _env_file }}"
+          register: _v_env
+
+        - name: Checksum the .env
+          ansible.builtin.stat:
+            path: "{{ _env_file }}"
+            checksum_algorithm: sha256
+          register: _v_env_first
+
+        - name: Every value arrived as it is
+          vars:
+            _got: "{{ dict((_v_first.stdout | from_json).env | map('split', '=', 1)) }}"
+            _wrong: "{{ _values | dict2items | difference(_got | dict2items) | map(attribute='key') | list }}"
+          ansible.builtin.assert:
+            that:
+              - _values | length == 19
+              - _wrong | length == 0
+            fail_msg: "changed on the way: {{ _wrong }}"
+            success_msg: "{{ _values | length }} values, none changed"
+
+        # Plain values stay without quotes: nothing changes on a host whose values are all plain, and what reads a key from the .env
+        # with sed still gets it.
+        - name: Plain values have no quotes, and the two old lines are as they were
+          vars:
+            _lines: "{{ (_v_env.content | b64decode).splitlines() }}"
+          ansible.builtin.assert:
+            that:
+              - "'TZ=America/Chicago' in _lines"
+              - "'DCTEST_PLAIN=Abc123' in _lines"
+              - "'DCTEST_SPACES_INSIDE=--one 1 --two' in _lines"
+              - "'DCTEST_HASH_INSIDE=a#b' in _lines"
+              - "'DCTEST_LINE_BREAK_LAST=Abc123' in _lines"
+              - _old_lines | difference(_lines) | length == 0
+            fail_msg: "{{ _lines | to_json }}"
+
+        - name: Deploy stack v again
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars: *values
+
+        - name: Deploy stack b, which sets none of these names
+          ansible.builtin.include_role:
+            name: dctest_wrapper
+          vars:
+            dctest_stack: b
+
+        - name: Read what the container has now
+          ansible.builtin.shell:
+            cmd: "{{ _inspect_v }}"
+          register: _v_second
+          changed_when: false
+
+        - name: Checksum the .env again
+          ansible.builtin.stat:
+            path: "{{ _env_file }}"
+            checksum_algorithm: sha256
+          register: _v_env_second
+
+        - name: Neither run touched the file or the container
+          ansible.builtin.assert:
+            that:
+              - _v_env_second.stat.checksum == _v_env_first.stat.checksum
+              - (_v_second.stdout | from_json).id == (_v_first.stdout | from_json).id
+
+        # ---------- 8. a restart is for the container of exactly that name ----------
+        - name: Deploy stack n, then once more with another config file
+          ansible.builtin.include_tasks: deploy-n.yml
+          loop:
+            - {text: one}
+            - {text: two}
+          loop_control:
+            loop_var: run
+
+        - name: Take away <project>-app, whose name is part of the other two
+          ansible.builtin.command:
+            cmd: "docker rm --force {{ _project }}-app"
+          changed_when: true
+
+        # Asking for a restart of a container that isn't there fails the run.
+        - name: Deploy stack n with a third config file
+          ansible.builtin.include_tasks: deploy-n.yml
+          vars:
+            run: {text: three}
+
+        # In each list: <project>-app, <project>-app-proxy, old-<project>-app.
+        - name: Only <project>-app was restarted, and the last run brought it back
+          ansible.builtin.assert:
+            that:
+              - _n_runs.one | select('match', 'true ') | length == 3
+              - _n_runs.two[0] is match('true ')
+              - _n_runs.two[0] != _n_runs.one[0]
+              - _n_runs.three[0] is match('true ')
+              - _n_runs.three[1:] == _n_runs.one[1:]
+            fail_msg: "{{ _n_runs | to_json }}"
+            success_msg: "{{ _n_runs | to_json }}"
 
       always:
         # Project name only, no compose file: down finds the containers and network by label.

@@ -365,7 +365,7 @@
           ansible.builtin.include_tasks:
             file: refused.yml
           loop:
-            - what: a secret that the unquoted .env would cut short
+            - what: a secret with a space and a "#" in it
               refused_by: Check the inputs
               nextauth_secret: "NotARealSecret0123456789NotARealSecret #0123456789"
             - what: no directory

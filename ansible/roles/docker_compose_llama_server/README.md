@@ -36,7 +36,7 @@ CPU").
 | `llama_server_extra_args` | `[]` | A list, one element per argument, appended last. A string fails the first task. |
 | `llama_server_extra_environment` | `{}` | Rendered into the compose file's `environment:`. |
 | `llama_server_port` | `8080` | The host port. A port already in use fails `up`. |
-| `llama_server_api_key` | `""` (no key) | With none, anyone who can reach the port can use the server. When set, it must be 16+ letters and digits, or the first task fails: it is written to the host's shared `.env` unquoted, and reaches the container as `LLAMA_API_KEY` from there (mode 0600), never through the compose file. |
+| `llama_server_api_key` | `""` (no key) | With none, anyone who can reach the port can use the server. When set, it must be 16+ letters and digits, or the first task fails. It reaches the container as `LLAMA_API_KEY` from the host's shared `.env` (mode 0600), never through the compose file. |
 | `llama_server_memory_limit` | `""` (none) | Compose's `mem_limit`. On a Jetson, see "On a Jetson". |
 | `llama_server_cpuset` | `""` (any CPU) | The CPUs the container may run on, as Compose's `cpuset` (`"4-7"`). It is rendered into the compose file, not the `.env`. A wrong set still works, slower; a CPU that doesn't exist fails `up`. It doesn't set the number of threads: see "Embeddings on a CPU". |
 | `llama_server_nvidia` | `true` | `false`, for a CPU, renders no `runtime:` and no device request. |

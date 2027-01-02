@@ -140,15 +140,6 @@ So a flat string loses nothing versus a list: quote any value containing spaces 
 
 There is no shell anywhere in this path, so `$VAR` expansion, globbing and `&&` do not work.
 
-## No ` # ` in `extra_params`
-
-The value is written into the host's shared `.env` **unquoted**, and Docker's env-file parser
-treats a space-preceded `#` as an inline comment and discards the rest of the line.
-`--language en # note` reaches the container as `--language en`, silently.
-
-`tests/test.yml` asserts this, so if Docker ever changes it the test fails and this section comes
-out rather than quietly becoming false.
-
 ## Five host-global env names
 
 `WYOMING_FASTER_WHISPER_IMAGE`, `_IMAGE_TAG`, `_MODEL`, `_EXTRA_PARAMS`, `_PORT`. The cpuset is not one of

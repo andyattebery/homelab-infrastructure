@@ -25,12 +25,11 @@ strata_tune: skip
 
 # STRATA_SET: space-separated KEY=VALUE pairs, each passed as `strata launch --set KEY=VALUE`. A pair is either an engine
 # flag without its leading dashes (`ple-io=direct`) or a STRATA_* variable. An unknown name is a warning, not a refusal.
-# Never put " # " in the value: the shared .env is written unquoted.
 strata_set: ""
 
 # STRATA_POOL_CORES: the logical processors the engine's CPU expert pool runs on, one worker each, in Strata's list syntax
 # (`1-12`, `0,2,4,6`, `2-14:2`). The worker count is the list's length. Empty means the engine's own count and placement.
-# Digits, commas, hyphens and colons only: the shared .env is written unquoted.
+# Digits, commas, hyphens and colons only.
 strata_pool_cores: ""
 
 # Other names every model answers to, written into run-defaults.json. A client that sends one of them keeps working when

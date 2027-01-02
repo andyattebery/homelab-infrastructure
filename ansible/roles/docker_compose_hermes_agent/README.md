@@ -14,7 +14,7 @@ None has a default. The role's first tasks check them all before anything is wri
 | --- | --- | --- |
 | `hermes_agent_model` | A model id or alias the server lists at `GET /v1/models`. An alias outlives a switch to another model. | Every chat fails at the server. |
 | `hermes_agent_model_base_url` | The server's OpenAI base URL, e.g. `http://strata:8080/v1`. | No model. Its host and port also become the proxy's first exception, so this is exactly what Hermes may reach there. |
-| `hermes_agent_model_api_key` | The server's key, 16 or more letters and digits. | The server answers 401. Other characters fail the assert, because the value goes into the shared `.env` unquoted. |
+| `hermes_agent_model_api_key` | The server's key, 16 or more letters and digits. | The server answers 401. Other characters fail the assert, because `templates/hermes-managed.env.j2` writes the value without quotes. |
 | `hermes_agent_searxng_url` | A SearXNG instance with JSON output on. | No web search. Its host and port become the proxy's second exception, which opens everything served behind that host's reverse proxy (see "The fence"). |
 | `hermes_agent_sign_in_username` | Letters and digits. | Fails the assert. |
 | `hermes_agent_sign_in_password` | 20 or more letters and digits. | Fails the assert. |

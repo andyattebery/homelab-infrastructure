@@ -11,11 +11,10 @@
 #
 # What it is actually for: wyoming_faster_whisper_extra_params is a flat string containing
 # spaces, and it reaches the container's argv by way of the host's shared .env -- which
-# docker_compose writes unquoted, slurps back, and re-parses through
+# docker_compose writes, slurps back, and re-parses through
 # community.general.jc('env') on the next run, before Docker's own env-file parser reads it.
-# Five links. Nothing else in this repo pushes a space-containing value down that path
-# (docker_compose_onyx sets OPENSEARCH_JAVA_OPTS with spaces, but its template hardcodes the
-# value and never reads the variable), so the round trip is unproven without this.
+# Five links. docker_compose's own test shows that such a value reaches the container's
+# environment. This one shows that Compose splits it into the right arguments.
 - name: Test docker_compose_wyoming_faster_whisper
   hosts: localhost
   gather_facts: true
@@ -185,8 +184,7 @@
             success_msg: "{{ _cmd }}"
 
         # ---------- 3. a quoted value containing spaces ----------
-        # Goes red if Compose ever splits before interpolating, or if the .env writer starts
-        # quoting values.
+        # Goes red if Compose ever splits before interpolating.
         - name: Deploy case B
           vars:
             docker_compose_dst_directory_path: "{{ _tmp.path }}"
@@ -214,18 +212,15 @@
               - _cmd == ['--model', 'turbo', '--initial-prompt', 'a b c', '--vad-filter']
             success_msg: "{{ _cmd }}"
 
-        # ---------- 4. the # truncation ----------
-        # This is the evidence for the README's no-" # " rule. The .env is written unquoted,
-        # and Docker's env-file parser treats a space-preceded # as an inline comment. If that
-        # ever stops being true, this fails and the README claim comes out rather than
-        # quietly becoming false.
+        # ---------- 4. a # after a space ----------
+        # Docker's env-file parser takes a space-preceded # for a comment, so docker_compose puts
+        # such a value in quotes in the .env. Without them this one would end at the "issue".
         - name: Deploy case C
           vars:
             docker_compose_dst_directory_path: "{{ _tmp.path }}"
             docker_compose_dst_data_directory_path: "{{ _tmp.path }}"
-            # Quoted, or YAML eats the comment itself and the # never reaches the .env --
-            # which would make the assertion below pass for the wrong reason.
-            wyoming_faster_whisper_extra_params: '--language en # note'
+            # Quoted, or YAML eats the comment itself and the # never reaches the .env.
+            wyoming_faster_whisper_extra_params: '--initial-prompt "issue #5" --vad-filter'
           ansible.builtin.import_role:
             name: docker_compose_wyoming_faster_whisper
 
@@ -239,13 +234,13 @@
           register: _render_c
           changed_when: false
 
-        - name: 'A space-preceded # truncates the value'
+        - name: 'A # after a space reaches the container'
           vars:
             _cmd: "{{ (_render_c.stdout | from_json).services['wyoming-faster-whisper'].command }}"
           ansible.builtin.assert:
             that:
-              - _cmd | length == 4
-              - _cmd == ['--model', 'turbo', '--language', 'en']
+              - _cmd | length == 5
+              - "_cmd == ['--model', 'turbo', '--initial-prompt', 'issue #5', '--vad-filter']"
             success_msg: "{{ _cmd }}"
 
         # ---------- 5. no device request (a Jetson) ----------

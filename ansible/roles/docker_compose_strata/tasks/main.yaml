@@ -1,7 +1,7 @@
 ---
 # Checked before anything is written, so a missing or unsafe key never reaches the host. The key must be letters and
-# digits, 16 or more: the value is written unquoted into the host's shared .env (docker_compose's templates/env.j2),
-# where a space-preceded # starts a comment, and Strata warns about keys shorter than 16. If no key were given, Strata
+# digits, 16 or more: such a value stands in the host's shared .env without quotes (docker_compose's templates/env.j2),
+# where the benchmark scripts read it with sed, and Strata warns about keys shorter than 16. If no key were given, Strata
 # would make its own on first start, and the only way to hand it to clients would be to read it back out of the
 # container.
 - name: Assert strata_api_key is set and safe for the shared .env
@@ -12,7 +12,7 @@
     fail_msg: "strata_api_key must be 16 or more letters and digits (its value is not printed)."
     quiet: true
 
-# The list goes into the same unquoted .env. Strata does not stop on a list it cannot read: it logs it and keeps its
+# Strata does not stop on a list it cannot read: it logs it and keeps its
 # default placement, so a typo that got this far would go unnoticed.
 - name: Assert strata_pool_cores is a list of logical processors
   ansible.builtin.assert:

@@ -1,6 +1,5 @@
 ---
-# Checked before anything is written. The messages name the inputs, never their values. The key and the Healthchecks URL go into the
-# host's shared .env unquoted (docker_compose's templates/env.j2), hence the narrow character sets.
+# Checked before anything is written. The messages name the inputs, never their values.
 - name: Check the inputs
   ansible.builtin.assert:
     that:

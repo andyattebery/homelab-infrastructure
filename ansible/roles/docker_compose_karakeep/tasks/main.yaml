@@ -1,7 +1,6 @@
 ---
 # Checked before anything is written, so a missing or unsafe value never reaches the host. The messages name the inputs, never
-# their values. The keys go into the host's shared .env unquoted (docker_compose's templates/env.j2), where a space-preceded #
-# starts a comment, hence the narrow character sets.
+# their values.
 - name: Check the inputs
   ansible.builtin.assert:
     that:

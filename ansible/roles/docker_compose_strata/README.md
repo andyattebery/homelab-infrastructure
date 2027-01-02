@@ -10,8 +10,8 @@ and others) with OpenAI- and Anthropic-compatible APIs. It runs from the publish
 - `strata_api_key`: no default.
   - It must be 16 or more letters and digits. Anything else fails the role's first task before anything is written.
   - Clients send it as `Authorization: Bearer <key>`.
-  - The character set is restricted because the value goes into the host's shared `.env` unquoted, where a
-    space-preceded `#` starts a comment.
+  - The character set is restricted so that the value stands in the host's shared `.env` without quotes: the
+    benchmark scripts (`files/media-01/strata-bench/`) read it there with `sed`.
 
 ## Optional inputs
 
@@ -24,7 +24,7 @@ and others) with OpenAI- and Anthropic-compatible APIs. It runs from the publish
 | `strata_parallel` | empty: fit to the card | More than the card holds shrinks the expert cache. |
 | `strata_vision` | `"off"` | `off` refuses every picture with an error. `cpu` reads them on the processor: ~1 GiB of RAM, a few seconds and up to 300 tokens a picture (Strata 0.2.29 `serve/server.py`, `DEFAULT_MAX_TOKENS`). `gpu`, on one NVIDIA card, starts the reader at the first picture and stops it 2 minutes after the last: the expert cache is built in segments, ~2% slower text even without pictures (upstream, RTX A6000), and gives the reader ~2 GiB while it runs (`apply_vision_defaults`). `on` is `cpu` on a card under 24 GB. A model's first start with pictures on downloads its picture reader, ~0.9 GB. |
 | `strata_tune` | `skip` | `quick` takes up to ~20 minutes, once, on the first start. |
-| `strata_set` | empty | Space-separated `KEY=VALUE` pairs, each passed to `strata launch --set`. An unknown name is a warning, not a refusal, so a typo silently does nothing. No ` # ` in the value. |
+| `strata_set` | empty | Space-separated `KEY=VALUE` pairs, each passed to `strata launch --set`. An unknown name is a warning, not a refusal, so a typo silently does nothing. |
 | `strata_model_script_path` | `/usr/local/bin/strata-model` | Where `strata-model` is installed. Off the users' `PATH`, it has to be run by its full path. |
 | `strata_pool_cores` | empty: the engine's own count and placement | `STRATA_POOL_CORES`, in Strata's list syntax (`1-12`, `0,2,4,6`, `2-14:2`): one CPU expert-pool worker per listed logical processor. Anything but digits, commas, hyphens and colons fails the role's second task. A list the engine cannot read is logged (`--pool-cores: …; the pool uses its default placement`) and ignored, so check the start-up line `N pool workers on logical processors …`. Upstream calls the setting experimental. See "The CPU pool and the PCIe share". |
 
