@@ -1,0 +1,52 @@
+---
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - audiobookshelf_directory is match('^/.')
+      - audiobookshelf_volumes | default([]) | length > 0
+      - audiobookshelf_volumes | default([]) | rejectattr('source', 'match', '^/.') | list | length == 0
+      - audiobookshelf_volumes | default([]) | rejectattr('target', 'match', '^/.') | list | length == 0
+    fail_msg: >-
+      docker_compose_audiobookshelf needs audiobookshelf_volumes, a list of {source, target} with at least one entry. Both, and
+      audiobookshelf_directory, are absolute paths.
+    quiet: true
+
+# Docker would make a missing one itself, empty and owned by root. Audiobookshelf would then list every book in it as missing.
+- name: Look for the folders with the books
+  ansible.builtin.stat:
+    path: "{{ item.source }}"
+  loop: "{{ audiobookshelf_volumes }}"
+  loop_control:
+    label: "{{ item.source }}"
+  register: _audiobookshelf_sources
+
+- name: Check that they exist
+  ansible.builtin.assert:
+    that: item.stat.isdir | default(false)
+    fail_msg: "{{ item.item.source }} isn't a folder on this host. Is its disk mounted?"
+    quiet: true
+  loop: "{{ _audiobookshelf_sources.results }}"
+  loop_control:
+    label: "{{ item.item.source }}"
+
+- name: Deploy Audiobookshelf with docker_compose
+  vars:
+    docker_compose_src_file_path: templates/docker-compose-audiobookshelf.yaml.j2
+    # docker_compose doesn't strip .j2, and dc and dcup only see docker-compose*.y*ml.
+    docker_compose_dst_file_name: docker-compose-audiobookshelf.yaml
+    docker_compose_copy_scripts: false
+    # Made before `up`, so Docker doesn't make them as root: Audiobookshelf runs as the deploy user. 0700, because the database holds
+    # the accounts. Absolute paths on purpose: path_join drops docker_compose's own data directory in front of one.
+    docker_compose_data_dirs:
+      - dst_relative_dir_path: "{{ audiobookshelf_directory }}"
+        mode: "0700"
+      - dst_relative_dir_path: "{{ audiobookshelf_directory }}/config"
+        mode: "0700"
+      - dst_relative_dir_path: "{{ audiobookshelf_directory }}/metadata"
+        mode: "0700"
+  ansible.builtin.include_role:
+    name: docker_compose
+
+- name: Set up the account, the settings and the libraries
+  when: audiobookshelf_admin_username | length > 0 and audiobookshelf_admin_password | length > 0
+  ansible.builtin.include_tasks: configure.yaml

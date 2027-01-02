@@ -1,0 +1,8 @@
+---
+# Stands in for the real role, which downloads. Keeps what it was called with.
+- name: Note the call
+  ansible.builtin.set_fact:
+    _install_call:
+      repo: "{{ github_release_install_repo }}"
+      x86_64: "{{ github_release_install_asset_patterns.x86_64 }}"
+      path: "{{ github_release_install_binary_path }}"

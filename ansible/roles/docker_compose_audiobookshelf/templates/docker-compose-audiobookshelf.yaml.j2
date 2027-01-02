@@ -1,0 +1,30 @@
+---
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:{{ audiobookshelf_image_tag }}
+    container_name: audiobookshelf
+    restart: unless-stopped
+    # The deploy user, where upstream runs as root. So the metadata.json it writes beside a book belongs to the user who files the books.
+    user: "${PUID}:${PGID}"
+    environment:
+      - TZ=${TZ}
+    volumes:
+      - {{ audiobookshelf_directory }}/config:/config
+      - {{ audiobookshelf_directory }}/metadata:/metadata
+{% for volume in audiobookshelf_volumes %}
+      # rslave: the source can be a mount of its own, such as a mergerfs pool, and a plain bind goes stale when the host mounts it again.
+      - type: bind
+        source: {{ volume.source }}
+        target: {{ volume.target }}
+        bind:
+          propagation: rslave
+{% endfor %}
+    networks:
+      - traefik
+    labels:
+      - traefik.enable=true
+
+networks:
+  traefik:
+    name: traefik
+    external: true

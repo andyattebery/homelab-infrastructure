@@ -1,0 +1,66 @@
+---
+# Included by test.yml once per list of folders.
+- name: Deploy
+  ansible.builtin.include_role:
+    name: docker_compose_audiobookshelf
+  vars:
+    docker_compose_dst_directory_path: "{{ _tmp.path }}/compose"
+    docker_compose_dst_data_directory_path: "{{ _tmp.path }}/data"
+    audiobookshelf_volumes: "{{ _volumes }}"
+
+- name: Note the two files
+  ansible.builtin.stat:
+    path: "{{ _tmp.path }}/compose/{{ item }}"
+  loop: [docker-compose-audiobookshelf.yaml, .env]
+  register: _first
+
+- name: Deploy again
+  ansible.builtin.include_role:
+    name: docker_compose_audiobookshelf
+  vars:
+    docker_compose_dst_directory_path: "{{ _tmp.path }}/compose"
+    docker_compose_dst_data_directory_path: "{{ _tmp.path }}/data"
+    audiobookshelf_volumes: "{{ _volumes }}"
+
+- name: Look at them again
+  ansible.builtin.stat:
+    path: "{{ _tmp.path }}/compose/{{ item }}"
+  loop: [docker-compose-audiobookshelf.yaml, .env]
+  register: _second
+
+- name: The second run changed nothing
+  ansible.builtin.assert:
+    that: _first.results | map(attribute='stat.checksum') | list == _second.results | map(attribute='stat.checksum') | list
+
+- name: Have Compose read it
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --env-file {{ _tmp.path }}/compose/.env
+      --file {{ _tmp.path }}/compose/docker-compose-audiobookshelf.yaml config --format json
+  register: _render
+  changed_when: false
+
+- name: "The container has its own two mounts and {{ _volumes | length }} with books"
+  vars:
+    _service: "{{ (_render.stdout | from_json).services.audiobookshelf }}"
+    _books: "{{ _service.volumes | rejectattr('target', 'in', ['/config', '/metadata']) | list }}"
+  ansible.builtin.assert:
+    that:
+      - _service.image == 'ghcr.io/advplyr/audiobookshelf:latest'
+      - _service.user == (docker_compose_uid ~ ':' ~ docker_compose_gid)
+      - _service.labels['traefik.enable'] == 'true'
+      - _service.volumes | length == _volumes | length + 2
+      - _service.volumes | selectattr('target', 'eq', '/config') | map(attribute='source') | first == _tmp.path ~ '/data/audiobookshelf/config'
+      - _books | map(attribute='source') | list == _volumes | map(attribute='source') | list
+      - _books | map(attribute='target') | list == _volumes | map(attribute='target') | list
+      - _books | map(attribute='bind') | map(attribute='propagation') | unique | list == ['rslave']
+    success_msg: "{{ _books | map(attribute='target') | list }}"
+
+- name: Look at the folder of its database
+  ansible.builtin.stat:
+    path: "{{ _tmp.path }}/data/audiobookshelf/config"
+  register: _config
+
+- name: Only the deploy user can read it
+  ansible.builtin.assert:
+    that: _config.stat.mode == '0700'

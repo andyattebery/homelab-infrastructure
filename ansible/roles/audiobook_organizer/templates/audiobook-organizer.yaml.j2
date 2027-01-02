@@ -1,0 +1,6 @@
+# Managed by the audiobook_organizer Ansible role.
+dir: {{ audiobook_organizer_inbox_directory | to_json }}
+out: {{ audiobook_organizer_library_directory | to_json }}
+layout-template: {{ audiobook_organizer_layout_template | to_json }}
+# The folders a book leaves empty in the inbox. Never the inbox itself.
+remove-empty: true

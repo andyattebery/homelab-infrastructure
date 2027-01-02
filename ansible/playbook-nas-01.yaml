@@ -234,6 +234,27 @@
         calibre_extra_mount_paths:
           - /mnt/storage
       tags: calibre
+    # Audiobooks. New ones go into the inbox on the NVMe disk. Once they are matched in Audiobookshelf, `audiobook-organizer` moves them
+    # into the library on the pool. It makes the inbox, so it comes first.
+    - role: audiobook_organizer
+      vars:
+        audiobook_organizer_inbox_directory: /mnt/depot/audiobooks-inbox
+        audiobook_organizer_library_directory: /mnt/storage/Audiobooks
+      tags: audiobookshelf
+    # Here and not on media-01: over SMB it doesn't notice new books (role README, "It runs where the books are").
+    - role: docker_compose_audiobookshelf
+      vars:
+        audiobookshelf_volumes:
+          - {source: /mnt/depot/audiobooks-inbox, target: /inbox}
+          - {source: /mnt/storage/Audiobooks, target: /audiobooks}
+        # audiobook_organizer files a book by the metadata.json that this has Audiobookshelf write beside it.
+        audiobookshelf_settings:
+          storeMetadataWithItem: true
+          # Match replaces what the files' tags said, such as the narrator as the author. Without it, Match only fills in what is empty.
+          scannerPreferMatchedMetadata: true
+        audiobookshelf_libraries:
+          - {name: Audiobooks, folders: [/inbox, /audiobooks], provider: audible}
+      tags: audiobookshelf
     # - role: docker_compose_diun
     # - role: docker_compose_frigate
     #   vars:

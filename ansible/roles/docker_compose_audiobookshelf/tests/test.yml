@@ -1,0 +1,66 @@
+---
+# Runs docker_compose_audiobookshelf against a throwaway directory, on localhost. It starts no container and contacts no host. It needs
+# the docker CLI, because `docker compose config` is what reads the result, and no daemon.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh .venv/bin/ansible-playbook \
+#     -i roles/docker_compose_audiobookshelf/tests/inventory roles/docker_compose_audiobookshelf/tests/test.yml
+#
+# Two things can go wrong without an error: the loop that writes the mounts into a YAML list, and a missing folder, which Docker would
+# make itself.
+- name: Test docker_compose_audiobookshelf
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+    # Each skips a docker_compose step that needs root, a docker group or a daemon.
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_should_pull: false
+    docker_compose_should_run_up: false
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: audiobookshelf-tests
+      register: _tmp
+
+    - name: Run the cases
+      block:
+        - name: Create two folders with books
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}/{{ item }}"
+            state: directory
+            mode: "0755"
+          loop: [inbox, books]
+
+        - name: Deploy with one and with two folders
+          ansible.builtin.include_tasks: deployed.yml
+          loop:
+            - [{source: "{{ _tmp.path }}/books", target: /audiobooks}]
+            - [{source: "{{ _tmp.path }}/inbox", target: /inbox}, {source: "{{ _tmp.path }}/books", target: /audiobooks}]
+          loop_control:
+            loop_var: _volumes
+            label: "{{ _volumes | length }}"
+
+        - name: Refuse what the role must refuse
+          ansible.builtin.include_tasks: refused.yml
+          loop:
+            - {what: no folders, volumes: [], by: Check the inputs}
+            - {what: a relative source, volumes: [{source: books, target: /audiobooks}], by: Check the inputs}
+            - {what: a folder that isn't there, volumes: [{source: "{{ _tmp.path }}/gone", target: /audiobooks}], by: Check that they exist}
+          loop_control:
+            loop_var: _case
+            label: "{{ _case.what }}"
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

@@ -1,0 +1,58 @@
+---
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - audiobook_organizer_inbox_directory | default('') is match('^/.')
+      - audiobook_organizer_library_directory | default('') is match('^/.')
+      - audiobook_organizer_inbox_directory | default('') != audiobook_organizer_library_directory | default('')
+      - audiobook_organizer_layout_template | length > 0
+    fail_msg: >-
+      audiobook_organizer needs audiobook_organizer_inbox_directory and audiobook_organizer_library_directory: two different folders, as
+      absolute paths.
+    quiet: true
+
+- name: Get the login user's id and home
+  when: ansible_non_become_user_home_dir is not defined
+  ansible.builtin.include_role:
+    name: ansible_non_become_user_facts
+
+# Not made here: on a host whose pool isn't mounted, that would be a folder on the system disk, and the books would be filed there.
+- name: Look for the library
+  ansible.builtin.stat:
+    path: "{{ audiobook_organizer_library_directory }}"
+  register: _audiobook_organizer_library
+
+- name: Check that it exists
+  ansible.builtin.assert:
+    that: _audiobook_organizer_library.stat.isdir | default(false)
+    fail_msg: "{{ audiobook_organizer_library_directory }} isn't a folder on this host. Is its disk mounted? For a new library, make it first."
+    quiet: true
+
+- name: Create the inbox
+  ansible.builtin.file:
+    path: "{{ audiobook_organizer_inbox_directory }}"
+    state: directory
+    owner: "{{ ansible_non_become_user_id }}"
+    group: "{{ ansible_non_become_user_gid }}"
+    mode: "0775"
+
+- name: Install the program
+  ansible.builtin.include_role:
+    name: github_release_install
+  vars:
+    github_release_install_repo: jeeftor/audiobook-organizer
+    github_release_install_asset_patterns:
+      x86_64: 'Linux_x86_64\.tar\.gz$'
+      aarch64: 'Linux_arm64\.tar\.gz$'
+    github_release_install_archive_type: tarball
+    github_release_install_binary_in_archive: audiobook-organizer
+    github_release_install_binary_path: "{{ audiobook_organizer_binary_path }}"
+    github_release_install_use_tag_stamp: true
+
+- name: Write its config
+  ansible.builtin.template:
+    src: audiobook-organizer.yaml.j2
+    dest: "{{ audiobook_organizer_config_file_path }}"
+    owner: "{{ ansible_non_become_user_id }}"
+    group: "{{ ansible_non_become_user_gid }}"
+    mode: "0644"

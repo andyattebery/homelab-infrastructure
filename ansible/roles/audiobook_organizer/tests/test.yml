@@ -1,0 +1,79 @@
+---
+# Runs audiobook_organizer against a throwaway directory, on localhost. github_release_install is a stand-in (tests/roles), so nothing is
+# downloaded and no host is contacted.
+#
+#   cd ansible
+#   ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh .venv/bin/ansible-playbook \
+#     -i roles/audiobook_organizer/tests/inventory roles/audiobook_organizer/tests/test.yml
+- name: Test audiobook_organizer
+  hosts: localhost
+  gather_facts: true
+
+  vars:
+    ansible_non_become_user_id: "{{ ansible_facts['user_uid'] }}"
+    ansible_non_become_user_gid: "{{ ansible_facts['user_gid'] }}"
+    ansible_non_become_user_home_dir: "{{ _tmp.path }}"
+
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: audiobook-organizer-tests
+      register: _tmp
+
+    - name: Run the cases
+      block:
+        - name: Refuse what the role must refuse
+          ansible.builtin.include_tasks: refused.yml
+          loop:
+            - {what: no library, inbox: "{{ _tmp.path }}/inbox", library: "", by: Check the inputs}
+            - {what: one folder for both, inbox: "{{ _tmp.path }}/inbox", library: "{{ _tmp.path }}/inbox", by: Check the inputs}
+            - {what: a library that isn't there, inbox: "{{ _tmp.path }}/inbox", library: "{{ _tmp.path }}/books", by: Check that it exists}
+          loop_control:
+            loop_var: _case
+            label: "{{ _case.what }}"
+
+        - name: Create the library
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}/books"
+            state: directory
+            mode: "0775"
+
+        - name: Run the role
+          ansible.builtin.include_role:
+            name: audiobook_organizer
+          vars:
+            audiobook_organizer_inbox_directory: "{{ _tmp.path }}/inbox"
+            audiobook_organizer_library_directory: "{{ _tmp.path }}/books"
+
+        - name: Read its config
+          ansible.builtin.slurp:
+            src: "{{ _tmp.path }}/.audiobook-organizer.yaml"
+          register: _config
+
+        - name: Look at the inbox
+          ansible.builtin.stat:
+            path: "{{ _tmp.path }}/inbox"
+          register: _inbox
+
+        - name: The inbox is there, and the config says what it should
+          vars:
+            _read: "{{ _config.content | b64decode | from_yaml }}"
+            _asset: audiobook-organizer_Linux_x86_64.tar.gz
+          ansible.builtin.assert:
+            that:
+              - _inbox.stat.isdir
+              - _inbox.stat.mode == '0775'
+              - _read.dir == _tmp.path ~ '/inbox'
+              - _read.out == _tmp.path ~ '/books'
+              - _read['layout-template'] == '{author}/{series}/{Vol series_number - }{publishedYear} - {title}'
+              - _read['remove-empty'] is true
+              - _install_call.repo == 'jeeftor/audiobook-organizer'
+              - _asset is search(_install_call.x86_64)
+              - _install_call.path == '/usr/local/bin/audiobook-organizer'
+            success_msg: "{{ _read['layout-template'] }}"
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ _tmp.path }}"
+            state: absent

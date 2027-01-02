@@ -1,0 +1,17 @@
+---
+# Required, not defaulted: audiobookshelf_volumes (README, "Required input").
+
+# Its database and settings (config/) and its covers and logs (metadata/).
+audiobookshelf_directory: "{{ docker_compose_dst_data_directory_path }}/audiobookshelf"
+
+audiobookshelf_image_tag: latest
+
+# The admin account. With both set, the role makes it on a new server, signs in and sets up what follows. Empty: all of it by hand.
+audiobookshelf_admin_username: ""
+audiobookshelf_admin_password: ""
+
+# Server settings, by Audiobookshelf's own names. Only these are compared and changed.
+audiobookshelf_settings: {}
+
+# Libraries to make if none has the name: {name, folders, provider}. `folders` are paths in the container, the targets of audiobookshelf_volumes.
+audiobookshelf_libraries: []

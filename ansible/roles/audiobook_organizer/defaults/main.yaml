@@ -1,0 +1,11 @@
+---
+# Required, not defaulted: audiobook_organizer_inbox_directory and audiobook_organizer_library_directory (README, "Required inputs").
+
+# Author / series / "Vol 1 - 1994 - Title". Without a series, its folder and the "Vol" part are left out. publishedYear is Audiobookshelf's
+# own name for the year: the program's {year} stays empty with its files (README, "The layout").
+audiobook_organizer_layout_template: "{author}/{series}/{Vol series_number - }{publishedYear} - {title}"
+
+audiobook_organizer_binary_path: /usr/local/bin/audiobook-organizer
+
+# Where the program looks by itself, for the login user.
+audiobook_organizer_config_file_path: "{{ ansible_non_become_user_home_dir }}/.audiobook-organizer.yaml"

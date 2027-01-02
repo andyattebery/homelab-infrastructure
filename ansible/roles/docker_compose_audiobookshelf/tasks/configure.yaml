@@ -1,0 +1,122 @@
+---
+# Through Audiobookshelf's own API. By the container's address, because it publishes no port, and its name may not be in DNS yet on a
+# first run.
+- name: Get the container's address
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - '{% raw %}{{ (index .NetworkSettings.Networks "traefik").IPAddress }}{% endraw %}'
+      - audiobookshelf
+  register: _audiobookshelf_address
+  changed_when: false
+
+- name: Wait until it answers
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/status"
+  register: _audiobookshelf_status
+  until: _audiobookshelf_status.status == 200
+  retries: 30
+  delay: 2
+
+- name: Create the admin account on a new server
+  when: not _audiobookshelf_status.json.isInit
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/init"
+    method: POST
+    body_format: json
+    body:
+      newRoot:
+        username: "{{ audiobookshelf_admin_username }}"
+        password: "{{ audiobookshelf_admin_password }}"
+  changed_when: true
+  no_log: true
+
+- name: Sign in
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/login"
+    method: POST
+    headers:
+      x-return-tokens: "true"
+    body_format: json
+    body:
+      username: "{{ audiobookshelf_admin_username }}"
+      password: "{{ audiobookshelf_admin_password }}"
+    status_code: [200, 401]
+  register: _audiobookshelf_login
+  no_log: true
+
+# A task of its own, because the one above can't show why it failed.
+- name: Check that it let us in
+  ansible.builtin.assert:
+    that: _audiobookshelf_login.status == 200
+    fail_msg: >-
+      Audiobookshelf refused audiobookshelf_admin_username and audiobookshelf_admin_password. The server had an account already, and the role
+      never changes its password.
+    quiet: true
+
+- name: Change the settings that differ
+  vars:
+    current: "{{ _audiobookshelf_login.json.serverSettings }}"
+  when: current | combine(audiobookshelf_settings) != current
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/api/settings"
+    method: PATCH
+    headers:
+      Authorization: "Bearer {{ _audiobookshelf_login.json.user.accessToken }}"
+    body_format: json
+    body: "{{ audiobookshelf_settings }}"
+  changed_when: true
+  no_log: true
+
+- name: Get the libraries
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/api/libraries"
+    headers:
+      Authorization: "Bearer {{ _audiobookshelf_login.json.user.accessToken }}"
+  register: _audiobookshelf_libraries
+  no_log: true
+
+# Never changed afterwards: taking a folder off a library takes its books and everyone's place in them along.
+- name: Create the libraries that are missing
+  when: item.name not in _audiobookshelf_libraries.json.libraries | map(attribute='name')
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/api/libraries"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _audiobookshelf_login.json.user.accessToken }}"
+    body_format: json
+    body:
+      name: "{{ item.name }}"
+      mediaType: book
+      provider: "{{ item.provider }}"
+      folders: "{{ item.folders | map('community.general.dict_kv', 'fullPath') | list }}"
+  loop: "{{ audiobookshelf_libraries }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: true
+
+- name: Get them again, with the new ones
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/api/libraries"
+    headers:
+      Authorization: "Bearer {{ _audiobookshelf_login.json.user.accessToken }}"
+  register: _audiobookshelf_libraries
+  no_log: true
+
+# Once per library. Audiobookshelf notices new files by itself, but not those that were there before the library.
+- name: Scan the libraries that were never scanned
+  vars:
+    ours: "{{ audiobookshelf_libraries | map(attribute='name') | list }}"
+  ansible.builtin.uri:
+    url: "http://{{ _audiobookshelf_address.stdout }}/api/libraries/{{ item.id }}/scan"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _audiobookshelf_login.json.user.accessToken }}"
+  loop: "{{ _audiobookshelf_libraries.json.libraries | selectattr('name', 'in', ours) | rejectattr('lastScan') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: true

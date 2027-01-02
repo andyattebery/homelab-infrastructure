@@ -1,0 +1,30 @@
+---
+# Included by test.yml once per input that the role must refuse: at its own check, and before it has made the inbox.
+- name: "Run the role with {{ _case.what }}"
+  block:
+    - name: Run audiobook_organizer
+      ansible.builtin.include_role:
+        name: audiobook_organizer
+      vars:
+        audiobook_organizer_inbox_directory: "{{ _case.inbox }}"
+        audiobook_organizer_library_directory: "{{ _case.library }}"
+    - name: Note that nothing refused it
+      ansible.builtin.set_fact:
+        _refused_by: nothing
+  rescue:
+    - name: Note the task that refused it
+      ansible.builtin.set_fact:
+        _refused_by: "{{ ansible_failed_task.name }}"
+
+- name: Look for the inbox
+  ansible.builtin.stat:
+    path: "{{ _tmp.path }}/inbox"
+  register: _made
+
+- name: "Refused, with nothing made: {{ _case.what }}"
+  ansible.builtin.assert:
+    that:
+      - _refused_by == _case.by
+      - not _made.stat.exists
+    fail_msg: "refused by: {{ _refused_by }}; made the inbox: {{ _made.stat.exists }}"
+    success_msg: "refused by: {{ _refused_by }}"

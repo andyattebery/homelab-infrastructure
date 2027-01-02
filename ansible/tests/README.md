@@ -178,6 +178,14 @@ ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
     roles/docker_compose_karakeep/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
   .venv/bin/ansible-playbook \
+    -i roles/docker_compose_audiobookshelf/tests/inventory \
+    roles/docker_compose_audiobookshelf/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
+    -i roles/audiobook_organizer/tests/inventory \
+    roles/audiobook_organizer/tests/test.yml
+ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \
+  .venv/bin/ansible-playbook \
     -i roles/docker_compose_gpu_encoder_sweep_hub/tests/inventory \
     roles/docker_compose_gpu_encoder_sweep_hub/tests/test.yml
 ANSIBLE_VAULT_PASSWORD_FILE=tests/apt-sources/no-vault.sh \

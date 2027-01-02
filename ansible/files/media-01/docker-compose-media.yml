@@ -1,19 +1,5 @@
 ---
 services:
-  audiobookshelf:
-    image: ghcr.io/advplyr/audiobookshelf:latest
-    container_name: audiobookshelf
-    volumes:
-      - nas-01_audiobooks:/audiobooks
-      - ${DOCKER_DATA_DIRECTORY}/audiobookshelf/config:/config
-      - ${DOCKER_DATA_DIRECTORY}/audiobookshelf/metadata:/metadata
-    environment:
-      - TZ=${TZ}
-    restart: unless-stopped
-    networks:
-      - traefik
-    labels:
-      - traefik.enable=true
   jellyfin:
     image: jellyfin/jellyfin:latest
     container_name: jellyfin
@@ -140,11 +126,4 @@ volumes:
     driver_opts:
       type: cifs
       device: "//nas-01.${DOMAIN_NAME}/storage"
-      o: noserverino,username=${SMB_STORAGE_USERNAME},password=${SMB_STORAGE_PASSWORD},uid=${SMB_STORAGE_UID},gid=${SMB_STORAGE_GID}
-  nas-01_audiobooks:
-    name: nas-01_audiobooks
-    driver: local
-    driver_opts:
-      type: cifs
-      device: "//nas-01.${DOMAIN_NAME}/storage/Audiobooks"
       o: noserverino,username=${SMB_STORAGE_USERNAME},password=${SMB_STORAGE_PASSWORD},uid=${SMB_STORAGE_UID},gid=${SMB_STORAGE_GID}

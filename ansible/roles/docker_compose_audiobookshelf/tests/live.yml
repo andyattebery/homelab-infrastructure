@@ -1,0 +1,28 @@
+---
+# One run of the whole role, container included. live.sh runs it more than once.
+- name: Run docker_compose_audiobookshelf for real
+  hosts: localhost
+  gather_facts: true
+  vars:
+    timezone: America/Chicago
+    domain_name: example.test
+    lang_two_letter: en
+    language_region_with_underscore: en_US
+    docker_compose_uid: "{{ ansible_facts['user_uid'] }}"
+    docker_compose_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_docker_gid: "{{ ansible_facts['user_gid'] }}"
+    docker_compose_render_gid: ""
+    docker_compose_dst_directory_path: "{{ work }}/compose"
+    docker_compose_dst_data_directory_path: "{{ work }}/data"
+  roles:
+    - role: docker_compose_audiobookshelf
+      vars:
+        audiobookshelf_volumes:
+          - {source: "{{ work }}/inbox", target: /inbox}
+          - {source: "{{ work }}/books", target: /audiobooks}
+        audiobookshelf_admin_username: root
+        audiobookshelf_admin_password: "{{ lookup('ansible.builtin.env', 'ABS_TEST_PASSWORD') }}"
+        audiobookshelf_settings:
+          storeMetadataWithItem: true
+        audiobookshelf_libraries:
+          - {name: Audiobooks, folders: [/inbox, /audiobooks], provider: audible}
