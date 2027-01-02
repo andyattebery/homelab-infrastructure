@@ -16,20 +16,20 @@ restic_excluded_folder: "{{ vault_restic_excluded_folder }}"
 mac_backup_scheduler: resticbar
 
 # This machine's checks in Healthchecks (roles/healthchecks_checks). The job that pings one looks its UUID up by this name.
-# resticprofile pings both. While ResticBar has the schedule nothing does, so they are paused. A ping starts one again.
+# Whichever program makes the backups pings both, one for each backup. A pause of ResticBar's pauses both
+# (files/macbook-pro-01/backup-pause.sh.j2), and each one's next ping starts it again.
 healthchecks_checks:
   - name: "macbook-pro-01-backup"
     schedule: "0 * * * *"
     grace_hours: 48
-    paused: "{{ mac_backup_scheduler == 'resticbar' }}"
   - name: "macbook-pro-01-containers"
     schedule: "30 12 * * *"
     grace_hours: 48
-    paused: "{{ mac_backup_scheduler == 'resticbar' }}"
 
-# The keys of ResticBar, the Mac's backup app (github.com/andyattebery/resticbar), which roles/resticbar hands it for the keychain.
-# roles/grafana_service_account makes Grafana's token, from the playbook of the machine that runs Grafana: it is for silencing
-# the Mac backup's alert rule, and its rights end at that rule's folder. The app also uses healthchecks_readonly_api_key and
-# pushover_user_key, from group_vars/all.
-resticbar_grafana_token: "{{ vault_resticbar_grafana_token }}"
+# ResticBar's own Pushover application: the Mac's backup app (github.com/andyattebery/resticbar) tells the phone of a failed backup.
+# roles/resticbar hands it over for the keychain, with pushover_user_key from group_vars/all.
 resticbar_pushover_token: "{{ vault_resticbar_pushover_token }}"
+
+# For silencing Grafana's alert on the Mac's backups while they are paused. roles/grafana_service_account makes it, from the playbook of
+# the machine that runs Grafana, and its rights end at that rule's folder.
+backup_pause_grafana_token: "{{ vault_resticbar_grafana_token }}"

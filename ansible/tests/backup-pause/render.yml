@@ -1,0 +1,14 @@
+---
+# The real script and its keys, rendered with made-up values into the folder `to`. Started by run.sh.
+- name: Render the pause script
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - name: Write the script
+      ansible.builtin.template:
+        src: ../../files/macbook-pro-01/backup-pause.sh.j2
+        dest: "{{ backup_pause_keys_dir }}/backup-pause"
+        mode: "0700"

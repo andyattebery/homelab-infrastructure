@@ -297,6 +297,9 @@ tests/pbs-tailscale-certificate/run.sh
 # the real role grafana_service_account against a throwaway Grafana 13.4.1 (the first run downloads its image), and
 # scripts/op-store-field.sh against a stand-in for 1Password's CLI
 tests/grafana-service-account/run.sh
+# the Mac's pause script (files/macbook-pro-01/backup-pause.sh.j2) against a throwaway Grafana 13.4.1 and a stand-in for Healthchecks.
+# On a Mac only: it uses macOS's date
+tests/backup-pause/run.sh
 # the real roles that keep the Claude desktop app running where nobody sits, on an Ubuntu 26.04 stand-in. The first run downloads the app
 # three times (190 MB each). It leaves a picture of the screen to look at
 tests/claude-desktop/run.sh

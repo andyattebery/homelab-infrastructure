@@ -10,7 +10,9 @@ looked at one by one, and so is each entry of a list.
 What it can't carry over it names and leaves alone, and then it exits with 1:
   - a value that differs in all three: in the app, in the repo, and in what the last run handed over;
   - a value the role has no way to say;
-  - a password or a key. Those come from 1Password, and it names the item. That alone is no reason for a 1.
+  - a password or a key. Those come from 1Password, and it names the item. That alone is no reason for a 1;
+  - a backup's ping URL. The playbook has those (resticbar_ping_urls), since whoever knows one can report to its check, and this repo is
+    public. It says whose was changed and never shows one. That alone is no reason for a 1 either.
 
 It runs no playbook and commits nothing. It prints no secret: a value from the vault, such as the tailnet's name, is written and shown as
 the variable that holds it.
@@ -44,9 +46,10 @@ ADDED = "# Added in ResticBar's settings window."
 # Written as the variable wherever their value stands in one of the app's. The first two and the last are secret, and this repo is public.
 VARIABLES = ["restic_excluded_folder", "tailscale_tailnet", "domain_name", "inventory_hostname"]
 # The variable that holds what the app has in its keychain, and what else in this repo knows a backup by its folder or its host.
-SECRETS = {"repository": "resticbar_repository", "password": "resticbar_password", "healthchecks-key": "resticbar_healthchecks_api_key",
-           "grafana-token": "resticbar_grafana_token", "pushover-token": "resticbar_pushover_token", "pushover-user": "resticbar_pushover_user_key"}
-OTHERS = {"playbook-backup-01.yaml": r"^\s+- path: ", "files/docker-01/grafana/provisioning/alerting/rules-backup.yaml": r'paths="'}
+SECRETS = {"repository": "resticbar_repository", "password": "resticbar_password", "pushover-token": "resticbar_pushover_token",
+           "pushover-user": "resticbar_pushover_user_key"}
+OTHERS = {"playbook-backup-01.yaml": r"^\s+- path: ", PLAYBOOK.name: r"^\s+resticbar_ping_urls:",
+          "files/docker-01/grafana/provisioning/alerting/rules-backup.yaml": r'paths="'}
 
 
 class CannotSay(Exception):
@@ -110,6 +113,19 @@ def plain(value):
 
 def entries(text):
     return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+
+
+# ---------- what the app says ----------
+
+def without_ping_urls(changes):
+    """Takes the ping URLs out of everything the app said, and returns the backups whose URL was changed in the window, by name. The repo's
+    side has none: a run looks their checks up in Healthchecks, nobody does here, and the role's template leaves out what isn't known."""
+    def take(sets):
+        return {one["name"]: one.pop("pingURL", None) for one in sets or []}
+    take(changes["saved"]["sets"])
+    sets = changes["settings"].get("sets", {})
+    was, now = take(sets.get("installer")), take(sets.get("now"))
+    return [name for name, url in now.items() if url != was.get(name)]
 
 
 # ---------- from the app's words to the repo's ----------
@@ -318,14 +334,9 @@ def apply(changes, repo, words, text, left):
         if text.span(key) or value != repo.value("{{ %s | default('') }}" % key):
             text.put(key, value)
 
-    def service(name, now, values):
+    def service(name, isOn):
         current = yaml.safe_load(str(text)).get("resticbar_services_off", [])
-        if now:
-            for key, value in values(now).items():
-                put(key, value)
-            wanted = [s for s in current if s != name]
-        else:
-            wanted = sorted({*current, name})
+        wanted = [s for s in current if s != name] if isOn else sorted({*current, name})
         if wanted != current:
             text.put("resticbar_services_off", wanted) if wanted else text.drop("resticbar_services_off")
 
@@ -355,12 +366,10 @@ def apply(changes, repo, words, text, left):
                 put("resticbar_pause_choices_days", result)
             elif key == "openAtLogin":
                 put("resticbar_open_at_login", result)
-            elif key == "healthchecks":
-                service(key, result, lambda v: {"resticbar_healthchecks_url": words.say(v["url"]), "resticbar_healthchecks_checks": [words.say(c) for c in v["checks"]]})
-            elif key == "grafana":
-                service(key, result, lambda v: {"resticbar_grafana_url": words.say(v["url"]), "resticbar_grafana_silence_margin_minutes": v["silenceMarginMinutes"]})
             elif key == "pushover":
-                service(key, result, lambda v: {})
+                service(key, result)
+            elif key == "pauseScript":
+                put("resticbar_pause_script", words.say(result)) if result else text.drop("resticbar_pause_script")
             else:
                 raise CannotSay("the window doesn't change it, and neither does this script")
         return result
@@ -482,6 +491,7 @@ def main():
         print(said + (". What the repo says since the last playbook run comes into ResticBar with the next one." if said == "no changes" else ""))
         return asked.returncode
     changes = json.loads(asked.stdout)
+    pings = without_ping_urls(changes)
     words, left = Words(repo, home), []
     old = VALUES.read_text()
     text = Text(old, repo.value)
@@ -515,12 +525,15 @@ def main():
     if changes["keys"]:
         print("\nSaved in the window, and put back by the next run unless 1Password and the vault get it too:\n"
               + "\n".join(f"  {name}: {item_of(name, repo)}" for name in changes["keys"]))
+    if pings:
+        print(f"\nIts ping URL was changed in the window, and the next run puts back what resticbar_ping_urls in {PLAYBOOK.name} says:\n"
+              + "\n".join(f"  {name}" for name in pings))
     if others := who_else(changes, repo):
         print("\nA folder, a backup or this Mac's name changed. These know the backups by that, and nothing here changes them:\n" + "\n".join(others))
-    if off := [s for s in ("healthchecks", "grafana", "pushover") if s in changes["settings"] and s not in changes["saved"]]:
-        print("\nSwitched off. After the next run it can't be switched on again in the window alone: the run takes the values and the key away "
-              "from the app. In the repo that is resticbar_services_off: " + ", ".join(off))
-    rest = still + [f"the key {name}" for name in changes["keys"]]
+    if "pushover" in changes["settings"] and not changes["saved"].get("pushover"):
+        print("\nSwitched off. After the next run its keys have to be typed again to switch it on in the window: the run takes them away from the "
+              "app. In the repo that is resticbar_services_off: pushover")
+    rest = still + [f"the key {name}" for name in changes["keys"]] + [f"the ping URL of {name}" for name in pings]
     print("\nThe next run changes nothing in ResticBar." if not rest else "\nThe next run would change in ResticBar: " + ", ".join(rest) + ".")
     if still and not left:
         print("There the repo has changes of its own since the last run, and they stay. An entry or a value that this script wrote here, and that "

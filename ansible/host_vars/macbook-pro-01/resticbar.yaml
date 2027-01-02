@@ -1,5 +1,5 @@
 ---
-# What ResticBar (roles/resticbar) backs up and which services it uses: what can be changed in its settings window. Each run of the
+# What ResticBar (roles/resticbar) backs up: what can be changed in its settings window. Each run of the
 # Mac's playbook puts these values back over a change made there. To keep such changes, on the Mac:
 #
 #   cd ansible
@@ -133,6 +133,8 @@ mac_backup_excludes:
   # ResticBar's own state files. During a backup it rewrites one of them twice a second, each time through a file beside it
   # that is renamed, and a file that vanishes while restic lists the folder fails the run. The app makes the folder again.
   - Library/Application Support/ResticBar/state
+  # Two keys in files: the playbook writes them (backup-pause).
+  - .config/backup-pause
 
 # The lists by name, each a file in the app's folder, and the backups that use them.
 resticbar_exclude_files:
@@ -146,6 +148,9 @@ resticbar_exclude_files:
 # macOS's own, and closed while the Mac is locked: a file in here that was just written failed the backup of 2026-12-31, 17:00.
 resticbar_apples_own_folders:
   - "~/Library/Application Support/CampoUIInternal"
+
+# Tells Grafana and Healthchecks of a pause. The playbook writes it, from files/macbook-pro-01/backup-pause.sh.j2.
+resticbar_pause_script: "~/.local/bin/backup-pause"
 
 resticbar_sets:
   - name: home
@@ -161,19 +166,3 @@ resticbar_sets:
     schedule:
       - hour: 12
         minute: 30
-
-# backup-01's three jobs for the Mac's backups, by their checks' names in Healthchecks.
-resticbar_healthchecks_url: "https://healthchecks.{{ tailscale_tailnet }}"
-resticbar_healthchecks_checks:
-  - "{{ inventory_hostname }}-backup-cleanup"
-  - "{{ inventory_hostname }}-backup-test-restore"
-  - "{{ inventory_hostname }}-backup-read-data"
-
-# A pause silences the one alert rule Grafana's token has a right on. The token is for that rule's folder, and Grafana
-# checks the right by this matcher.
-resticbar_grafana_url: "https://grafana.{{ tailscale_tailnet }}"
-resticbar_grafana_matchers:
-  - name: __alert_rule_uid__
-    value: restic-backup-stale
-    isRegex: false
-    isEqual: true

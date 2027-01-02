@@ -68,6 +68,43 @@
         name: restic_client_macos
         tasks_from: jobs
 
+    # What ResticBar runs when a pause of the backups starts and when it ends (resticbar_pause_script): it silences Grafana's alert on
+    # them and pauses their two checks in Healthchecks. Before ResticBar's entry, which refuses a script that isn't there. Both
+    # services by their tailnet names, which work away from home and need no Local Network permission.
+    - name: Make the folders of the pause script and its keys
+      ansible.builtin.file:
+        path: "{{ ansible_facts['user_dir'] }}/{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: .local/bin, mode: "0755"}
+        - {path: .config/backup-pause, mode: "0700"}
+
+    - name: Write the pause script's keys, each as the header that it sends
+      ansible.builtin.copy:
+        content: "{{ item.header }}\n"
+        dest: "{{ ansible_facts['user_dir'] }}/.config/backup-pause/{{ item.name }}"
+        mode: "0600"
+      loop:
+        - {name: grafana, header: "Authorization: Bearer {{ backup_pause_grafana_token }}"}
+        - {name: healthchecks, header: "X-Api-Key: {{ healthchecks_checks_api_key }}"}
+      no_log: true
+
+    - name: Write the pause script
+      # A run without the tag healthchecks doesn't know the checks. The script of the run before stays then.
+      when: healthchecks_checks_uuids is defined
+      ansible.builtin.template:
+        src: files/macbook-pro-01/backup-pause.sh.j2
+        dest: "{{ ansible_facts['user_dir'] }}/.local/bin/backup-pause"
+        mode: "0700"
+      vars:
+        backup_pause_keys_dir: "{{ ansible_facts['user_dir'] }}/.config/backup-pause"
+        backup_pause_grafana_url: "https://grafana.{{ tailscale_tailnet }}"
+        backup_pause_grafana_rule: restic-backup-stale
+        backup_pause_margin_minutes: 120
+        backup_pause_healthchecks_url: "{{ healthchecks_checks_url }}"
+        backup_pause_checks: "{{ healthchecks_checks_uuids | dict2items | selectattr('key', 'in', healthchecks_checks | map(attribute='name')) | items2dict }}"
+
     # ResticBar, the Mac's backup app (roles/resticbar/README.md). Its two backups have their start times while
     # mac_backup_scheduler is resticbar, and none otherwise. Between resticprofile's two parts for its jobs, for the order
     # of the hand-over. So while a hand-over is under way, this entry runs with nothing scheduled, from its first task
@@ -76,14 +113,18 @@
       ansible.builtin.import_role:
         name: resticbar
       vars:
-        resticbar_version: a8ea77cc989d5b9892ad6e19ff64e90195acc766
+        resticbar_version: 96cc8064c6330bf6393489cae7cbb32c47844afa
         resticbar_scheduled: "{{ mac_backup_scheduler == 'resticbar' }}"
         resticbar_repository: "{{ mac_backup_repository }}"
         resticbar_password: "{{ restic_client_macos_password }}"
-        # The backups, their lists and the services' addresses are in host_vars/macbook-pro-01/resticbar.yaml: the app's settings
-        # window can change those. resticbar_grafana_token and resticbar_pushover_token are in host_vars too.
-        resticbar_healthchecks_api_key: "{{ healthchecks_readonly_api_key }}"
+        # The backups and their lists are in host_vars/macbook-pro-01/resticbar.yaml: the app's settings window can change those.
+        # resticbar_pushover_token is in host_vars too.
         resticbar_pushover_user_key: "{{ pushover_user_key }}"
+        # The same two checks that resticprofile pings. Here and not beside the backups, because scripts/resticbar-changes.py writes
+        # that file, and a ping URL has no place in a public repo.
+        resticbar_ping_urls:
+          home: "{{ restic_client_macos_healthchecks_ping_url }}"
+          containers: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['macbook-pro-01-containers'] }}"
 
     # While resticprofile has the start times: its two jobs are made, after ResticBar's have lost theirs.
     - name: Make resticprofile's jobs

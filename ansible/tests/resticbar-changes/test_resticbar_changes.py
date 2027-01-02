@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 ANSIBLE = Path(__file__).resolve().parents[2]
-SECRETS = {"tail-made-up.example.net": "the tailnet", "secret-folder-7": "the folder's name", "made-up-secret": "a key"}
+SECRETS = {"tail-made-up.example.net": "the tailnet", "secret-folder-7": "the folder's name", "made-up-secret": "a key", "made-up-check": "a ping URL"}
 
 PLAYBOOK = """
 - name: Configure macbook-pro-01
@@ -34,15 +34,15 @@ PLAYBOOK = """
         resticbar_install_dir: "%s"
         resticbar_repository: "{{ mac_backup_repository }}"
         resticbar_password: "{{ restic_password }}"
-        resticbar_healthchecks_api_key: "{{ healthchecks_key }}"
         resticbar_pushover_user_key: "{{ pushover_user_key }}"
+        resticbar_ping_urls:
+          home: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['home'] }}"
+          containers: "https://healthchecks.{{ tailscale_tailnet }}/ping/{{ healthchecks_checks_uuids['containers'] }}"
 """
 
 VARS = """
-healthchecks_key: "{{ vault_healthchecks_key }}"
 pushover_user_key: "{{ vault_pushover_user_key }}"
 tailscale_tailnet: "{{ vault_tailnet }}"
-vault_healthchecks_key: made-up-secret-1
 vault_pushover_user_key: made-up-secret-2
 vault_tailnet: tail-made-up.example.net
 """
@@ -51,11 +51,10 @@ HOST_VARS = """
 restic_password: "{{ vault_restic_password }}"
 rest_password: made-up-secret-3
 restic_excluded_folder: "{{ vault_folder }}"
-resticbar_grafana_token: "{{ vault_grafana_token }}"
-resticbar_pushover_token: made-up-secret-4
+resticbar_pushover_token: "{{ vault_pushover_token }}"
 vault_restic_password: made-up-secret-5
 vault_folder: secret-folder-7
-vault_grafana_token: made-up-secret-6
+vault_pushover_token: made-up-secret-4
 """
 
 VALUES = """---
@@ -93,20 +92,6 @@ resticbar_sets:
     schedule:
       - hour: 12
         minute: 30
-
-# The server's checks.
-resticbar_healthchecks_url: "https://healthchecks.{{ tailscale_tailnet }}"
-resticbar_healthchecks_checks:
-  - "{{ inventory_hostname }}-cleanup"
-  - "{{ inventory_hostname }}-test"
-
-# The alert.
-resticbar_grafana_url: "https://grafana.{{ tailscale_tailnet }}"
-resticbar_grafana_matchers:
-  - name: __alert_rule_uid__
-    value: stale
-    isRegex: false
-    isEqual: true
 """
 
 
@@ -129,8 +114,8 @@ class Mac:
         helper.chmod(0o755)
         for name, text in {"playbook-macbook-pro-01.yaml": PLAYBOOK % (tmp / "Applications"), "group_vars/all/vars.yaml": VARS, "host_vars/macbook-pro-01/vars.yaml": HOST_VARS,
                            "host_vars/macbook-pro-01/resticbar.yaml": VALUES, "inventory.ini": "macbook-pro-01\n", "ansible.cfg": "[defaults]\ninventory = inventory.ini\n",
-                           "group_vars/all/vault.yaml.tpl": 'vault_healthchecks_key: {{ op://Home Lab/Healthchecks/api keys/read only }}\n',
-                           "host_vars/macbook-pro-01/vault.yaml.tpl": 'vault_grafana_token: "{{ op://Home Lab/Grafana/tokens/resticbar }}"\n',
+                           "group_vars/all/vault.yaml.tpl": 'vault_pushover_user_key: {{ op://Home Lab/Pushover/user key }}\n',
+                           "host_vars/macbook-pro-01/vault.yaml.tpl": 'vault_pushover_token: "{{ op://Home Lab/Pushover/tokens/resticbar }}"\n',
                            "playbook-backup-01.yaml": "sets:\n          - path: /Users/alex\n",
                            "files/docker-01/grafana/provisioning/alerting/rules-backup.yaml": 'or x{hostname="macbook-pro-01", paths="/Users/alex"}\n'}.items():
             (self.repo / name).write_text(text)
@@ -150,6 +135,9 @@ class Mac:
     def install(self):
         """A run of the playbook."""
         self.installer, lists = self.rendered()
+        # What the run looked up, and the script can't.
+        for one in self.installer["sets"]:
+            one["pingURL"] = f"https://healthchecks.tail-made-up.example.net/ping/made-up-check-{one['name']}"
         self.now = copy.deepcopy(self.installer)
         self.lists = {self.support / name: lines for name, lines in lists.items()}
         for file, lines in self.lists.items():
@@ -186,6 +174,11 @@ class Mac:
             assert secret not in text, f"{what} is in the file"
         yaml.safe_load(text)
         return out.stdout, text
+
+    def added(self, **more):
+        """A set that was added in the window: the second one with other values, and without a ping URL."""
+        return {k: v for k, v in {**self.now["sets"][1], "name": "music", "title": "Music", "paths": ["~/Music"], "excludeFiles": [str(self.support / "excluded-music")], **more}.items()
+                if k != "pingURL" or "pingURL" in more}
 
     def lines(self):
         """The lines that came and went in the file since the start."""
@@ -225,9 +218,9 @@ def test_single_values(mac):
 
 
 def test_a_set_is_changed_added_and_removed(mac):
-    home, containers = mac.now["sets"]
+    home = mac.now["sets"][0]
     home.update(title="Everything: all", schedule=[{"minute": 5, "hour": h} for h in (1, 13)], skipCloudOnlyFiles=False, paths=["~", "~/secret-folder-7/x"])
-    mac.now["sets"] = [home, {**containers, "name": "music", "title": "Music", "paths": ["~/Music"], "excludeFiles": [str(mac.support / "excluded-music")]}]
+    mac.now["sets"] = [home, mac.added()]
     mac.edit("excluded-music", adding=["~/Music/tmp"])
     out, text = mac.run()
     assert SAME in out
@@ -238,13 +231,13 @@ def test_a_set_is_changed_added_and_removed(mac):
         {"name": "music", "title": "Music", "paths": ["~/Music"], "exclude_files": ["excluded-music"], "schedule": [{"minute": 30, "hour": 12}]}]
     assert read["resticbar_exclude_files"][2] == {"name": "excluded-music", "patterns": ["Music/tmp"]}
     assert "- Music/tmp" in out.split("Would be public")[1] and "title: Music" in out.split("Would be public")[1]
-    assert "playbook-backup-01.yaml:2" in out and "rules-backup.yaml:1" in out
+    assert "  playbook-backup-01.yaml:2\n  playbook-macbook-pro-01.yaml:18\n  files/docker-01/grafana/provisioning/alerting/rules-backup.yaml:1\n" in out
     mac.install()
     assert mac.run()[0] == NOTHING
 
 
 def test_an_added_set_with_an_empty_list(mac):
-    mac.now["sets"].append({**mac.now["sets"][1], "name": "music", "title": "Music", "paths": ["~/Music"], "excludeFiles": [str(mac.support / "excluded-music")]})
+    mac.now["sets"].append(mac.added())
     mac.edit("excluded-music")
     out, text = mac.run()
     assert SAME in out and yaml.safe_load(text)["resticbar_exclude_files"][2] == {"name": "excluded-music", "patterns": []}
@@ -266,6 +259,7 @@ def test_a_title_is_nobody_elses_business(mac):
     mac.now["sets"][0]["title"] = "All"
     out, _ = mac.run()
     assert mac.lines() == (["    title: Home"], ["    title: All"])
+    assert SAME in out and "ping URL" not in out
     assert "playbook-backup-01" not in out
 
 
@@ -302,28 +296,50 @@ def test_an_entry_that_the_role_can_not_say(mac):
     assert "The next run would change in ResticBar: the list excludes." in out
 
 
-def test_services(mac):
-    del mac.now["pushover"], mac.now["grafana"]
-    mac.now["healthchecks"] = {"url": "https://checks.tail-made-up.example.net", "checks": ["macbook-pro-01-cleanup", "new-one"]}
+def test_pushover(mac):
+    del mac.now["pushover"]
     out, text = mac.run()
-    read = yaml.safe_load(text)
-    assert SAME in out and read["resticbar_services_off"] == ["grafana", "pushover"]
-    assert "can't be switched on again in the window alone" in out and out.rstrip().count("grafana, pushover") == 1
-    assert read["resticbar_healthchecks_url"] == "https://checks.{{ tailscale_tailnet }}" and read["resticbar_healthchecks_checks"] == ["{{ inventory_hostname }}-cleanup", "new-one"]
-    assert "resticbar_grafana_url" in text and "# The alert." in text
+    assert SAME in out and yaml.safe_load(text)["resticbar_services_off"] == ["pushover"] and "its keys have to be typed again" in out
     mac.install()
     mac.now["pushover"] = True
-    mac.now["grafana"] = {"url": "https://grafana.tail-made-up.example.net", "silenceMarginMinutes": 60,
-                          "matchers": [{"name": "__alert_rule_uid__", "value": "stale", "isRegex": False, "isEqual": True}]}
     out, text = mac.run()
-    assert SAME in out and "resticbar_services_off" not in text and "resticbar_grafana_silence_margin_minutes: 60" in text
+    assert SAME in out and "resticbar_services_off" not in text and "typed again" not in out
+
+
+def test_the_pause_script(mac):
+    mac.now["pauseScript"] = "~/secret-folder-7/on pause"
+    out, text = mac.run()
+    assert SAME in out and yaml.safe_load(text)["resticbar_pause_script"] == "~/{{ restic_excluded_folder }}/on pause"
+    mac.install()
+    del mac.now["pauseScript"]
+    out, text = mac.run()
+    assert SAME in out and "resticbar_pause_script" not in text
+
+
+PINGS = "Its ping URL was changed in the window, and the next run puts back what resticbar_ping_urls in playbook-macbook-pro-01.yaml says:\n"
+
+
+def test_a_ping_url_is_named_and_not_shown(mac):
+    mac.now["sets"][0]["pingURL"] = "https://ping.example.com/made-up-check-7"
+    del mac.now["sets"][1]["pingURL"]
+    out, text = mac.run()
+    assert text == VALUES and PINGS + "  home\n  containers\n" in out
+    assert out.endswith("The next run would change in ResticBar: the ping URL of home, the ping URL of containers.\n")
+
+
+def test_a_ping_url_beside_other_changes(mac):
+    mac.now["sets"][0].update(title="All", pingURL="https://ping.example.com/made-up-check-7")
+    mac.now["sets"].append(mac.added(excludeFiles=[], pingURL="https://ping.example.com/made-up-check-8"))
+    out, text = mac.run()
+    assert "title: All" in text and "title: Music" in text and PINGS + "  home\n  music\n" in out
+    assert "The next run would change in ResticBar: the ping URL of home, the ping URL of music." in out
 
 
 def test_only_what_differs_is_written(mac):
-    mac.now["grafana"]["url"] = "https://other.example.com"
+    mac.now["sets"][1]["schedule"] = [{"hour": 13, "minute": 30}]
     out, _ = mac.run()
     assert SAME in out
-    assert mac.lines() == (['resticbar_grafana_url: "https://grafana.{{ tailscale_tailnet }}"'], ["resticbar_grafana_url: https://other.example.com"])
+    assert mac.lines() == (["      - hour: 12"], ["      - hour: 13"])
 
 
 def test_what_changed_in_the_repo_too_stays(mac):
@@ -405,11 +421,11 @@ def test_every_new_name_is_listed(mac):
 
 
 def test_keys_go_into_1password(mac):
-    mac.keys = ["grafana-token", "healthchecks-key"]
+    mac.keys = ["pushover-token", "pushover-user"]
     out, text = mac.run()
     assert text == VALUES
-    assert "grafana-token: op://Home Lab/Grafana/tokens/resticbar" in out and "healthchecks-key: op://Home Lab/Healthchecks/api keys/read only" in out
-    assert "The next run would change in ResticBar: the key grafana-token, the key healthchecks-key." in out
+    assert "pushover-token: op://Home Lab/Pushover/tokens/resticbar" in out and "pushover-user: op://Home Lab/Pushover/user key" in out
+    assert "The next run would change in ResticBar: the key pushover-token, the key pushover-user." in out
 
 
 def test_dry_run(mac):

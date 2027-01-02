@@ -1,0 +1,29 @@
+---
+# One run with a wrong input, `wrong`. It has to stop at the task that `wrong.stops_at` names, and the app is called for nothing.
+- name: "{{ wrong.what }}: note the calls so far"
+  ansible.builtin.set_fact:
+    calls_before: "{{ calls | length }}"
+
+- name: "{{ wrong.what }}: run the role, which has to stop at its inputs"
+  block:
+    - name: "{{ wrong.what }}: run the role"
+      ansible.builtin.include_tasks: case.yml
+      vars:
+        case: "{{ wrong.what }}"
+        resticbar_version: "{{ two }}"
+        resticbar_scheduled: true
+        resticbar_services_off: "{{ wrong.services_off | default([]) }}"
+        resticbar_ping_urls: "{{ wrong.pings | default({}) }}"
+        resticbar_pause_script: "{{ wrong.script | default('') }}"
+        resticbar_pushover_user_key: "{{ wrong.user | default('made-up-user-4') }}"
+
+    - name: "{{ wrong.what }}: it didn't stop"
+      ansible.builtin.fail:
+        msg: "The role took it."
+  rescue:
+    - name: "{{ wrong.what }}: it stopped at its inputs"
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == wrong.stops_at
+          - calls | length == calls_before | int
+        quiet: true

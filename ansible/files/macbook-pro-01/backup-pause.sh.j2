@@ -1,0 +1,61 @@
+#!/bin/bash
+# Written by Ansible (playbook-macbook-pro-01.yaml). ResticBar runs it when a pause of the Mac's backups starts and when it ends, so
+# that nobody is told of backups that are missing on purpose:
+#
+#   backup-pause paused <the pause's end, as 2027-01-08T15:00:00Z>
+#   backup-pause resumed
+#
+# - Grafana: one silence on the alert rule {{ backup_pause_grafana_rule }}. It ends {{ backup_pause_margin_minutes }} minutes after the pause, so that the first backups
+#   have arrived before the alert looks again. "resumed" moves its end to {{ backup_pause_margin_minutes }} minutes from now.
+# - Healthchecks: "paused" pauses the backups' checks. "resumed" leaves them alone: the next successful backup pings its check, which
+#   starts it again. If none succeeds any more, the check stays paused, and Grafana's alert is the one that says so.
+#
+# It exits with 0 when all of it worked. Otherwise its last line says what didn't, and ResticBar shows that line.
+set -uo pipefail
+export PATH=/usr/bin:/bin
+GRAFANA={{ backup_pause_grafana_url | quote }}/api/alertmanager/grafana/api/v2
+CHECKS={{ backup_pause_healthchecks_url | quote }}/api/v3/checks
+KEYS={{ backup_pause_keys_dir | quote }}
+MARGIN=$(({{ backup_pause_margin_minutes }} * 60))
+
+case "${1:-} $#" in
+  "paused 2") end=$(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$2" +%s 2>/dev/null) || { echo "not a time: $2" >&2; exit 64; } ;;
+  "resumed 1") end=$(date +%s) ;;
+  *) echo "usage: backup-pause paused <end> | resumed" >&2; exit 64 ;;
+esac
+until=$(date -u -r $((end + MARGIN)) +%Y-%m-%dT%H:%M:%SZ)
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+
+# One request, tried again for 15 seconds. The key is in a file, so it is in no program's arguments. Prints the answer; what went
+# wrong goes to <name>.
+ask() { # name, the key's file, curl's arguments
+  local name=$1 key=$2; shift 2
+  curl -sS --fail --max-time 8 --retry 4 --retry-delay 3 --retry-max-time 15 --retry-all-errors -H "@$KEYS/$key" "$@" 2>"$work/$name.curl" && return
+  echo "$name: $(tail -n 1 "$work/$name.curl" | sed 's/^curl: ([0-9]*) //')" > "$work/$name.failed"
+  return 1
+}
+
+silence() {
+  local there
+  there=$(ask Grafana grafana "$GRAFANA/silences") || return
+  # The silence of this pause or of one before, if it still stands, gets another end. Else a new one is made.
+  jq -c --arg now "$now" --arg until "$until" 'first(.[] | select(.createdBy == "backup-pause" and .status.state == "active")) // {}
+    | (if .id then {id, startsAt} else {startsAt: $now} end) + {endsAt: $until, createdBy: "backup-pause",
+       comment: ("The Mac'"'"'s backups are paused in ResticBar. Silenced until " + $until),
+       matchers: [{name: "__alert_rule_uid__", value: {{ backup_pause_grafana_rule | to_json }}, isRegex: false, isEqual: true}]}' <<<"$there" > "$work/body" 2>/dev/null \
+    || { echo "Grafana: its list of silences couldn't be read" > "$work/Grafana.failed"; return; }
+  ask Grafana grafana -H 'Content-Type: application/json' -X POST --data "@$work/body" "$GRAFANA/silences" >/dev/null
+}
+
+silence &
+if [ "$1" = paused ]; then
+{% for name, uuid in backup_pause_checks.items() %}
+  ask {{ name | quote }} healthchecks -X POST --data '' "$CHECKS/"{{ uuid | quote }}/pause >/dev/null &
+{% endfor %}
+fi
+wait
+
+failed=$(cat "$work"/*.failed 2>/dev/null | paste -sd ';' - | sed 's/;/; /g')
+[ -z "$failed" ] || { echo "$failed" >&2; exit 1; }

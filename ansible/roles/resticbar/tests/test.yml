@@ -97,21 +97,25 @@
               # Which build this is: the keychain gives an item only to the build that saved it.
               build=$(cat "$(dirname "$0")/../built-from")
               names() { grep -oE '"[a-z-]+": ' "$1" | tr -d '": '; }
+              # While it runs: does one of Ansible's files, or the list of the running programs, hold it? Who knows it can send pings.
+              look_for_the_ping_url() { { grep -rl 'ping/made-up' "$T/tmp-remote" "$T/tmp-local" 2>/dev/null; ps -axww -o command= | grep '[p]ing/made-up'; } >> "$T/leaks"; }
               case "$*" in
                 "settings check")
                   cat > "$T/checked.json"
+                  look_for_the_ping_url
                   if [ -e "$T/bad-settings" ]; then echo 'the settings has a key this app does not know: "colour"'; exit 41; fi
                   if [ -e "$T/locked" ]; then echo "the keychain is locked"; exit 42; fi
                   echo "settings: ok" ;;
                 "settings write")
                   cat > "$T/given.json"
+                  look_for_the_ping_url
                   if [ -e "$T/bad-settings" ] || [ -e "$T/bad-settings-write" ]; then echo 'the settings has a key this app does not know: "colour"'; exit 41; fi
                   if cmp -s "$T/given.json" "$T/preferences.json"; then echo "settings: unchanged"
                   else mv "$T/given.json" "$T/preferences.json"; echo "changed: sets"; fi ;;
                 "secrets write")
                   cat > "$T/given-keys.json"
                   # While it runs: is a key in one of Ansible's files, or in the list of the running programs?
-                  { grep -rl made-up-password-2 "$T/tmp-remote" "$T/tmp-local" 2>/dev/null; ps -axww -o command= | grep '[m]ade-up-password-2'; } > "$T/leaks"
+                  { grep -rl made-up-password-2 "$T/tmp-remote" "$T/tmp-local" 2>/dev/null; ps -axww -o command= | grep '[m]ade-up-password-2'; } >> "$T/leaks"
                   if [ -e "$T/keychain-dies" ]; then exit 3; fi
                   if [ -e "$T/locked-later" ]; then echo "the keychain is locked"; exit 42; fi
                   if [ -e "$T/keychain-refuses" ]; then echo "could not save repository: the keychain refused it (error -61)"; exit 42; fi
@@ -199,13 +203,13 @@
               - settings.sets[0].skipCloudOnlyFiles is true
               - settings.version == 2
               - "settings.repository == {'host': 'example-mac', 'lockWaitMinutes': 360}"
-              - settings.healthchecks.checks == ['nightly-prune', 'restore-test']
-              - settings.grafana.matchers[0].isRegex is false and settings.grafana.matchers[0].isEqual is true
-              - settings.grafana.silenceMarginMinutes == 120
+              - settings.sets[0].pingURL == 'https://healthchecks.example.com/ping/made-up?a=b'
+              - "'pingURL' not in settings.sets[1]"
+              - settings.pauseScript == '~/bin/on pause'
               - settings.pushover is true
-              - settings.keys() | sort == ['grafana', 'healthchecks', 'openAtLogin', 'pauseChoicesDays', 'pushover', 'repository', 'restic', 'sets', 'version']
-              - "keys == {'repository': 'made-up-address-1', 'password': 'made-up-password-2', 'healthchecks-key': 'made-up-key-3',
-                 'grafana-token': 'made-up-token-4', 'pushover-token': 'made-up-token-5', 'pushover-user': 'made-up-user-6'}"
+              - settings.keys() | sort == ['openAtLogin', 'pauseChoicesDays', 'pauseScript', 'pushover', 'repository', 'restic', 'sets', 'version']
+              - "keys == {'repository': 'made-up-address-1', 'password': 'made-up-password-2', 'pushover-token': 'made-up-token-3',
+                 'pushover-user': 'made-up-user-4'}"
               - lookup('ansible.builtin.file', t ~ '/preferences.json') is not search('made-up-')
               - lookup('ansible.builtin.file', t ~ '/support/excludes').splitlines()[1:] == [ansible_facts['user_dir'] ~ '/Library/Caches', ansible_facts['user_dir'] ~ '/Projects/a b/c*']
               - calls | select('match', '^helper ') | list == ['helper settings check', 'helper secrets write', 'helper settings write', 'helper check-settings', 'helper jobs write', 'helper jobs load', 'helper jobs status']
@@ -344,7 +348,7 @@
             - name: "5: check"
               ansible.builtin.assert:
                 that:
-                  - ansible_failed_task.name is search('Have the app check and save the settings')
+                  - ansible_failed_task.name is search('stop if the app refused them')
                   - calls | select('match', '^helper ') | list == ['helper secrets write', 'helper settings write']
                   - calls | select('match', '^(launchctl bootout|open|kill|mv) ') | list | length == 0
                 success_msg: "stopped at: {{ ansible_failed_task.name }}"
@@ -384,7 +388,7 @@
                 bootstraps: "{{ calls | select('match', '^launchctl bootstrap ') | list }}"
               ansible.builtin.assert:
                 that:
-                  - ansible_failed_task.name is search('Have the app check and save the settings')
+                  - ansible_failed_task.name is search('stop if the app refused them')
                   - calls | select('match', '^launchctl bootout ') | list | length == 2
                   - installed == one
                   - bootstraps | length == 2
@@ -428,26 +432,28 @@
             path: "{{ t }}/refuse-load"
             state: absent
 
-        # ---------- 8. scheduled, and without Grafana ----------
+        # ---------- 8. scheduled, and without Pushover, ping URLs and a pause script ----------
         - name: "8: run the role"
           ansible.builtin.include_tasks: case.yml
           vars:
             case: scheduled
             resticbar_version: "{{ two }}"
             resticbar_scheduled: true
-            resticbar_grafana_url: ""
-            resticbar_grafana_token: ""
-            resticbar_grafana_matchers: []
+            resticbar_pushover_token: ""
+            resticbar_pushover_user_key: ""
+            resticbar_ping_urls: {}
+            resticbar_pause_script: ""
             resticbar_apples_own_folders: ["~/Library/Metadata/CoreSpotlight"]
 
         - name: "8: check"
           ansible.builtin.assert:
             that:
               - "settings.sets | map(attribute='schedule') | list == [[{'minute': 0}], [{'hour': 12, 'minute': 30}]]"
-              - "'grafana' not in settings"
-              - "'pushover' in settings and 'healthchecks' in settings"
+              - "'pushover' not in settings"
+              - settings.sets | selectattr('pingURL', 'defined') | list | length == 0
+              - "'pauseScript' not in settings"
               - settings.applesOwnFolders == ['~/Library/Metadata/CoreSpotlight']
-              - keys.keys() | sort == ['healthchecks-key', 'password', 'pushover-token', 'pushover-user', 'repository']
+              - keys.keys() | sort == ['password', 'repository']
             success_msg: "schedules: {{ settings.sets | map(attribute='schedule') | list | to_json }}"
 
         # ---------- 9. the lists of what's left out are resticprofile's, line for line ----------
@@ -467,8 +473,8 @@
               - lookup('ansible.builtin.file', t ~ '/resticprofile-excludes').splitlines()[1:] == lookup('ansible.builtin.file', t ~ '/support/excludes').splitlines()[1:]
             success_msg: "the same lines after the first"
 
-        # ---------- 10. no key in a run's output, however verbose ----------
-        # With another host name, so that the settings change and their diff is in the output: the control.
+        # ---------- 10. no key and no ping URL in a run's output, however verbose ----------
+        # With another host name, so that the settings change: that the app says so is the control.
         - name: "10: forget what the stand-in for the helper found"
           ansible.builtin.file:
             path: "{{ t }}/leaks"
@@ -502,12 +508,13 @@
             that:
               - _verbose.stdout is search('Have the app save the repository.s address, its password and the services. keys')
               - _verbose.stdout is search('saved. password')
-              - _verbose.stdout is search('made-up-host-0')
+              - _verbose.stdout is search('changed. sets')
+              - _verbose.stdout is not search('ping/made-up')
               - _verbose.stdout is not search('made-up-(address|password|key|token|user)-[1-6]')
-              # While the keys were handed over, no file of Ansible's and no program's arguments held one.
+              # While the keys and the settings were handed over, no file of Ansible's and no program's arguments held one.
               - lookup('ansible.builtin.file', t ~ '/leaks') == ''
               - _verbose.stdout is search(t ~ '/tmp-remote')
-            success_msg: "{{ _verbose.stdout | length }} characters of output, and no key in them, in a file or in the list of programs"
+            success_msg: "{{ _verbose.stdout | length }} characters of output, and no key or ping URL in them, in a file or in the list of programs"
 
         # ---------- 11. the new app can't be put in its place: the old one is back, and the next run installs ----------
         - name: "11: forget the calls, and have the move fail"
@@ -684,7 +691,7 @@
             part_of_the_test: "16"
             flags: ["{{ item }}"]
             version: "{{ one }}"
-            stops_at: Check the new settings with the built app
+            stops_at: Stop if the built app refuses the new settings
             stays: "{{ two }}"
             noted: true
             says: "{{ {'bad-settings': 'does not know', 'locked': 'the keychain is locked'}[item] }}"
@@ -813,7 +820,7 @@
             part_of_the_test: "18b"
             flags: [bad-settings-write]
             version: "{{ two }}"
-            stops_at: Have the app check and save the settings
+            stops_at: Say which settings this run changed or put back, and stop if the app refused them
             stays: "{{ two }}"
             noted: true
             says: "does not know"
@@ -829,9 +836,9 @@
             noted: false
             says: "the keychain is locked"
 
-        # ---------- 19. the files of an app before 0.3.0 go once everything was read back, and not before ----------
+        # ---------- 19. the files of an older app go once everything was read back, and not before ----------
         - name: "19: make them, and have a key that can't be read"
-          ansible.builtin.shell: mkdir -p "{{ t }}/support/secrets" && touch "{{ t }}/support/settings.json" "{{ t }}/support/secrets/password" "{{ t }}/key-unreadable"
+          ansible.builtin.shell: mkdir -p "{{ t }}/support/secrets" "{{ t }}/support/state" && touch "{{ t }}/support/settings.json" "{{ t }}/support/secrets/password" "{{ t }}/support/state/silence.lock" "{{ t }}/key-unreadable"
           changed_when: true
 
         - name: "19: run the role, which has to fail"
@@ -850,7 +857,7 @@
             - name: "19: the files are still there"
               ansible.builtin.stat:
                 path: "{{ t }}/support/{{ item }}"
-              loop: [settings.json, secrets/password]
+              loop: [settings.json, secrets/password, state/silence.lock]
               register: _old
               failed_when: not _old.stat.exists
 
@@ -880,38 +887,34 @@
         - name: "20: run the role"
           ansible.builtin.include_tasks: case.yml
           vars:
-            case: a set of the app's own and services that are off
+            case: a set of the app's own and a service that is off
             resticbar_version: "{{ two }}"
             resticbar_scheduled: true
-            resticbar_services_off: [healthchecks, pushover]
+            resticbar_services_off: [pushover]
 
         - name: "20: check"
           ansible.builtin.assert:
             that:
               - "resticbar_said_removed.msg == ['removed: ' ~ label ~ '.music.plist, its set is gone from the settings']"
               - resticbar_jobs_write is changed
-              - settings.keys() | sort == ['grafana', 'openAtLogin', 'pauseChoicesDays', 'repository', 'restic', 'sets', 'version']
-              - keys.keys() | sort == ['grafana-token', 'password', 'repository']
+              - settings.keys() | sort == ['openAtLogin', 'pauseChoicesDays', 'pauseScript', 'repository', 'restic', 'sets', 'version']
+              - keys.keys() | sort == ['password', 'repository']
             success_msg: "{{ resticbar_said_removed.msg }}"
 
-        - name: "20: a service the role doesn't know"
-          block:
-            - name: "20: run the role, which has to stop at its inputs"
-              ansible.builtin.include_tasks: case.yml
-              vars:
-                case: a service the role doesn't know
-                resticbar_version: "{{ two }}"
-                resticbar_scheduled: true
-                resticbar_services_off: [telegram]
-
-            - name: "20: it didn't stop"
-              ansible.builtin.fail:
-                msg: "The role took a service that it doesn't know."
-          rescue:
-            - name: "20: it stopped at its inputs"
-              ansible.builtin.assert:
-                that: ansible_failed_task.name == 'Check the required inputs'
-                quiet: true
+        # ---------- 21. inputs that can't be right stop the run at its first tasks ----------
+        - name: "21: run the role with each"
+          ansible.builtin.include_tasks: refused.yml
+          loop:
+            - {what: a service the role doesn't know, stops_at: Check the required inputs, services_off: [telegram]}
+            - {what: a ping URL for a set that isn't there, stops_at: Check the required inputs, pings: {music: "https://ping.example.com/1"}}
+            - {what: a ping URL without https, stops_at: Check each set, pings: {home: "http://ping.example.com/1"}}
+            - {what: a ping URL with a fragment, stops_at: Check each set, pings: {home: "https://ping.example.com/1#a"}}
+            - {what: a ping URL without a host, stops_at: Check each set, pings: {home: "https:///1"}}
+            - {what: a pause script without its folder, stops_at: Check the required inputs, script: backup-pause}
+            - {what: a token without a user key, stops_at: Check that Pushover has both of its values or none, user: ""}
+          loop_control:
+            loop_var: wrong
+            label: "{{ wrong.what }}"
 
       always:
         - name: Remove the scratch folder

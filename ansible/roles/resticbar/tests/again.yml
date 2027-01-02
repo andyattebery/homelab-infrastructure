@@ -10,7 +10,7 @@
 - name: "19: look for the old files, the {{ turn }} time"
   ansible.builtin.stat:
     path: "{{ t }}/support/{{ item }}"
-  loop: [settings.json, secrets]
+  loop: [settings.json, secrets, state/silence.lock]
   register: _old
 
 - name: "19: check, the {{ turn }} time"

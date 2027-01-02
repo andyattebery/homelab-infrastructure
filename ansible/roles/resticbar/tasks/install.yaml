@@ -6,12 +6,26 @@
   block:
     - name: Check the new settings with the built app
       # While the old app is still in its place and its jobs are loaded. It saves nothing. It also says if the keychain is locked:
-      # then the keys couldn't be saved, and the new app couldn't make a backup.
+      # then the keys couldn't be saved, and the new app couldn't make a backup. Hidden, since the settings hold the ping URLs.
       ansible.builtin.command:
         argv: ["{{ _resticbar_built_app }}/Contents/MacOS/resticbar-helper", settings, check]
         stdin: "{{ _resticbar_settings_json }}"
+      vars:
+        ansible_pipelining: true
+      no_log: true
       timeout: 60
+      register: resticbar_settings_check
       changed_when: false
+      # Whether they are right is the next task's to say: this one's output is hidden.
+      failed_when: false
+
+    - name: Stop if the built app refuses the new settings
+      ansible.builtin.assert:
+        that: resticbar_settings_check.rc | default(-1) == 0
+        fail_msg: >-
+          {{ ['resticbar-helper settings check ended with exit code ' ~ resticbar_settings_check.rc | default('none')]
+             + (resticbar_settings_check.stdout_lines | default([])) + (resticbar_settings_check.stderr_lines | default([])) }}
+        quiet: true
 
     - name: Look for the app in its place, and for one that a killed run left aside
       ansible.builtin.stat:

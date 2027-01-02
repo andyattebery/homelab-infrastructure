@@ -11,6 +11,7 @@
 - **PBS reads new backups back** on Saturdays from 03:00, and each one again every 30 days. A Pushover alert says when that
   didn't confirm a guest's newest backup.
 - **Offsite:** backup-01 copies the whole PBS store to offsite-nas every night at 04:00, deletions included.
+- **The Mac `macbook-pro-01`, every hour,** with restic, also to backup-01: [mac-backup.md](mac-backup.md).
 
 ## When a guest is deleted or moved
 

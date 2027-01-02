@@ -19,12 +19,10 @@ resticbar_exclude_files:
 resticbar_sets:
   - {name: home, title: Home, paths: ["~"], exclude_files: [excludes, excludes-separate], schedule: [{minute: 0}]}
   - {name: containers, title: Containers, paths: ["~/Library/Containers"], exclude_files: [excludes], schedule: [{hour: 12, minute: 30}]}
-resticbar_healthchecks_url: https://healthchecks.example.com
-resticbar_healthchecks_api_key: made-up-key-3
-resticbar_healthchecks_checks: [nightly-prune, restore-test]
-resticbar_grafana_url: https://grafana.example.com
-resticbar_grafana_token: made-up-token-4
-resticbar_grafana_matchers:
-  - {name: __alert_rule_uid__, value: no-new-backups, isRegex: false, isEqual: true}
-resticbar_pushover_token: made-up-token-5
-resticbar_pushover_user_key: made-up-user-6
+# The second has no address, as in a run that skipped the role which looks it up.
+resticbar_ping_urls:
+  home: https://healthchecks.example.com/ping/made-up?a=b
+  containers: "https://healthchecks.example.com/ping/{{ a_fact_that_this_run_never_set['containers'] }}"
+resticbar_pause_script: ~/bin/on pause
+resticbar_pushover_token: made-up-token-3
+resticbar_pushover_user_key: made-up-user-4

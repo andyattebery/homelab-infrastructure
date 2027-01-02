@@ -43,7 +43,6 @@ healthchecks_checks:
   - name: "macbook-pro-01-backup"
     schedule: "0 * * * *"
     grace_hours: 48
-    paused: "{{ mac_backup_scheduler == 'resticbar' }}"
 ```
 
 And from `playbook-macbook-pro-01.yaml`:

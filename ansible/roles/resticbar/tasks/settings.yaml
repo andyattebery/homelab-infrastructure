@@ -39,20 +39,30 @@
     success_msg: "{{ resticbar_secrets_write.stdout_lines | default([]) }}"
 
 - name: Have the app check and save the settings
-  # On its input too. The app says every mistake, one a line, and saves nothing then. Of what it saves it says each key that
-  # differed: that is what this run put back over a value set in the app.
+  # On its input, and hidden as the keys are: whoever knows a ping URL can send pings to it. The app says every mistake, one a
+  # line, and saves nothing then. Of what it saves it says each key that differed: that is what this run put back over a value
+  # set in the app.
   ansible.builtin.command:
     argv: ["{{ _resticbar_helper }}", settings, write]
     stdin: "{{ _resticbar_settings_json }}"
+  vars:
+    ansible_pipelining: true
+  no_log: true
   # It waits up to 70 seconds for a change that is being saved in the app's window.
   timeout: 90
   register: resticbar_settings_write
-  changed_when: "resticbar_settings_write.stdout is search('(?m)^(changed|removed): ')"
+  changed_when: "resticbar_settings_write.stdout | default('') is search('(?m)^(changed|removed): ')"
+  # Whether it worked is the next task's to say: this one's output is hidden.
+  failed_when: false
 
-- name: Say which settings this run changed or put back
-  when: resticbar_settings_write is changed
-  ansible.builtin.debug:
-    msg: "{{ resticbar_settings_write.stdout_lines }}"
+- name: Say which settings this run changed or put back, and stop if the app refused them
+  # The app names keys and places, and never a ping URL.
+  ansible.builtin.assert:
+    that: resticbar_settings_write.rc | default(-1) == 0
+    fail_msg: >-
+      {{ ['resticbar-helper settings write ended with exit code ' ~ resticbar_settings_write.rc | default('none')]
+         + (resticbar_settings_write.stdout_lines | default([])) + (resticbar_settings_write.stderr_lines | default([])) }}
+    success_msg: "{{ resticbar_settings_write.stdout_lines | default([]) }}"
 
 - name: Check the settings and the keys with the app itself
   # What it saved, read back as a backup reads it. It lists every mistake and every key the keychain doesn't give, one a line.
@@ -62,11 +72,12 @@
   timeout: 150
   changed_when: false
 
-- name: Remove the settings file and the key files of an app before 0.3.0
-  # Their content is in the preferences and in the keychain, and was read back from there just now.
+- name: Remove what an older app left in its folder
+  # Before 0.3.0 the settings and the keys were files. Their content is in the preferences and in the keychain, and was read back from
+  # there just now. Before 0.7.0 silence.lock was for the silences in Grafana.
   ansible.builtin.file:
     path: "{{ resticbar_support_dir }}/{{ item }}"
     state: absent
-  loop: [settings.json, secrets]
+  loop: [settings.json, secrets, state/silence.lock]
   # Read by the role's test.
   register: resticbar_old_files

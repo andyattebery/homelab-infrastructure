@@ -132,8 +132,9 @@ The first was set off on purpose on 2026-12-24, with a limit of 0 hours. Its mes
 
 | What happens | How | Within |
 |---|---|---|
-| macOS blocks some files, or drops the access | the run fails, and Healthchecks says so | an hour or so |
-| The job stops running, or the Mac can't reach backup-01 | Healthchecks, and Grafana from backup-01's side | 2 days |
+| macOS blocks some files, or drops the access | the run fails, and ResticBar says so on the Mac and through Pushover | an hour or so |
+| The Mac can't reach backup-01 | the same | an hour or so, and restic's 15 minutes |
+| ResticBar stops, or the keychain doesn't give it its keys | Healthchecks, which gets a ping after each successful run, and Grafana from backup-01's side | 2 days |
 | A stored backup is damaged or incomplete | the weekly and monthly checks | a month |
 | A database is damaged, or gone from the backup | the test restore, for the four it opens | a week |
 | The checks themselves stop | their Healthchecks checks | a day after the run that didn't come |
@@ -145,11 +146,15 @@ The first was set off on purpose on 2026-12-24, with a limit of 0 hours. Its mes
 
 **When docker-01 itself is down,** Healthchecks and Grafana are gone with it. healthchecks.io, outside the house, then says so after 2 hours, and also when only one of them is dead (`ansible/roles/dead_mans_switch/README.md`).
 
-Away from home, the backup keeps running over the tailnet. **If the Mac stays off, both alert.** Say it goes off on a Friday at 18:00:
-- Grafana writes on Sunday at 12:45 and 18:15, then every 12 hours until the Mac is back. That's 11 messages in a week. The Silence link in a message stops them until a chosen day, for the one set that the message is about.
-- Healthchecks writes once for each of its two checks, on Sunday at 19:00 and on Monday at 12:30. To avoid that, pause both once the Mac is off. The next backup starts them again.
+Away from home, the backup keeps running over the tailnet.
 
-A paused check stays silent if the backup never starts again, so Grafana's silence should end on the day the Mac is back. The owner chose 48 hours over 72, which would have kept Grafana quiet only on trips of up to three days. Their Mac app is to do all of this by itself.
+**For a pause of some days there is "Pause For" in ResticBar's menu.** ResticBar then runs `ansible/files/macbook-pro-01/backup-pause.sh.j2`, which silences Grafana's alert until two hours after the pause and pauses the two checks in Healthchecks. When the pause ends, each check starts again with its backup's next ping. If no backup succeeds any more, the checks stay paused, and Grafana's alert is the one that says so.
+
+**If the Mac stays off without a pause, both alert.** Say it goes off on a Friday at 18:00:
+- Grafana writes on Sunday at 12:45 and 18:15, then every 12 hours until the Mac is back. That's 11 messages in a week. The Silence link in a message stops them until a chosen day, for the one set that the message is about.
+- Healthchecks writes once for each of its two checks, on Sunday at 19:00 and on Monday at 12:30.
+
+The owner chose 48 hours over 72, which would have kept Grafana quiet only on trips of up to three days.
 
 ## Getting files back
 

@@ -11,10 +11,11 @@
       - resticbar_exclude_files | map(attribute='name', default='') | select('match', '^[a-z0-9-]+$') | list | length == resticbar_exclude_files | length
       - resticbar_exclude_files | map(attribute='name', default='') | intersect(['secrets', 'state', 'installed-version']) | length == 0
       - resticbar_lock_wait_minutes is integer and resticbar_lock_wait_minutes >= 0
-      - resticbar_grafana_silence_margin_minutes is integer and resticbar_grafana_silence_margin_minutes >= 0
       - resticbar_open_at_login is boolean
-      - resticbar_services_off | difference(['healthchecks', 'grafana', 'pushover']) | length == 0
+      - resticbar_services_off | difference(['pushover']) | length == 0
       - resticbar_force_install is boolean
+      - resticbar_pause_script is match('^([~/].*)?$')
+      - resticbar_ping_urls.keys() | difference(resticbar_sets | default([]) | map(attribute='name')) | length == 0
       - resticbar_pause_choices_days | length > 0
       - resticbar_pause_choices_days | select('integer') | select('ge', 1) | select('le', 365) | list | length == resticbar_pause_choices_days | length
       - resticbar_apples_own_folders | select('match', '^~/Library/[^*?\\[]+$') | list | length == resticbar_apples_own_folders | length
@@ -22,10 +23,11 @@
       resticbar needs resticbar_version, a full commit id of 40 characters; resticbar_scheduled, true or false;
       resticbar_repository and resticbar_password; at least one entry in resticbar_sets; and for each entry of
       resticbar_exclude_files a name of small letters, digits and hyphens that isn't secrets, state or installed-version
-      (README, Inputs). The two numbers of minutes are whole numbers, resticbar_open_at_login and resticbar_force_install
-      true or false, resticbar_pause_choices_days whole days from 1 to 365, resticbar_services_off names of healthchecks, grafana and
-      pushover, and each of resticbar_apples_own_folders a
-      folder that starts with ~/Library/ and has no wildcard.
+      (README, Inputs). resticbar_lock_wait_minutes is a whole number, resticbar_open_at_login and resticbar_force_install are
+      true or false, resticbar_pause_choices_days whole days from 1 to 365, resticbar_pause_script is a full path, or one that starts
+      with ~/, resticbar_services_off is empty or names pushover, each
+      name in resticbar_ping_urls is one of resticbar_sets, and each of resticbar_apples_own_folders is a folder that starts with
+      ~/Library/ and has no wildcard.
     quiet: true
 
 - name: Check each set
@@ -39,26 +41,19 @@
       - item.schedule | default([]) | select('mapping') | map('list') | flatten | difference(['minute', 'hour', 'day', 'weekday', 'month']) | length == 0
       - item.skip_cloud_only_files | default(true) is boolean
       - item.exclude_files | default([]) | difference(resticbar_exclude_files | map(attribute='name')) | length == 0
+      - resticbar_ping_urls[item.name] | default('') is match('^(https://[^/?#\s][^#\s]*)?$')
     fail_msg: >-
       Each entry of resticbar_sets needs a name of small letters, digits and hyphens, a title, at least one path, its schedule,
       also while resticbar_scheduled is false, as entries with minute, hour, day, weekday or month, exclude_files that are
-      names in resticbar_exclude_files, and skip_cloud_only_files as true or false if it is there (README, Inputs).
+      names in resticbar_exclude_files, and skip_cloud_only_files as true or false if it is there. Its ping URL, if it has one in
+      resticbar_ping_urls, is an https address without a # (README, Inputs).
     quiet: true
   loop: "{{ resticbar_sets }}"
   loop_control:
     label: "{{ item.name | default('no name') }}"
 
-- name: Check that each service is named whole or not at all
+- name: Check that Pushover has both of its values or none
   ansible.builtin.assert:
-    that:
-      - (resticbar_healthchecks_url | length > 0) == (resticbar_healthchecks_api_key | length > 0)
-      - (resticbar_healthchecks_url | length > 0) == (resticbar_healthchecks_checks | length > 0)
-      - resticbar_healthchecks_url | length == 0 or resticbar_healthchecks_url is match('^https://[^?#]+$')
-      - (resticbar_grafana_url | length > 0) == (resticbar_grafana_token | length > 0)
-      - (resticbar_grafana_url | length > 0) == (resticbar_grafana_matchers | length > 0)
-      - resticbar_grafana_url | length == 0 or resticbar_grafana_url is match('^https://[^?#]+$')
-      - (resticbar_pushover_token | length > 0) == (resticbar_pushover_user_key | length > 0)
-    fail_msg: >-
-      A service needs all of its values or none: Healthchecks an https address, a key and its checks; Grafana an https
-      address, a token and its matchers; Pushover a token and a user key (README, Inputs).
+    that: (resticbar_pushover_token | length > 0) == (resticbar_pushover_user_key | length > 0)
+    fail_msg: "Pushover needs a token and a user key, or neither (README, Inputs)."
     quiet: true
